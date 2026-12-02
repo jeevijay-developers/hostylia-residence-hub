@@ -50,7 +50,7 @@ export type StudentPlacementErrors = Partial<Record<keyof StudentPlacementValue,
  * "Assign a bed now" step: vacant-bed picker, fee plan, move-in date, rent and deposit.
  * Rent/deposit are seeded from the fee plan, then the bed's rent; a value the user typed is
  * only replaced when the picked fee plan defines that amount (picking it is a deliberate
- * choice), never by a fallback — the same rule as AllocationBoard.
+ * choice), never by a fallback — the same rule as AllocateBedDialog.
  */
 export function StudentPlacementFields({
   propertyId,

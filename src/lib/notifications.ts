@@ -24,12 +24,14 @@ export function useMyNotifications() {
   const query = useQuery({
     queryKey: ["my-notifications"],
     queryFn: async () => {
-      const { data: u } = await supabase.auth.getUser();
-      if (!u.user) return [] as NotificationRow[];
+      // Stored session: no Auth-server round-trip (RLS still limits rows to the caller's own).
+      const { data: sess } = await supabase.auth.getSession();
+      const uid = sess.session?.user.id;
+      if (!uid) return [] as NotificationRow[];
       const { data, error } = await supabase
         .from("notifications")
         .select("*")
-        .eq("recipient_user_id", u.user.id)
+        .eq("recipient_user_id", uid)
         .order("created_at", { ascending: false })
         .limit(50);
       if (error) throw error;
@@ -46,9 +48,10 @@ export function useMyNotifications() {
     let cancelled = false;
     let sub: ReturnType<typeof supabase.channel> | null = null;
 
-    supabase.auth.getUser().then(({ data }) => {
-      if (!data.user || cancelled) return;
-      const topic = `notif-${data.user.id}`;
+    supabase.auth.getSession().then(({ data }) => {
+      const uid = data.session?.user.id;
+      if (!uid || cancelled) return;
+      const topic = `notif-${uid}`;
       // A channel for this topic may already be subscribed (e.g. another
       // mounted instance of this hook, or a leftover from a fast remount) —
       // `.channel()` returns that same joined instance, and calling `.on()`
@@ -63,7 +66,7 @@ export function useMyNotifications() {
             event: "*",
             schema: "public",
             table: "notifications",
-            filter: `recipient_user_id=eq.${data.user.id}`,
+            filter: `recipient_user_id=eq.${uid}`,
           },
           (payload) => {
             qc.invalidateQueries({ queryKey: ["my-notifications"] });

@@ -1,0 +1,691 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  Activity,
+  CheckCircle2,
+  CirclePlus,
+  Download,
+  Loader2,
+  MessageSquare,
+  MessageSquareWarning,
+  Plus,
+  UserPlus,
+  RotateCcw,
+  Search,
+  Siren,
+  TriangleAlert,
+  UserCheck,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import {
+  ActivityTimelineCard,
+  type TimelineItem,
+} from "@/components/dashboard/ActivityTimelineCard";
+import {
+  AssignWardenDialog,
+  ComplaintStatusDialog,
+} from "@/components/hostel/complaints/ComplaintActionDialogs";
+import {
+  PRIORITY_META,
+  STATUS_META,
+  statusLabel,
+  type StatusTarget,
+} from "@/components/hostel/complaints/complaint-display";
+import { ComplaintDetailsSheet } from "@/components/hostel/complaints/ComplaintDetailsSheet";
+import { ComplaintFormDialog } from "@/components/hostel/complaints/ComplaintFormDialog";
+import {
+  ComplaintInsightsCard,
+  ComplaintQuickActionsCard,
+  PriorityQueueCard,
+} from "@/components/hostel/complaints/ComplaintInsightCards";
+import {
+  ComplaintsBoardCard,
+  type BoardActions,
+  type ComplaintsView,
+} from "@/components/hostel/complaints/ComplaintsBoardCard";
+import { ModulePageHeader } from "@/components/dashboard/ModuleHeader";
+import { FinanceKpiTile } from "@/components/hostel/finance/FinanceKpiTile";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useComplaintCategories } from "@/lib/complaint";
+import {
+  complaintLocation,
+  type ComplaintsArea,
+  type ComplaintsPermissions,
+} from "@/lib/complaints-access";
+import { downloadCsv } from "@/lib/csv-export";
+import {
+  DEFAULT_COMPLAINT_SORT,
+  STATUS_FILTERS,
+  complaintSla,
+  complaintStatusFromSearch,
+  fetchAllComplaints,
+  useComplaintActivity,
+  useComplaintById,
+  useComplaintGroupCounts,
+  useComplaintStats,
+  useComplaintsRealtime,
+  usePriorityQueue,
+  usePropertyBlocks,
+  usePropertyWardens,
+  type ComplaintEventKind,
+  type ComplaintFilters,
+  type ComplaintSort,
+  type PropertyComplaint,
+  type StatusFilter,
+} from "@/lib/property-complaints";
+import { useResolvedRole } from "@/lib/user-role";
+import { cn, getErrorMessage } from "@/lib/utils";
+import { complaintPriorityEnum, type ComplaintPriority } from "@/schemas/complaint";
+
+const EVENT: Record<ComplaintEventKind, { icon: LucideIcon; label: string }> = {
+  CREATED: { icon: CirclePlus, label: "New complaint" },
+  ASSIGNED: { icon: UserCheck, label: "Assigned" },
+  RESOLVED: { icon: CheckCircle2, label: "Resolved" },
+  REOPENED: { icon: RotateCcw, label: "Reopened" },
+  COMMENT: { icon: MessageSquare, label: "New message" },
+};
+
+const CHIP_DOT: Record<Exclude<StatusFilter, "ALL">, string> = {
+  OPEN: "bg-info",
+  ASSIGNED: "bg-chart-cat-2",
+  IN_PROGRESS: "bg-chart-cat-1",
+  RESOLVED: "bg-success",
+  CLOSED: "bg-muted-foreground/60",
+  CANCELLED: "bg-chart-cat-3",
+};
+
+// Urgent first, like the priority queue.
+const PRIORITY_OPTIONS = [...complaintPriorityEnum.options].reverse();
+const isPriority = (v: string): v is ComplaintPriority =>
+  (complaintPriorityEnum.options as readonly string[]).includes(v);
+
+const clip = (s: string, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+type FormState = { mode: "new" } | { mode: "edit"; complaint: PropertyComplaint } | null;
+
+export interface ComplaintsWorkspaceProps {
+  tenantId: string;
+  propertyId: string;
+  propertySlug: string;
+  /** App section it's rendered in: decides where student links go and which write path is used. */
+  area: ComplaintsArea;
+  /** What the signed-in staff member may do here (UI only; every write is re-checked server-side). */
+  permissions: ComplaintsPermissions;
+  /**
+   * A `?status=` deep link: a status chip (ASSIGNED, RESOLVED, ...) or OPEN / PENDING for every
+   * complaint not resolved yet (the dashboard's "Open complaints" / Daily Brief's "Pending").
+   */
+  initialStatus?: string;
+  /** A `?complaintId=` deep link (notifications): opens that complaint's details once loaded. */
+  initialComplaintId?: string;
+  /** Shows the "Complaints" page header (sidebar pages); the property tab has its hero instead. */
+  showTitle?: boolean;
+  /** Rendered with the header actions, e.g. the Warden's property name. */
+  headerExtra?: ReactNode;
+}
+
+/**
+ * The complaints workspace for one property: complaint KPIs, quick actions (new complaint, assign
+ * warden, CSV export), search + status / category / block filters, the complaints list or Kanban
+ * board, status insights, the open urgent / high priority queue and recent complaint activity.
+ * Shared by the property Complaints tab, /admin/complaints, /warden/complaints and
+ * /accountant/complaints.
+ */
+export function ComplaintsWorkspace({
+  tenantId,
+  propertyId,
+  propertySlug,
+  area,
+  permissions,
+  initialStatus,
+  initialComplaintId,
+  showTitle = false,
+  headerExtra,
+}: ComplaintsWorkspaceProps) {
+  const qc = useQueryClient();
+  const role = useResolvedRole();
+  const userId = role.data?.userId ?? null;
+  const isWarden = area === "warden";
+  // Warden or Accountant: staff working the property's complaints, not managing them.
+  const isStaff = area !== "admin";
+  const fromLink = useMemo(() => complaintStatusFromSearch(initialStatus), [initialStatus]);
+
+  const [search, setSearch] = useState("");
+  const q = useDebouncedValue(search.trim(), 300);
+  const [status, setStatus] = useState<StatusFilter>(fromLink.status);
+  const [unresolvedOnly, setUnresolvedOnly] = useState(fromLink.unresolvedOnly);
+  const [categoryId, setCategoryId] = useState("ALL");
+  const [blockId, setBlockId] = useState("ALL");
+  const [priority, setPriority] = useState<ComplaintPriority | "ALL">("ALL");
+  const [mineOnly, setMineOnly] = useState(false);
+  const [urgentOnly, setUrgentOnly] = useState(false);
+  const [sort, setSort] = useState<ComplaintSort>(DEFAULT_COMPLAINT_SORT);
+  const [view, setView] = useState<ComplaintsView>("list");
+
+  const [form, setForm] = useState<FormState>(null);
+  const [details, setDetails] = useState<PropertyComplaint | null>(null);
+  const [statusChange, setStatusChange] = useState<{
+    complaint: PropertyComplaint;
+    target: StatusTarget;
+  } | null>(null);
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  useComplaintsRealtime(propertyId);
+  const statsQ = useComplaintStats(propertyId);
+  // Side cards wait for the KPI numbers (one request): the list, tiles and chips load first.
+  const sideReady = statsQ.isFetched || statsQ.isError;
+  const queueQ = usePriorityQueue(propertyId, sideReady);
+  const activityQ = useComplaintActivity(propertyId, sideReady);
+  const categoriesQ = useComplaintCategories(propertyId);
+  const blocksQ = usePropertyBlocks(propertyId);
+  // The warden list (and its names) comes from an Admin-only server function.
+  const wardensQ = usePropertyWardens(tenantId, propertyId, permissions.canAssign);
+  const stats = statsQ.data;
+  const wardenNames = wardensQ.data?.names;
+
+  const nameOf = (id: string | null) =>
+    !id ? null : id === userId ? "You" : (wardenNames?.get(id) ?? null);
+
+  // Open the complaint a notification pointed at, once.
+  const linkedQ = useComplaintById(propertyId, initialComplaintId);
+  const openedLink = useRef(false);
+  useEffect(() => {
+    if (!initialComplaintId || openedLink.current || !linkedQ.isFetched) return;
+    openedLink.current = true;
+    if (linkedQ.data) setDetails(linkedQ.data);
+    else toast.info("That complaint isn't available here. It may have been removed.");
+  }, [initialComplaintId, linkedQ.isFetched, linkedQ.data]);
+
+  const filters: ComplaintFilters = useMemo(
+    () => ({
+      propertyId,
+      status,
+      categoryId,
+      blockId,
+      q,
+      urgentOnly,
+      unresolvedOnly,
+      priority,
+      mineFor: mineOnly ? userId : null,
+    }),
+    [
+      propertyId,
+      status,
+      categoryId,
+      blockId,
+      q,
+      urgentOnly,
+      unresolvedOnly,
+      priority,
+      mineOnly,
+      userId,
+    ],
+  );
+  // Chip numbers follow the search / category / block / urgent filters, like the list beside them.
+  const chipCountsQ = useComplaintGroupCounts(filters);
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["property-complaints", propertyId] });
+    qc.invalidateQueries({ queryKey: ["complaints"] });
+    qc.invalidateQueries({ queryKey: ["complaints-paged"] });
+  };
+
+  // Messages posted in the details dialog show up in "Recent complaint activity", which neither
+  // the comment thread nor the complaints realtime channel refreshes — so refetch it on close.
+  const closeDetails = () => {
+    qc.invalidateQueries({ queryKey: ["property-complaints", propertyId, "activity"] });
+    setDetails(null);
+  };
+
+  const actions: BoardActions = {
+    onOpen: (c) => setDetails(c),
+    onEdit: (c) => {
+      if (permissions.canEdit) setForm({ mode: "edit", complaint: c });
+    },
+    onStatus: (c, target) => setStatusChange({ complaint: c, target }),
+    assigneeName: nameOf,
+  };
+
+  const timeline = useMemo<TimelineItem[]>(
+    () =>
+      (activityQ.data ?? []).map((e) => {
+        const assignee = !e.assignee
+          ? null
+          : e.assignee === userId
+            ? "you"
+            : (wardenNames?.get(e.assignee) ?? null);
+        const sub =
+          e.kind === "CREATED"
+            ? `${e.who ?? "Anonymous student"} reported “${clip(e.title, 60)}”`
+            : e.kind === "ASSIGNED"
+              ? `Assigned to ${assignee ?? "a staff member"}`
+              : e.kind === "RESOLVED"
+                ? e.detail
+                  ? clip(e.detail)
+                  : `Marked as resolved — “${clip(e.title, 60)}”`
+                : e.kind === "REOPENED"
+                  ? `“${clip(e.title, 60)}” is open again`
+                  : `${e.who ?? "Someone"}: ${clip(e.detail ?? "")}`;
+        return {
+          key: e.key,
+          at: e.at,
+          icon: EVENT[e.kind].icon,
+          text: (
+            <span className="block min-w-0">
+              <span className="block truncate font-medium">{EVENT[e.kind].label}</span>
+              {/* The complaint number never truncates; the detail gives way first. */}
+              <span className="flex min-w-0 items-baseline gap-1 text-xs text-muted-foreground">
+                <span className="shrink-0 whitespace-nowrap font-mono font-semibold text-foreground">
+                  {e.number}
+                </span>
+                <span className="truncate">· {sub}</span>
+              </span>
+            </span>
+          ),
+        };
+      }),
+    [activityQ.data, wardenNames, userId],
+  );
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const rows = await fetchAllComplaints(filters, sort);
+      if (rows.length === 0) {
+        toast.info("No complaints match the current filters.");
+        return;
+      }
+      const at = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-IN") : "");
+      downloadCsv(
+        `complaints-${propertySlug}-${new Date().toISOString().slice(0, 10)}.csv`,
+        [
+          "Complaint #",
+          "Title",
+          "Description",
+          "Student",
+          "Admission #",
+          "Room",
+          "Block",
+          "Category",
+          "Priority",
+          "Status",
+          "Assigned warden",
+          "Raised at",
+          "SLA due",
+          "SLA state",
+          "Resolved at",
+          "Resolution summary",
+        ],
+        rows.map((c) => {
+          const place = complaintLocation(permissions, c);
+          return [
+            c.complaint_number,
+            c.title,
+            c.description,
+            c.is_anonymous ? "Anonymous" : (c.student_full_name ?? ""),
+            c.is_anonymous ? "" : (c.student_admission_number ?? ""),
+            place.room ?? "",
+            place.block ?? "",
+            c.category_name ?? "",
+            c.priority,
+            statusLabel(c.status),
+            c.assigned_to ? (nameOf(c.assigned_to) ?? "Assigned") : "",
+            at(c.created_at),
+            at(c.sla_due_at),
+            complaintSla(c).label,
+            at(c.resolved_at),
+            c.resolution_summary ?? "",
+          ];
+        }),
+      );
+      toast.success(`Exported ${rows.length.toLocaleString("en-IN")} complaints`);
+    } catch (e) {
+      toast.error(getErrorMessage(e, "We couldn't export complaints."));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const blocks = blocksQ.data ?? [];
+  // A failed count shows "—" with Try again, never a made-up 0.
+  const kpiState = {
+    isLoading: statsQ.isLoading,
+    isError: statsQ.isError,
+    onRetry: () => statsQ.refetch(),
+  };
+  const count = (n: number | undefined) => (n ?? 0).toLocaleString("en-IN");
+
+  // Search and filters, shown inside the complaints card header.
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-2 @[72rem]:flex-nowrap">
+      <div className="relative w-full @[30rem]:w-60 @[72rem]:w-auto @[72rem]:min-w-32 @[72rem]:max-w-56 @[72rem]:flex-1">
+        <Search
+          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <Input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search complaints…"
+          aria-label="Search complaints by number, title, student or room"
+          className="h-9 rounded-xl pl-9 text-sm"
+        />
+      </div>
+      <div
+        className="order-last flex w-full flex-wrap gap-1 rounded-xl border border-border/80 bg-card p-1 @[72rem]:order-none @[72rem]:w-auto @[72rem]:shrink-0 @[72rem]:flex-nowrap"
+        role="radiogroup"
+        aria-label="Filter complaints by status"
+      >
+        {STATUS_FILTERS.map((s) => {
+          const on = status === s;
+          const n = chipCountsQ.data?.[s];
+          return (
+            <button
+              key={s}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => setStatus(s)}
+              className={cn(
+                "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                on
+                  ? "bg-primary/10 text-primary"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {s !== "ALL" ? (
+                <span className={cn("h-2 w-2 rounded-full", CHIP_DOT[s])} aria-hidden="true" />
+              ) : null}
+              {s === "ALL" ? "All" : (STATUS_META[s]?.label ?? s)}
+              {n !== undefined ? (
+                <span className="tabular-nums opacity-70">{n.toLocaleString("en-IN")}</span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+      <Select value={categoryId} onValueChange={setCategoryId}>
+        <SelectTrigger
+          className="h-9 w-auto min-w-24 max-w-40 gap-2 rounded-xl text-sm"
+          aria-label="Category"
+        >
+          {/* Short label for "All", like the mockup; otherwise the chosen item's text. */}
+          <SelectValue>{categoryId === "ALL" ? "Category" : undefined}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="ALL">All categories</SelectItem>
+          {(categoriesQ.data ?? []).map((c) => (
+            <SelectItem key={c.id} value={c.id}>
+              {c.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {blocks.length > 0 ? (
+        <Select value={blockId} onValueChange={setBlockId}>
+          <SelectTrigger
+            className="h-9 w-auto min-w-24 max-w-36 gap-2 rounded-xl text-sm"
+            aria-label="Block"
+          >
+            <SelectValue>{blockId === "ALL" ? "Block" : undefined}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ALL">All blocks</SelectItem>
+            {blocks.map((b) => (
+              <SelectItem key={b.id} value={b.id}>
+                {b.name}
+              </SelectItem>
+            ))}
+            <SelectItem value="none">No block</SelectItem>
+          </SelectContent>
+        </Select>
+      ) : null}
+      {isStaff ? (
+        <>
+          {/* The Warden's former complaints page filtered by priority and showed their own
+                    queue (unassigned + assigned to them); both stay available here. Complaints are
+                    only ever assigned to Wardens, so an Accountant gets the priority filter only. */}
+          <Select value={priority} onValueChange={(v) => setPriority(isPriority(v) ? v : "ALL")}>
+            <SelectTrigger
+              className="h-9 w-auto min-w-24 max-w-36 gap-2 rounded-xl text-sm"
+              aria-label="Priority"
+            >
+              <SelectValue>{priority === "ALL" ? "Priority" : undefined}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ALL">All priorities</SelectItem>
+              {PRIORITY_OPTIONS.map((p) => (
+                <SelectItem key={p} value={p}>
+                  {PRIORITY_META[p]?.label ?? p}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {isWarden ? (
+            <Select
+              value={mineOnly ? "MINE" : "ALL"}
+              onValueChange={(v) => setMineOnly(v === "MINE")}
+            >
+              <SelectTrigger
+                className="h-9 w-auto min-w-24 max-w-48 gap-2 rounded-xl text-sm"
+                aria-label="Assignee"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Everyone's</SelectItem>
+                <SelectItem value="MINE">Mine &amp; unassigned</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div className="w-full space-y-4 sm:space-y-5">
+      {showTitle ? (
+        <ModulePageHeader
+          icon={MessageSquareWarning}
+          title="Complaints"
+          description={
+            isStaff
+              ? "Track, work on and resolve residents' complaints"
+              : "Track, assign and resolve residents' complaints"
+          }
+          actions={
+            <>
+              {headerExtra}
+              {permissions.canAssign ? (
+                <Button
+                  variant="outline"
+                  className="h-10 gap-2 rounded-xl"
+                  onClick={() => setAssignOpen(true)}
+                >
+                  <UserPlus className="h-4 w-4" aria-hidden="true" /> Assign warden
+                </Button>
+              ) : null}
+              {permissions.canExport ? (
+                <Button
+                  variant="outline"
+                  className="h-10 gap-2 rounded-xl"
+                  onClick={exportCsv}
+                  disabled={exporting}
+                  title="Download the complaints matching the current filters as CSV"
+                >
+                  {exporting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  Export
+                </Button>
+              ) : null}
+              {permissions.canCreate ? (
+                <Button
+                  className="h-10 gap-2 rounded-xl px-4 font-semibold"
+                  onClick={() => setForm({ mode: "new" })}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" /> New complaint
+                </Button>
+              ) : null}
+            </>
+          }
+        />
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_400px]">
+        {/* Sized by this column, not the viewport: from 2xl the side column takes 400px of it. */}
+        <div className="@container flex min-w-0 flex-col gap-4">
+          <div className="grid grid-cols-1 gap-3 @[30rem]:grid-cols-2 @[30rem]:gap-4 @[56rem]:grid-cols-4">
+            <FinanceKpiTile
+              {...kpiState}
+              icon={TriangleAlert}
+              label="Open complaints"
+              value={count(stats?.unresolved)}
+              caption="Not resolved yet"
+            />
+            <FinanceKpiTile
+              {...kpiState}
+              icon={Wrench}
+              label="In progress"
+              value={count(stats?.inProgress)}
+              caption="Being worked on"
+            />
+            <FinanceKpiTile
+              {...kpiState}
+              icon={CheckCircle2}
+              label="Resolved this week"
+              value={count(stats?.resolvedThisWeek)}
+              caption="Since Monday"
+            />
+            <FinanceKpiTile
+              {...kpiState}
+              icon={Siren}
+              label="SLA breached"
+              value={count(stats?.slaBreached)}
+              caption="Open past their SLA"
+            />
+          </div>
+
+          <ComplaintsBoardCard
+            filters={filters}
+            view={view}
+            onViewChange={setView}
+            sort={sort}
+            onSortChange={setSort}
+            toolbar={toolbar}
+            onClearUrgent={() => setUrgentOnly(false)}
+            onClearUnresolved={() => setUnresolvedOnly(false)}
+            actions={actions}
+            permissions={permissions}
+          />
+        </div>
+
+        <div className="grid min-w-0 grid-cols-1 content-start gap-4 md:grid-cols-2 2xl:flex 2xl:flex-col">
+          {/* The sidebar pages carry these actions in the page header; the property tab has no
+              header, so it keeps them here. */}
+          {showTitle ? null : (
+            <ComplaintQuickActionsCard
+              onNew={permissions.canCreate ? () => setForm({ mode: "new" }) : undefined}
+              onAssign={permissions.canAssign ? () => setAssignOpen(true) : undefined}
+              onExport={permissions.canExport ? exportCsv : undefined}
+              isExporting={exporting}
+            />
+          )}
+          <ComplaintInsightsCard
+            stats={stats}
+            isLoading={statsQ.isLoading}
+            isError={statsQ.isError}
+          />
+          <PriorityQueueCard
+            rows={queueQ.data?.rows ?? []}
+            total={queueQ.data?.total ?? 0}
+            isLoading={queueQ.isPending}
+            isError={queueQ.isError}
+            onOpen={(c) => setDetails(c)}
+            onViewAll={() => {
+              setUrgentOnly(true);
+              setStatus("ALL");
+              setSort({ key: "sla", dir: "asc" });
+              setView("list");
+            }}
+          />
+          <ActivityTimelineCard
+            title="Recent complaint activity"
+            icon={Activity}
+            items={timeline}
+            isLoading={activityQ.isPending}
+            isError={activityQ.isError}
+            errorText="Couldn’t load complaint activity. Please refresh to try again."
+            emptyText="No complaint activity yet."
+            minItems={4}
+            className="2xl:flex-1"
+          />
+        </div>
+      </div>
+
+      {form && (form.mode === "new" ? permissions.canCreate : permissions.canEdit) ? (
+        <ComplaintFormDialog
+          key={form.mode === "edit" ? form.complaint.id : "new"}
+          property={{ id: propertyId, tenant_id: tenantId }}
+          complaint={form.mode === "edit" ? form.complaint : null}
+          wardens={wardensQ.data}
+          onClose={() => setForm(null)}
+          onSaved={refresh}
+        />
+      ) : null}
+      {details ? (
+        <ComplaintDetailsSheet
+          complaint={details}
+          userId={userId}
+          wardenName={nameOf(details.assigned_to)}
+          area={area}
+          permissions={permissions}
+          onClose={closeDetails}
+          onEdit={() => {
+            setForm({ mode: "edit", complaint: details });
+            closeDetails();
+          }}
+          onStatus={(target) => {
+            setStatusChange({ complaint: details, target });
+            closeDetails();
+          }}
+        />
+      ) : null}
+      {statusChange ? (
+        <ComplaintStatusDialog
+          key={`${statusChange.complaint.id}-${statusChange.target}`}
+          complaint={statusChange.complaint}
+          target={statusChange.target}
+          wardens={wardensQ.data}
+          area={area}
+          onClose={() => setStatusChange(null)}
+          onDone={refresh}
+        />
+      ) : null}
+      {assignOpen && permissions.canAssign ? (
+        <AssignWardenDialog
+          propertyId={propertyId}
+          wardens={wardensQ.data}
+          onClose={() => setAssignOpen(false)}
+          onDone={refresh}
+        />
+      ) : null}
+    </div>
+  );
+}

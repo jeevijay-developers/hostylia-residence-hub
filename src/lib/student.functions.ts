@@ -216,6 +216,8 @@ const bulkImportSchema = z.object({
 type BulkImportInput = z.infer<typeof bulkImportSchema>;
 
 const LOOKUP_CHUNK = 150;
+/** Beds page size for the import lookup; matches PostgREST's default max-rows. */
+const BED_PAGE = 1000;
 
 function chunked<T>(values: T[]): T[][] {
   const out: T[][] = [];
@@ -333,25 +335,34 @@ async function loadImportContext(
         });
       }
     }
+    // Paged until an empty page: PostgREST silently caps every response at max-rows (1000 by
+    // default), and 150 dorm rooms easily hold more beds than that. Advancing by the rows actually
+    // returned keeps this correct whatever the server's cap is.
     for (const part of chunked([...rooms.keys()])) {
-      const { data: rows, error } = await supabase
-        .from("beds")
-        .select("id, room_id, code, status, rent_override_paise")
-        .in("room_id", part)
-        .is("deleted_at", null);
-      if (error) throw new Error(error.message);
-      for (const b of rows ?? []) {
-        const room = rooms.get(b.room_id);
-        if (!room) continue;
-        const bed: ImportBed = {
-          bedId: b.id,
-          roomNumber: room.roomNumber,
-          code: b.code,
-          status: b.status,
-          roomStatus: room.status,
-          rentPaise: b.rent_override_paise ?? room.baseRentPaise,
-        };
-        existing.beds.set(importBedKey(room.roomNumber, b.code), bed);
+      for (let from = 0; ;) {
+        const { data: rows, error } = await supabase
+          .from("beds")
+          .select("id, room_id, code, status, rent_override_paise")
+          .in("room_id", part)
+          .is("deleted_at", null)
+          .order("id")
+          .range(from, from + BED_PAGE - 1);
+        if (error) throw new Error(error.message);
+        if (!rows || rows.length === 0) break;
+        from += rows.length;
+        for (const b of rows) {
+          const room = rooms.get(b.room_id);
+          if (!room) continue;
+          const bed: ImportBed = {
+            bedId: b.id,
+            roomNumber: room.roomNumber,
+            code: b.code,
+            status: b.status,
+            roomStatus: room.status,
+            rentPaise: b.rent_override_paise ?? room.baseRentPaise,
+          };
+          existing.beds.set(importBedKey(room.roomNumber, b.code), bed);
+        }
       }
     }
   };
@@ -460,6 +471,8 @@ export const bulkImportStudents = createServerFn({ method: "POST" })
                 amount_paise: n.duesPaise,
                 due_date: today,
                 note: "Imported from CSV",
+                // Fresh per row: an import run is never replayed, the key just has to be unique.
+                request_id: crypto.randomUUID(),
                 payment: n.payment
                   ? {
                       amount_paise: n.payment.amountPaise,
@@ -1257,7 +1270,9 @@ export const previewMoveOut = createServerFn({ method: "POST" })
     if (settlement && settlement.refundable_paise > 0) {
       const { data: pays } = await supabase
         .from("payments")
-        .select("id, payment_number, amount_paise, paid_at, invoice:invoices!inner(allocation_id)")
+        .select(
+          "id, payment_number, amount_paise, paid_at, invoice:invoices!inner(allocation_id, fee_plan_id)",
+        )
         .eq("invoice.allocation_id", data.allocation_id)
         .eq("status", "CAPTURED")
         .or("provider.is.null,provider.neq.simulated")
@@ -1274,13 +1289,20 @@ export const previewMoveOut = createServerFn({ method: "POST" })
       for (const r of existing ?? []) {
         used.set(r.payment_id, (used.get(r.payment_id) ?? 0) + r.amount_paise);
       }
+      // Fee-plan invoice payments first (oldest first, so the move-in invoice that carries the
+      // deposit leads), one-off / opening-dues payments last: the refund form defaults to the
+      // first entry, and a deposit refund must not default onto an admission-fee payment.
+      // Array.prototype.sort is stable, so paid_at order is kept within each group.
       refundPayments = (pays ?? [])
         .map((p) => ({
           id: p.id,
           payment_number: p.payment_number,
           remaining_paise: p.amount_paise - (used.get(p.id) ?? 0),
+          isOneOff: p.invoice.fee_plan_id === null,
         }))
-        .filter((p) => p.remaining_paise > 0);
+        .sort((a, b) => Number(a.isOneOff) - Number(b.isOneOff))
+        .filter((p) => p.remaining_paise > 0)
+        .map(({ isOneOff, ...p }) => p);
     }
 
     return {

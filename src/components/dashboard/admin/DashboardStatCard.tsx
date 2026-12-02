@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Area, AreaChart, ResponsiveContainer, YAxis } from "recharts";
+import { SvgSparkline } from "@/components/charts/SvgCharts";
 import { Minus, Triangle } from "lucide-react";
 
 import { Skeleton } from "@/components/ui/skeleton";
@@ -144,31 +144,5 @@ export function StatProgress({ percent, label }: { percent: number; label: strin
  * baseline rather than an empty gap.
  */
 export function StatSparkline({ values, id }: { values: number[]; id: string }) {
-  const series = values.length >= 2 ? values : [values[0] ?? 0, values[0] ?? 0];
-  const data = series.map((v, i) => ({ i, v }));
-  const gradientId = `spark-${id}`;
-  return (
-    <div className="h-10 w-full" aria-hidden="true">
-      <ResponsiveContainer>
-        <AreaChart data={data} margin={{ top: 3, right: 1, bottom: 1, left: 1 }}>
-          <defs>
-            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--primary)" stopOpacity={0.28} />
-              <stop offset="100%" stopColor="var(--primary)" stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <YAxis hide domain={[0, (max: number) => (max > 0 ? max : 1)]} />
-          <Area
-            type="monotone"
-            dataKey="v"
-            stroke="var(--primary)"
-            strokeWidth={2}
-            fill={`url(#${gradientId})`}
-            isAnimationActive={false}
-            dot={false}
-          />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
+  return <SvgSparkline values={values} id={id} className="block h-10 w-full" />;
 }

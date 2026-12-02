@@ -3,7 +3,10 @@ import { useServerFn } from "@tanstack/react-start";
 
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { getNoticeChannelAvailability } from "@/lib/notice.functions";
+import {
+  getNoticeChannelAvailability,
+  type NoticeChannelAvailabilityMap,
+} from "@/lib/notice.functions";
 import {
   isNoticeCategory,
   readNoticeDefaultChannels,
@@ -24,7 +27,7 @@ import {
  * never shown. The same rules decide what the server lets you edit (src/lib/notice.functions.ts).
  */
 
-export const NOTICE_PAGE = 8;
+export const NOTICE_PAGE = 10;
 
 export const NOTICE_FILTERS = ["ALL", "ACTIVE", "SCHEDULED", "ARCHIVED"] as const;
 export type NoticeFilter = (typeof NOTICE_FILTERS)[number];
@@ -81,6 +84,8 @@ export interface PropertyNotice {
   published_at: string | null;
   expires_at: string | null;
   created_at: string;
+  /** Author (auth user id). Wardens may only change notices they created (notices UPDATE policy). */
+  created_by: string | null;
   /** CUSTOM notices: how many residents are on the stored recipient list. */
   recipientCount: number | null;
 }
@@ -118,6 +123,7 @@ async function toNotices(rows: Tables<"notices">[]): Promise<PropertyNotice[]> {
     published_at: r.published_at,
     expires_at: r.expires_at,
     created_at: r.created_at,
+    created_by: r.created_by,
     recipientCount: r.audience_type === "CUSTOM" ? (counts.get(r.id) ?? null) : null,
   }));
 }
@@ -157,8 +163,17 @@ export function useNoticeCounts(propertyId: string) {
   });
 }
 
+/** Columns the notices table can be sorted by. */
+export type NoticeSortKey = "publish" | "expires";
+export interface NoticeSort {
+  key: NoticeSortKey;
+  dir: "asc" | "desc";
+}
+export const DEFAULT_NOTICE_SORT: NoticeSort = { key: "publish", dir: "desc" };
+
 interface NoticeListOptions {
   q: string;
+  sort: NoticeSort;
   filter: NoticeFilter;
   category: NoticeCategory | "ALL";
   /** null = every audience. */
@@ -166,7 +181,7 @@ interface NoticeListOptions {
   page: number;
 }
 
-/** One page (8) of the property's notices, newest publish time first, filtered in the database. */
+/** One page of the property's notices in the chosen order, filtered and paged in the database. */
 export function useNoticeList(propertyId: string, opts: NoticeListOptions) {
   return useQuery({
     queryKey: [
@@ -178,6 +193,8 @@ export function useNoticeList(propertyId: string, opts: NoticeListOptions) {
       opts.category,
       opts.audience,
       opts.page,
+      opts.sort.key,
+      opts.sort.dir,
     ],
     placeholderData: keepPreviousData,
     queryFn: async (): Promise<{ rows: PropertyNotice[]; total: number }> => {
@@ -190,9 +207,16 @@ export function useNoticeList(propertyId: string, opts: NoticeListOptions) {
         .select("*", { count: "exact" })
         .eq("property_id", propertyId)
         .is("deleted_at", null)
-        .order("publish_at", { ascending: false, nullsFirst: false })
-        .order("created_at", { ascending: false })
         .range(from, from + NOTICE_PAGE - 1);
+      const ascending = opts.sort.dir === "asc";
+      // Notices with no time set (no expiry, not scheduled) always sort last.
+      query =
+        opts.sort.key === "expires"
+          ? query
+              .order("expires_at", { ascending, nullsFirst: false })
+              .order("publish_at", { ascending: false, nullsFirst: false })
+          : query.order("publish_at", { ascending, nullsFirst: false });
+      query = query.order("created_at", { ascending: false }).order("id");
       if (opts.filter === "ACTIVE") query = query.eq("status", "PUBLISHED").or(notLapsed(nowIso));
       if (opts.filter === "SCHEDULED") query = query.in("status", PENDING).or(notLapsed(nowIso));
       if (opts.filter === "ARCHIVED") {
@@ -246,16 +270,36 @@ export function usePropertyNoticeDefaults(propertyId: string | null | undefined)
 }
 
 /**
- * Which channels can really deliver right now, asked of the server (which asks the sender). Same cache
- * entry as the Notice Composer. In-app never depends on a provider.
+ * Which channels can really deliver right now, asked of the server (which asks the sender). In-app never
+ * depends on a provider.
+ *
+ * `externalUnavailableReason`: for a user the provider check (and publishNotice) refuses outright — see
+ * NoticesPermissions.externalChannelsUnavailableReason. The server is not asked; SMS / WhatsApp / Email
+ * are reported unavailable with that reason, so they read as unavailable rather than as a failed check.
  */
-export function useNoticeChannelAvailability(tenantId: string | null | undefined) {
+export function useNoticeChannelAvailability(
+  tenantId: string | null | undefined,
+  externalUnavailableReason: string | null = null,
+) {
   const fn = useServerFn(getNoticeChannelAvailability);
   return useQuery({
-    queryKey: ["notice-channel-availability", tenantId],
+    queryKey: externalUnavailableReason
+      ? ["notice-channel-availability", tenantId, { unavailable: externalUnavailableReason }]
+      : ["notice-channel-availability", tenantId],
     enabled: !!tenantId,
     staleTime: 60_000,
-    queryFn: () => fn({ data: { tenant_id: tenantId ?? "" } }),
+    queryFn: (): Promise<NoticeChannelAvailabilityMap> => {
+      if (externalUnavailableReason) {
+        const off = { available: false, reason: externalUnavailableReason };
+        return Promise.resolve({
+          IN_APP: { available: true, reason: null },
+          SMS: off,
+          WHATSAPP: off,
+          EMAIL: off,
+        });
+      }
+      return fn({ data: { tenant_id: tenantId ?? "" } });
+    },
   });
 }
 

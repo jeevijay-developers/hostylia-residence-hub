@@ -86,6 +86,38 @@ export function PriorityFlag({ priority }: { priority: string }) {
   );
 }
 
+/** Priority as a pill that is always shown (Normal included), for the notices table. */
+export function NoticePriorityPill({ priority }: { priority: string }) {
+  const tone =
+    priority === "URGENT"
+      ? { label: "Urgent", className: "bg-destructive/10 text-destructive" }
+      : priority === "IMPORTANT"
+        ? { label: "Important", className: "bg-warning/10 text-warning" }
+        : { label: "Normal", className: "bg-muted text-muted-foreground" };
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium",
+        tone.className,
+      )}
+    >
+      <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+      {tone.label}
+    </span>
+  );
+}
+
+/** The expiry column: when the notice stops showing in feeds, or "No expiry". */
+export function NoticeExpiry({ notice }: { notice: PropertyNotice }) {
+  return notice.expires_at ? (
+    <span className="whitespace-nowrap text-sm text-foreground">
+      {formatIstDateTime(notice.expires_at)}
+    </span>
+  ) : (
+    <span className="whitespace-nowrap text-sm text-muted-foreground">No expiry</span>
+  );
+}
+
 export function AudienceCell({ notice }: { notice: PropertyNotice }) {
   return (
     // One line (audience, then its channels), so it lines up with the other single-line columns.
@@ -130,14 +162,17 @@ export function NoticeWhen({
   notice,
   phase,
   className,
+  showExpiry = true,
 }: {
   notice: PropertyNotice;
   phase: NoticePhase;
   className?: string;
+  /** False where expiry has its own column (the notices table). */
+  showExpiry?: boolean;
 }) {
   const when = notice.published_at ?? notice.publish_at;
   const note =
-    notice.expires_at && phase !== "ARCHIVED"
+    showExpiry && notice.expires_at && phase !== "ARCHIVED"
       ? `Expires ${formatIstDateTime(notice.expires_at)}`
       : !notice.published_at && phase === "ARCHIVED"
         ? "Never sent"

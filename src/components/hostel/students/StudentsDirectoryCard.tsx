@@ -16,7 +16,11 @@ import {
   StudentStatusDot,
   StudentStatusPill,
 } from "@/components/hostel/students/StudentStatusPill";
-import { StudentRowActions } from "@/components/hostel/students/StudentRowActions";
+import {
+  StudentRowActions,
+  StudentRowDialog,
+  type StudentRowDialogState,
+} from "@/components/hostel/students/StudentRowActions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -29,6 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
   DIRECTORY_PAGE_SIZE,
@@ -39,6 +44,11 @@ import {
   type StudentFilter,
 } from "@/lib/property-students";
 import { formatRupees } from "@/lib/student-placement";
+import {
+  studentDetailLink,
+  type StudentsArea,
+  type StudentsPermissions,
+} from "@/lib/students-access";
 import { cn } from "@/lib/utils";
 
 const FILTER_META: Record<StudentFilter, { label: string; count: (c: StudentCounts) => number }> = {
@@ -110,19 +120,30 @@ const Dash = () => <span className="text-muted-foreground">—</span>;
 /**
  * The property's students: search (name, admission ID, email, phone), status
  * chips with counts, 8 rows per page from the database, and each row's
- * guardian, room/bed, dues and lifecycle actions.
+ * guardian, room/bed, dues and lifecycle actions. The Dues column is left out
+ * when the caller can't see invoices (it would otherwise read "Not billed").
  */
 export function StudentsDirectoryCard({
   tenantId,
   propertyId,
+  area,
+  permissions,
   counts,
+  initialFilter = "ALL",
 }: {
   tenantId: string;
   propertyId: string;
+  area: StudentsArea;
+  permissions: StudentsPermissions;
   counts?: StudentCounts;
+  /** Chip selected on first render (deep links such as ?status=NOTICE_GIVEN). */
+  initialFilter?: StudentFilter;
 }) {
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<StudentFilter>("ALL");
+  const [filter, setFilter] = useState<StudentFilter>(initialFilter);
+  // Row dialogs live here, with a snapshot of the row, so a refetch that moves the row off the
+  // page or out of the filter (e.g. after recording its first payment) can't close one mid-edit.
+  const [openDialog, setOpenDialog] = useState<StudentRowDialogState | null>(null);
   const q = useDebouncedValue(search.trim(), 300);
   // A new search or filter starts again from page 1.
   const pageKey = `${q}|${filter}`;
@@ -144,6 +165,7 @@ export function StudentsDirectoryCard({
   }, [isStale, page, pages, pageKey]);
 
   const isFiltered = q !== "" || filter !== "ALL";
+  const showDues = permissions.canViewDues;
 
   return (
     <Card className="flex h-full min-w-0 flex-col rounded-2xl border-border/80 shadow-card-ambient">
@@ -168,27 +190,25 @@ export function StudentsDirectoryCard({
             />
           </div>
         </div>
-        <div
-          className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]"
-          role="radiogroup"
+        {/* Radix supplies the roving tabindex and Arrow / Home / End keys. */}
+        <ToggleGroup
+          type="single"
+          value={filter}
+          onValueChange={(v) => {
+            // A single group sends "" when the active chip is pressed again: keep the filter.
+            const next = STUDENT_FILTERS.find((f) => f === v);
+            if (next) setFilter(next);
+          }}
           aria-label="Filter students by status"
+          className="justify-start gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]"
         >
           {STUDENT_FILTERS.map((f) => {
             const meta = FILTER_META[f];
-            const on = filter === f;
             return (
-              <button
+              <ToggleGroupItem
                 key={f}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => setFilter(f)}
-                className={cn(
-                  "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  on
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
+                value={f}
+                className="h-8 min-w-0 shrink-0 gap-1.5 whitespace-nowrap rounded-full border border-border px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:text-primary"
               >
                 {f !== "ALL" ? <StudentStatusDot status={f} /> : null}
                 {meta.label}
@@ -197,10 +217,10 @@ export function StudentsDirectoryCard({
                     ({meta.count(counts).toLocaleString("en-IN")})
                   </span>
                 ) : null}
-              </button>
+              </ToggleGroupItem>
             );
           })}
-        </div>
+        </ToggleGroup>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col">
         {dirQ.isLoading ? (
@@ -229,7 +249,9 @@ export function StudentsDirectoryCard({
             <p className="mt-1 text-sm text-muted-foreground">
               {isFiltered
                 ? "Try another name, ID, phone or status."
-                : "Add a student or share the public admission form to get started."}
+                : permissions.canCreate
+                  ? "Add a student or share the public admission form to get started."
+                  : "Share the public admission form to get started."}
             </p>
           </div>
         ) : (
@@ -237,7 +259,7 @@ export function StudentsDirectoryCard({
             className={cn("transition-opacity", dirQ.isFetching && "opacity-70")}
             aria-busy={dirQ.isFetching}
           >
-            <Table className="min-w-[960px]">
+            <Table className={showDues ? "min-w-[960px]" : "min-w-[860px]"}>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="w-10">#</TableHead>
@@ -247,7 +269,7 @@ export function StudentsDirectoryCard({
                   <TableHead>Guardian</TableHead>
                   <TableHead>Room / Bed</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Dues</TableHead>
+                  {showDues ? <TableHead>Dues</TableHead> : null}
                   <TableHead className="w-12 text-right">
                     <span className="sr-only">Actions</span>
                   </TableHead>
@@ -261,8 +283,7 @@ export function StudentsDirectoryCard({
                     </TableCell>
                     <TableCell>
                       <Link
-                        to="/admin/students/$id"
-                        params={{ id: r.id }}
+                        {...studentDetailLink(area, r.id)}
                         className="group flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <StudentAvatar id={r.id} name={r.full_name} />
@@ -320,11 +341,19 @@ export function StudentsDirectoryCard({
                     <TableCell>
                       <StudentStatusPill status={r.archivedAt ? "ARCHIVED" : r.status} />
                     </TableCell>
-                    <TableCell className="text-sm">
-                      <DuesCell dues={r.dues} />
-                    </TableCell>
+                    {showDues ? (
+                      <TableCell className="text-sm">
+                        <DuesCell dues={r.dues} />
+                      </TableCell>
+                    ) : null}
                     <TableCell className="text-right">
-                      <StudentRowActions row={r} tenantId={tenantId} propertyId={propertyId} />
+                      <StudentRowActions
+                        row={r}
+                        propertyId={propertyId}
+                        area={area}
+                        permissions={permissions}
+                        onOpenDialog={(kind) => setOpenDialog({ kind, row: r })}
+                      />
                     </TableCell>
                   </TableRow>
                 ))}
@@ -381,6 +410,17 @@ export function StudentsDirectoryCard({
               </div>
             ) : null}
           </nav>
+        ) : null}
+
+        {openDialog ? (
+          <StudentRowDialog
+            key={`${openDialog.kind}:${openDialog.row.id}`}
+            dialog={openDialog}
+            tenantId={tenantId}
+            propertyId={propertyId}
+            permissions={permissions}
+            onClose={() => setOpenDialog(null)}
+          />
         ) : null}
       </CardContent>
     </Card>

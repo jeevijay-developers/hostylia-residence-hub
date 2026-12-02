@@ -12,6 +12,7 @@ import {
   usePropertyMoveOutNotices,
   type MoveOutNoticeRow,
 } from "@/lib/property-students";
+import { studentDetailLink, studentMoveOutLink, type StudentsArea } from "@/lib/students-access";
 import { cn } from "@/lib/utils";
 
 /** A calendar date ("2026-12-05") as "05 Dec 2026", without a timezone shift. */
@@ -27,14 +28,25 @@ const fmtDate = (d: string) =>
 const todayIst = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
-function NoticeRow({ n, today }: { n: MoveOutNoticeRow; today: string }) {
+function NoticeRow({
+  n,
+  today,
+  area,
+  canMoveOut,
+}: {
+  n: MoveOutNoticeRow;
+  today: string;
+  area: StudentsArea;
+  canMoveOut: boolean;
+}) {
   const isOverdue = !!n.requestedDate && n.requestedDate.slice(0, 10) < today;
   const place = n.room ? `${n.room}${n.bed ? ` / ${n.bed}` : ""}` : "No bed";
+  const moveOutLink = canMoveOut ? studentMoveOutLink(area, n.studentId) : null;
   return (
     <li>
       <Link
-        to="/admin/students/$id/move-out"
-        params={{ id: n.studentId }}
+        // Without move-out access (or a move-out page in this area) the row opens the profile.
+        {...(moveOutLink ?? studentDetailLink(area, n.studentId))}
         className="group flex items-center gap-3 rounded-lg py-2.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <StudentAvatar id={n.studentId} name={n.name} />
@@ -75,9 +87,14 @@ function NoticeRow({ n, today }: { n: MoveOutNoticeRow; today: string }) {
 export function MoveOutNoticesCard({
   tenantId,
   propertyId,
+  area,
+  canMoveOut,
 }: {
   tenantId: string;
   propertyId: string;
+  area: StudentsArea;
+  /** Rows open the move-out wizard; otherwise the student's profile. */
+  canMoveOut: boolean;
 }) {
   const [page, setPage] = useState(0);
   const noticesQ = usePropertyMoveOutNotices(tenantId, propertyId, page);
@@ -131,7 +148,13 @@ export function MoveOutNoticesCard({
           <>
             <ul className="divide-y divide-border/60" aria-busy={noticesQ.isFetching}>
               {rows.map((n) => (
-                <NoticeRow key={n.allocationId} n={n} today={today} />
+                <NoticeRow
+                  key={n.allocationId}
+                  n={n}
+                  today={today}
+                  area={area}
+                  canMoveOut={canMoveOut}
+                />
               ))}
             </ul>
             <CardPager page={page} pages={pages} onPageChange={setPage} label="move-out notices" />

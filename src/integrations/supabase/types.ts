@@ -5389,6 +5389,31 @@ export type Database = {
         Args: { _complaint_id: string }
         Returns: boolean
       }
+      fn_complaint_tab_counts: {
+        Args: {
+          p_block_id?: string
+          p_category_id?: string
+          p_mine_for?: string
+          p_priority?: string
+          p_property_id: string
+          p_q?: string
+          p_resolved_since: string
+          p_unresolved_only?: boolean
+          p_urgent_only?: boolean
+        }
+        Returns: {
+          all_count: number
+          assigned_count: number
+          cancelled_count: number
+          closed_count: number
+          in_progress_count: number
+          open_count: number
+          resolved_count: number
+          resolved_since_count: number
+          sla_breached_count: number
+          unresolved_count: number
+        }[]
+      }
       fn_complete_refund: {
         Args: {
           p_decision: string

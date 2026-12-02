@@ -13,6 +13,22 @@ const monthlyAttendanceFilter = z.object({
   month: z.string().regex(/^\d{4}-\d{2}-01$/),
 });
 
+/** A row from a report view / RPC: typed loosely, then read field by field. */
+type ReportRow = Record<string, unknown>;
+
+/** The string value of `key`, or null. */
+function strField(r: ReportRow, key: string): string | null {
+  const v = r[key];
+  return typeof v === "string" && v ? v : null;
+}
+
+/** Distinct non-empty string values of `key` across rows. */
+function distinct(rows: ReportRow[], key: string): string[] {
+  return Array.from(
+    new Set(rows.map((r) => strField(r, key)).filter((v): v is string => v !== null)),
+  );
+}
+
 /**
  * Occupancy accuracy per block for a property.
  * View v_occupancy_summary has security_invoker so RLS on `beds` applies.
@@ -27,67 +43,21 @@ export const getOccupancyReport = createServerFn({ method: "POST" })
       .select("*")
       .eq("property_id", data.property_id);
     if (error) throw new Error(error.message);
+    const list = (rows ?? []) as ReportRow[];
     // Join block names
-    const blockIds = Array.from(
-      new Set((rows ?? []).map((r: any) => r.block_id).filter(Boolean)),
-    ) as string[];
+    const blockIds = distinct(list, "block_id");
     let blockNames: Record<string, string> = {};
     if (blockIds.length > 0) {
       const { data: bl } = await supabase.from("blocks").select("id, name").in("id", blockIds);
       blockNames = Object.fromEntries((bl ?? []).map((b) => [b.id, b.name]));
     }
-    return (rows ?? []).map((r: any) => ({
-      ...r,
-      block_name: r.block_id ? (blockNames[r.block_id] ?? "(unnamed block)") : "(no block)",
-    }));
-  });
-
-/**
- * Aging summary — read from the same v_invoice_aging view the
- * finance summary page uses, so both surfaces agree exactly.
- */
-export const getAgingReport = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((d) => propertyFilter.parse(d))
-  .handler(async ({ data, context }) => {
-    const { supabase } = context;
-    const { data: rows, error } = await supabase
-      .from("v_invoice_aging" as never)
-      .select(
-        "id, invoice_number, student_id, issue_date, due_date, status, total_paise, paid_paise, balance_paise, days_overdue, aging_bucket, students(full_name)" as never,
-      )
-      .eq("property_id", data.property_id)
-      .order("days_overdue", { ascending: false })
-      .limit(500);
-    if (error) throw new Error(error.message);
-
-    const buckets: Record<string, number> = { current: 0, "0-30": 0, "31-60": 0, "60+": 0 };
-    let totalOutstanding = 0;
-    let totalCollected = 0;
-    let totalIssued = 0;
-    let overdueDaysSum = 0;
-    let overdueCount = 0;
-    for (const r of (rows ?? []) as any[]) {
-      totalIssued += r.total_paise;
-      totalCollected += r.paid_paise;
-      if (r.aging_bucket !== "paid") {
-        buckets[r.aging_bucket] = (buckets[r.aging_bucket] ?? 0) + r.balance_paise;
-        totalOutstanding += r.balance_paise;
-        if (r.days_overdue > 0) {
-          overdueDaysSum += r.days_overdue;
-          overdueCount += 1;
-        }
-      }
-    }
-    const dso = overdueCount > 0 ? Math.round(overdueDaysSum / overdueCount) : 0;
-    return {
-      rows: (rows ?? []) as any[],
-      aging_paise: buckets,
-      total_issued_paise: totalIssued,
-      total_collected_paise: totalCollected,
-      total_outstanding_paise: totalOutstanding,
-      dso_days: dso,
-    };
+    return list.map((r) => {
+      const blockId = strField(r, "block_id");
+      return {
+        ...r,
+        block_name: blockId ? (blockNames[blockId] ?? "(unnamed block)") : "(no block)",
+      };
+    });
   });
 
 /* --------------------------------------------------------------------------------------------------
@@ -260,31 +230,39 @@ export const getSlaComplianceReport = createServerFn({ method: "POST" })
       .select("*")
       .eq("property_id", data.property_id);
     if (error) throw new Error(error.message);
+    const list = (rows ?? []) as ReportRow[];
 
-    const catIds = Array.from(
-      new Set((rows ?? []).map((r: any) => r.category_id).filter(Boolean)),
-    ) as string[];
-    const wardenIds = Array.from(
-      new Set((rows ?? []).map((r: any) => r.assigned_to).filter(Boolean)),
-    ) as string[];
-    const [catRes, wardenRes] = await Promise.all([
-      catIds.length
-        ? supabase.from("complaint_categories").select("id, name").in("id", catIds)
-        : Promise.resolve({ data: [] as any[] }),
-      wardenIds.length
-        ? supabase.from("profiles").select("id, full_name").in("id", wardenIds)
-        : Promise.resolve({ data: [] as any[] }),
-    ]);
-    const catMap = Object.fromEntries(((catRes.data ?? []) as any[]).map((c) => [c.id, c.name]));
-    const wardenMap = Object.fromEntries(
-      ((wardenRes.data ?? []) as any[]).map((w) => [w.id, w.full_name]),
-    );
+    const catIds = distinct(list, "category_id");
+    const wardenIds = distinct(list, "assigned_to");
+    const loadCategories = async (): Promise<{ id: string; name: string }[]> => {
+      if (!catIds.length) return [];
+      const { data: cats } = await supabase
+        .from("complaint_categories")
+        .select("id, name")
+        .in("id", catIds);
+      return cats ?? [];
+    };
+    const loadWardens = async (): Promise<{ id: string; full_name: string | null }[]> => {
+      if (!wardenIds.length) return [];
+      const { data: people } = await supabase
+        .from("profiles")
+        .select("id, full_name")
+        .in("id", wardenIds);
+      return people ?? [];
+    };
+    const [cats, wardens] = await Promise.all([loadCategories(), loadWardens()]);
+    const catMap = new Map(cats.map((c) => [c.id, c.name]));
+    const wardenMap = new Map(wardens.map((w) => [w.id, w.full_name]));
 
-    return (rows ?? []).map((r: any) => ({
-      ...r,
-      category_name: r.category_id ? (catMap[r.category_id] ?? "(unknown)") : "(uncategorised)",
-      warden_name: r.assigned_to ? (wardenMap[r.assigned_to] ?? "(unknown)") : "(unassigned)",
-    }));
+    return list.map((r) => {
+      const categoryId = strField(r, "category_id");
+      const assignedTo = strField(r, "assigned_to");
+      return {
+        ...r,
+        category_name: categoryId ? (catMap.get(categoryId) ?? "(unknown)") : "(uncategorised)",
+        warden_name: assignedTo ? (wardenMap.get(assignedTo) ?? "(unknown)") : "(unassigned)",
+      };
+    });
   });
 
 /**
@@ -331,9 +309,8 @@ export const getAttendanceReport = createServerFn({ method: "POST" })
       rows = viewRows as unknown[] | null;
     }
 
-    const studentIds = Array.from(
-      new Set((rows ?? []).map((r: any) => r.student_id).filter(Boolean)),
-    ) as string[];
+    const list = (rows ?? []) as ReportRow[];
+    const studentIds = distinct(list, "student_id");
     let studentInfo: Record<string, { full_name: string; admission_number: string }> = {};
     if (studentIds.length > 0) {
       const { data: st } = await supabase
@@ -348,9 +325,12 @@ export const getAttendanceReport = createServerFn({ method: "POST" })
       );
     }
 
-    return (rows ?? []).map((r: any) => ({
-      ...r,
-      full_name: studentInfo[r.student_id]?.full_name ?? "(unknown)",
-      admission_number: studentInfo[r.student_id]?.admission_number ?? "—",
-    }));
+    return list.map((r) => {
+      const info = studentInfo[strField(r, "student_id") ?? ""];
+      return {
+        ...r,
+        full_name: info?.full_name ?? "(unknown)",
+        admission_number: info?.admission_number ?? "—",
+      };
+    });
   });

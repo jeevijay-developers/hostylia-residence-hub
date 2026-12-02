@@ -13,7 +13,7 @@ import {
 import { toast } from "sonner";
 
 import { LeaveReviewPanel } from "@/components/attendance/LeaveReviewPanel";
-import { AttendanceReportPanel } from "@/components/reports/panels";
+import { lazyChart } from "@/components/charts/lazy-chart";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -87,6 +87,11 @@ function LeaveRequestsBody({ propertyId }: { propertyId: string }) {
   return <LeaveReviewPanel propertyId={propertyId} />;
 }
 
+// The report (with its charts) loads when its dialog opens, not with the Attendance tab.
+const AttendanceReportPanel = lazyChart(
+  () => import("@/components/reports/panels").then((m) => m.AttendanceReportPanel),
+  320,
+);
 /**
  * Shortcuts into existing attendance flows: the marking screen, a CSV of
  * today's statuses, leave review (shared LeaveReviewPanel) and the monthly

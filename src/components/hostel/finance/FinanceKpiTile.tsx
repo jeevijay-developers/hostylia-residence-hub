@@ -19,6 +19,8 @@ export function FinanceKpiTile({
   isLoading,
   isError,
   onRetry,
+  onClick,
+  actionLabel,
 }: {
   icon: LucideIcon;
   label: string;
@@ -29,9 +31,18 @@ export function FinanceKpiTile({
   isLoading?: boolean;
   isError?: boolean;
   onRetry?: () => void;
+  /** Makes the tile a link-like button (e.g. "open the overdue invoices"). */
+  onClick?: () => void;
+  /** Accessible name for the clickable tile. */
+  actionLabel?: string;
 }) {
-  return (
-    <div className="flex items-center gap-3.5 rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient">
+  const body = (
+    <div
+      className={cn(
+        "flex h-full items-center gap-3.5 rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient",
+        onClick && "transition-colors hover:border-primary/30 hover:bg-primary/5",
+      )}
+    >
       <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
         <Icon className="h-6 w-6" aria-hidden="true" />
       </span>
@@ -71,6 +82,17 @@ export function FinanceKpiTile({
         </p>
       </div>
     </div>
+  );
+  if (!onClick || isError || isLoading) return body;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={actionLabel}
+      className="block w-full rounded-2xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {body}
+    </button>
   );
 }
 

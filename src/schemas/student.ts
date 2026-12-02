@@ -464,6 +464,11 @@ const studentChargeObject = z.object({
   due_date: z.string().date("Choose a due date"),
   note: z.string().trim().max(200).optional().or(z.literal("")),
   payment: studentPaymentSchema.optional(),
+  /**
+   * Client-generated once per draft and resent on retry, so a lost response can't
+   * bill (or record cash) twice: the DB returns the invoice already created for it.
+   */
+  request_id: z.string().uuid(),
 });
 const chargePaymentWithinAmount = (
   c: { amount_paise: number; payment?: { amount_paise: number } },

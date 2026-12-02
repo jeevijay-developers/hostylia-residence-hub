@@ -86,6 +86,9 @@ export function NoticeFormDialog({
   notice,
   defaultChannels,
   onSaved,
+  audiences = NOTICE_AUDIENCES,
+  canSchedule = true,
+  externalChannelsUnavailableReason = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -96,6 +99,12 @@ export function NoticeFormDialog({
   /** The property's default channels (Broadcast channels card). */
   defaultChannels: NoticeChannelKey[] | undefined;
   onSaved: () => void;
+  /** Audiences to offer (see notices-access.ts). A notice's own audience is always kept. */
+  audiences?: readonly NoticeAudience[];
+  /** false: a new notice can only be published now. */
+  canSchedule?: boolean;
+  /** Set: SMS / WhatsApp / Email are unavailable to this user, for this reason (see notices-access.ts). */
+  externalChannelsUnavailableReason?: string | null;
 }) {
   const isEdit = !!notice;
   const nowTick = useNowTick(30_000);
@@ -110,8 +119,14 @@ export function NoticeFormDialog({
     notice && isPriority(notice.priority) ? notice.priority : "NORMAL",
   );
   const [audience, setAudience] = useState<NoticeAudience>(
-    notice && isNoticeAudience(notice.audience_type) ? notice.audience_type : "ALL",
+    notice && isNoticeAudience(notice.audience_type)
+      ? notice.audience_type
+      : audiences.includes("ALL")
+        ? "ALL"
+        : (audiences[0] ?? "ALL"),
   );
+  const audienceOptions = NOTICE_AUDIENCES.filter((a) => a === audience || audiences.includes(a));
+  const offerSchedule = canSchedule || isEdit;
   // Edit of a CUSTOM notice: keep its stored list unless the admin chooses again.
   const [chooseRecipients, setChooseRecipients] = useState(notice?.audience_type !== "CUSTOM");
   const [customStudents, setCustomStudents] = useState<AudienceStudentOption[]>([]);
@@ -128,7 +143,7 @@ export function NoticeFormDialog({
   const [publishAt, setPublishAt] = useState(initialPublishAt);
   const [expiresAt, setExpiresAt] = useState(initialExpiresAt);
 
-  const availabilityQ = useNoticeChannelAvailability(tenantId);
+  const availabilityQ = useNoticeChannelAvailability(tenantId, externalChannelsUnavailableReason);
   const channels = withInApp(pickedChannels ?? defaultChannels ?? []);
   // Edit: the notice's own channels stay selected even when their provider can't be verified right now
   // (they can still be removed), and are only sent to the server when the admin changed them, so fixing a
@@ -408,7 +423,7 @@ export function NoticeFormDialog({
                     </div>
                   </SelectTrigger>
                   <SelectContent>
-                    {NOTICE_AUDIENCES.map((a) => (
+                    {audienceOptions.map((a) => (
                       <SelectItem key={a} value={a}>
                         {AUDIENCE_LABEL[a]}
                       </SelectItem>
@@ -526,9 +541,11 @@ export function NoticeFormDialog({
                   <SegmentButton on={when === "NOW"} onClick={() => setWhen("NOW")}>
                     {isEdit ? "Send now" : "Publish now"}
                   </SegmentButton>
-                  <SegmentButton on={when === "SCHEDULE"} onClick={() => setWhen("SCHEDULE")}>
-                    Schedule
-                  </SegmentButton>
+                  {offerSchedule ? (
+                    <SegmentButton on={when === "SCHEDULE"} onClick={() => setWhen("SCHEDULE")}>
+                      Schedule
+                    </SegmentButton>
+                  ) : null}
                 </div>
                 {when === "SCHEDULE" ? (
                   <>

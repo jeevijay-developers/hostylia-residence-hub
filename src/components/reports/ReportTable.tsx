@@ -1,5 +1,10 @@
-import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, Info } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Info } from "lucide-react";
+
+import { PaginationBar } from "@/components/dashboard/PaginationBar";
+import { SortableHead, type SortDir } from "@/components/dashboard/SortableHead";
+import { TableSkeleton } from "@/components/dashboard/TableSkeleton";
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -9,14 +14,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Button } from "@/components/ui/button";
-import { TableSkeleton } from "@/components/dashboard/TableSkeleton";
 import { cn } from "@/lib/utils";
 
 export interface Column<Row> {
   key: keyof Row & string;
   header: string;
-  render?: (row: Row) => React.ReactNode;
+  render?: (row: Row) => ReactNode;
   sortable?: boolean;
   align?: "left" | "right";
 }
@@ -25,18 +28,27 @@ interface Props<Row extends Record<string, unknown>> {
   rows: Row[];
   columns: Column<Row>[];
   pageSize?: number;
-  empty?: React.ReactNode;
+  empty?: ReactNode;
   /** While true, shows column-shaped skeleton rows instead of treating an
    * empty `rows` (the default before a query resolves) as a real empty result. */
   isLoading?: boolean;
+  /** The query behind `rows` failed: shows an error with Try again, never "no data". */
+  isError?: boolean;
+  onRetry?: () => void;
   /** Optional summary row pinned under the table on every page (e.g. a total). Not sorted or paged. */
   footer?: Row;
+  /** A stable key per row (defaults to the row's position). */
+  rowKey?: (row: Row, index: number) => string;
+  /** `rows` is already one server page: no client sorting or paging (the caller pages). */
+  isServerPaged?: boolean;
+  /** No outer border (the table sits inside a Card that already has one). */
+  bare?: boolean;
 }
 
 /**
- * Reusable read-only table for report surfaces.
- * Pagination is client-side over the already-fetched RLS-scoped rows.
- * All queries feeding this table run through the user's session — never service-role.
+ * Reusable read-only table for report surfaces. Sorting and paging are client-side over the
+ * already-fetched, RLS-scoped rows (or none at all for a server-paged list). Every query feeding
+ * it runs with the user's session — never the service role.
  */
 export function ReportTable<Row extends Record<string, unknown>>({
   rows,
@@ -44,14 +56,19 @@ export function ReportTable<Row extends Record<string, unknown>>({
   pageSize = 25,
   empty,
   isLoading = false,
+  isError = false,
+  onRetry,
   footer,
+  rowKey,
+  isServerPaged = false,
+  bare = false,
 }: Props<Row>) {
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [sortKey, setSortKey] = useState<string>("");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [page, setPage] = useState(0);
 
   const sorted = useMemo(() => {
-    if (!sortKey) return rows;
+    if (!sortKey || isServerPaged) return rows;
     const arr = [...rows];
     arr.sort((a, b) => {
       const av = a[sortKey];
@@ -59,62 +76,87 @@ export function ReportTable<Row extends Record<string, unknown>>({
       if (av === bv) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;
-      const cmp = av < bv ? -1 : 1;
+      const cmp =
+        typeof av === "number" && typeof bv === "number"
+          ? av - bv
+          : String(av).localeCompare(String(bv), "en-IN", { numeric: true });
       return sortDir === "asc" ? cmp : -cmp;
     });
     return arr;
-  }, [rows, sortKey, sortDir]);
+  }, [rows, sortKey, sortDir, isServerPaged]);
 
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const paged = sorted.slice(page * pageSize, (page + 1) * pageSize);
+  // A shorter result (new filter, refetch) never leaves the page past the end.
+  const shownPage = Math.min(page, totalPages - 1);
+  const paged = isServerPaged
+    ? sorted
+    : sorted.slice(shownPage * pageSize, (shownPage + 1) * pageSize);
+
+  const frame = bare ? "overflow-x-auto" : "overflow-x-auto rounded-2xl border border-border/80";
+
+  if (isError) {
+    return (
+      <div
+        className={cn("py-10 text-center", !bare && "rounded-2xl border border-border/80")}
+        role="alert"
+      >
+        <p className="text-sm text-muted-foreground">
+          Couldn’t load this report. Please try again.
+        </p>
+        {onRetry ? (
+          <Button variant="outline" size="sm" className="mt-3" onClick={onRetry}>
+            Try again
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
 
   if (!isLoading && rows.length === 0) {
     return (
-      <div className="flex items-center justify-center gap-3 rounded-2xl border border-info/25 bg-info/5 p-6 text-center">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-info/40 text-info">
-          <Info className="h-4 w-4" />
+      <div
+        className={cn(
+          "flex items-center justify-center gap-3 p-6 text-center",
+          !bare && "rounded-2xl border border-border/80",
+        )}
+      >
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+          <Info className="h-4 w-4" aria-hidden="true" />
         </span>
-        <p className="text-sm text-muted-foreground">{empty ?? "No data for the selected filters."}</p>
+        <p className="text-sm text-muted-foreground">
+          {empty ?? "No data for the selected filters."}
+        </p>
       </div>
     );
   }
 
   return (
     <div className="space-y-2">
-      <div className="rounded-2xl border border-border/80 shadow-card-ambient overflow-x-auto">
+      <div className={frame}>
         <Table>
           <TableHeader>
-            <TableRow>
-              {columns.map((c) => (
-                <TableHead key={c.key} className={cn(c.align === "right" && "text-right")}>
-                  {c.sortable ? (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 hover:text-foreground"
-                      onClick={() => {
-                        if (sortKey === c.key) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                        else {
-                          setSortKey(c.key);
-                          setSortDir("asc");
-                        }
-                      }}
-                    >
-                      {c.header}
-                      {sortKey === c.key ? (
-                        sortDir === "asc" ? (
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        ) : (
-                          <ArrowDown className="h-3.5 w-3.5" />
-                        )
-                      ) : (
-                        <ArrowUpDown className="h-3.5 w-3.5 opacity-40" />
-                      )}
-                    </button>
-                  ) : (
-                    c.header
-                  )}
-                </TableHead>
-              ))}
+            <TableRow className="hover:bg-transparent">
+              {columns.map((c) =>
+                c.sortable && !isServerPaged ? (
+                  <SortableHead
+                    key={c.key}
+                    label={c.header}
+                    sortKey={c.key}
+                    activeKey={sortKey}
+                    dir={sortDir}
+                    align={c.align}
+                    onSort={(key, dir) => {
+                      setSortKey(key);
+                      setSortDir(dir);
+                      setPage(0);
+                    }}
+                  />
+                ) : (
+                  <TableHead key={c.key} className={cn(c.align === "right" && "text-right")}>
+                    {c.header}
+                  </TableHead>
+                ),
+              )}
             </TableRow>
           </TableHeader>
           {isLoading ? (
@@ -122,7 +164,7 @@ export function ReportTable<Row extends Record<string, unknown>>({
           ) : (
             <TableBody>
               {paged.map((row, i) => (
-                <TableRow key={i}>
+                <TableRow key={rowKey ? rowKey(row, i) : `${shownPage}-${i}`}>
                   {columns.map((c) => (
                     <TableCell
                       key={c.key}
@@ -135,7 +177,7 @@ export function ReportTable<Row extends Record<string, unknown>>({
               ))}
             </TableBody>
           )}
-          {footer && !isLoading && (
+          {footer && !isLoading ? (
             <TableFooter>
               <TableRow>
                 {columns.map((c) => (
@@ -151,34 +193,19 @@ export function ReportTable<Row extends Record<string, unknown>>({
                 ))}
               </TableRow>
             </TableFooter>
-          )}
+          ) : null}
         </Table>
       </div>
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <span>
-            Page {page + 1} of {totalPages} — {sorted.length} rows
-          </span>
-          <div className="flex gap-1">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page === 0}
-              onClick={() => setPage((p) => p - 1)}
-            >
-              Prev
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page >= totalPages - 1}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Next
-            </Button>
-          </div>
+      {!isServerPaged && totalPages > 1 ? (
+        <div className={cn(bare && "border-t border-border/60 pt-2")}>
+          <PaginationBar
+            page={shownPage}
+            pageSize={pageSize}
+            total={sorted.length}
+            onPageChange={setPage}
+          />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

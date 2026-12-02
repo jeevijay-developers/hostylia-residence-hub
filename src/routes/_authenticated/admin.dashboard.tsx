@@ -14,7 +14,7 @@ import {
 import { EmptyState } from "@/components/dashboard/EmptyState";
 import { AdminDashboardHeader } from "@/components/dashboard/admin/AdminDashboardHeader";
 import { AttentionCard, type AttentionItem } from "@/components/dashboard/admin/AttentionCard";
-import { CollectionsTrendCard } from "@/components/dashboard/admin/CollectionsTrendCard";
+import { lazyChart } from "@/components/charts/lazy-chart";
 import {
   DashboardStatCard,
   StatProgress,
@@ -39,6 +39,13 @@ import {
   usePlanExpiry,
   type CollectionsRange,
 } from "@/lib/admin-dashboard";
+
+// Charts load after the page renders (see lazyChart): the chart library stays out of this page's bundle.
+const CollectionsTrendCard = lazyChart(
+  () =>
+    import("@/components/dashboard/admin/CollectionsTrendCard").then((m) => m.CollectionsTrendCard),
+  360,
+);
 
 export const Route = createFileRoute("/_authenticated/admin/dashboard")({
   component: AdminDashboardPage,

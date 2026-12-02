@@ -44,13 +44,14 @@ const propertyIdField = z
   .string()
   .uuid("This property could not be identified. Please refresh and try again.");
 
-const loadError = () => new Error("We couldn't load this property's attendance. Please try again.");
+export const loadError = () =>
+  new Error("We couldn't load this property's attendance. Please try again.");
 
 /**
  * Reads every page of a query (PostgREST returns at most 1000 rows per
  * request): the first page carries the exact count, the rest load in parallel.
  */
-async function readAll<T>(
+export async function readAll<T>(
   build: (
     from: number,
     to: number,
@@ -80,7 +81,7 @@ function isValidZone(zone: string) {
 }
 
 /** "YYYY-MM-DD" shifted by whole days (calendar arithmetic, no timezone involved). */
-function addDays(iso: string, days: number) {
+export function addDays(iso: string, days: number) {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
@@ -119,7 +120,7 @@ function zonedDayStart(iso: string, timeZone: string): Date {
   return new Date(guess - offsetAt(first));
 }
 
-async function loadPropertyDay(supabase: Db, propertyId: string) {
+export async function loadPropertyDay(supabase: Db, propertyId: string) {
   const { data, error } = await supabase
     .from("properties")
     .select("timezone")
@@ -131,7 +132,9 @@ async function loadPropertyDay(supabase: Db, propertyId: string) {
   return { tz, today: localDateInTimezone(tz) };
 }
 
-interface MarkRow {
+export interface MarkRow {
+  id: string;
+  block_id: string | null;
   student_id: string;
   attendance_date: string;
   session: string;
@@ -141,7 +144,7 @@ interface MarkRow {
 }
 
 /** One row per student per day — the DAILY session, else the latest-marked row. */
-function onePerStudentDay(rows: MarkRow[]): Map<string, MarkRow> {
+export function onePerStudentDay(rows: MarkRow[]): Map<string, MarkRow> {
   const out = new Map<string, MarkRow>();
   for (const r of rows) {
     const key = `${r.attendance_date}|${r.student_id}`;
@@ -156,12 +159,12 @@ function onePerStudentDay(rows: MarkRow[]): Map<string, MarkRow> {
   return out;
 }
 
-function readMarks(supabase: Db, propertyId: string, fromDate: string, toDate: string) {
+export function readMarks(supabase: Db, propertyId: string, fromDate: string, toDate: string) {
   return readAll<MarkRow>((from, to, withCount) =>
     supabase
       .from("attendance")
       .select(
-        "student_id, attendance_date, session, status, marked_at, notes",
+        "id, block_id, student_id, attendance_date, session, status, marked_at, notes",
         withCount ? { count: "exact" } : undefined,
       )
       .eq("property_id", propertyId)
@@ -182,7 +185,7 @@ export interface AttendanceDayPoint {
   pct: number | null;
 }
 
-function dayPoints(marks: Map<string, MarkRow>, dates: string[]): AttendanceDayPoint[] {
+export function dayPoints(marks: Map<string, MarkRow>, dates: string[]): AttendanceDayPoint[] {
   const tallies = new Map(dates.map((d) => [d, { attended: 0, absent: 0, onLeave: 0 }]));
   for (const m of marks.values()) {
     const t = tallies.get(m.attendance_date);
@@ -214,7 +217,7 @@ const leaveRowsSchema = z.array(z.object({ student_id: z.string() }));
 const outPassRowsSchema = z.array(z.object({ student_id: z.string() }).passthrough());
 
 /** Students on APPROVED leave covering `date` (leave_requests is not in the generated types yet). */
-async function studentsOnLeave(supabase: Db, propertyId: string, date: string) {
+export async function studentsOnLeave(supabase: Db, propertyId: string, date: string) {
   const table = supabase.from("leave_requests" as never) as unknown as LeaveQuery;
   const { data, error } = await table
     .select("student_id")
@@ -230,7 +233,7 @@ async function studentsOnLeave(supabase: Db, propertyId: string, date: string) {
 }
 
 /** Students out on a pass today. Fails soft (empty) like the marking screen does. */
-async function studentsOnOutPass(supabase: Db, propertyId: string, date: string) {
+export async function studentsOnOutPass(supabase: Db, propertyId: string, date: string) {
   const client = supabase as unknown as {
     rpc: (
       fn: string,
@@ -246,7 +249,7 @@ async function studentsOnOutPass(supabase: Db, propertyId: string, date: string)
   return new Set(parsed.success ? parsed.data.map((r) => r.student_id) : []);
 }
 
-const BED_HOLDING = [
+export const BED_HOLDING = [
   "PENDING_AGREEMENT",
   "PENDING_PAYMENT",
   "ACTIVE",

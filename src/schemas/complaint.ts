@@ -158,6 +158,18 @@ export const adminComplaintSaveSchema = z.discriminatedUnion("mode", [
   adminComplaintUpdateSchema,
 ]);
 
+/**
+ * A Warden's status move from the shared Complaints workspace (Start working / Resolve). Shared by
+ * the status dialog and the `setStaffComplaintStatus` server function; RLS (can_manage_complaints)
+ * and the status / resolution-summary triggers remain the authority.
+ */
+export const staffComplaintStatusSchema = z.object({
+  complaint_id: z.string().uuid(),
+  status: z.enum(wardenStatusOptions),
+  resolution_summary: z.string().trim().max(RESOLUTION_SUMMARY_MAX_LENGTH).optional(),
+});
+export type StaffComplaintStatusInput = z.infer<typeof staffComplaintStatusSchema>;
+
 /** Inline "New category" on the property Complaints tab. SLA is entered in hours, stored in minutes. */
 export const complaintCategoryCreateSchema = z.object({
   property_id: z.string().uuid(),

@@ -11,6 +11,7 @@ import {
   Clock,
   GraduationCap,
   IndianRupee,
+  Info,
   Loader2,
   ReceiptIndianRupee,
   RotateCw,
@@ -51,6 +52,7 @@ import {
   type StudentEditSnapshot,
 } from "@/lib/student-admin.functions";
 import { formatRupees, usePropertyToday } from "@/lib/student-placement";
+import { ADMIN_STUDENTS_PERMISSIONS, type StudentsPermissions } from "@/lib/students-access";
 import { cn, getErrorMessage } from "@/lib/utils";
 import {
   addStudentChargeSchema,
@@ -79,6 +81,12 @@ import {
   type StudentPlacementValue,
 } from "./StudentPlacementFields";
 import { StudentStatusPill } from "./StudentStatusPill";
+
+/** The parts of the Students permissions this dialog uses. */
+export type StudentFormPermissions = Pick<
+  StudentsPermissions,
+  "canAssignBedOnAdmit" | "canAddCharge" | "canRecordPayment" | "canViewDues" | "canChangeStatus"
+>;
 
 /* ------------------------------------------------------------------------- */
 /* Form state                                                                 */
@@ -278,10 +286,15 @@ function placementToInput(v: StudentPlacementValue, errors: StudentPlacementErro
   };
 }
 
-function chargeToInput(v: StudentChargeValue, errors: StudentChargeErrors) {
+/**
+ * `requestId` is the draft's idempotency key: the same id on a retry makes the DB return the
+ * invoice (and payment) it already created instead of billing twice.
+ */
+function chargeToInput(v: StudentChargeValue, errors: StudentChargeErrors, requestId: string) {
   setOnce(errors, "amountRupees", rupeeTextError(v.amountRupees));
   if (v.paidNow) setOnce(errors, "paidRupees", rupeeTextError(v.paidRupees));
   return {
+    request_id: requestId,
     amount_paise: rupeesTextToPaise(v.amountRupees),
     due_date: v.dueDate,
     note: v.note,
@@ -320,6 +333,7 @@ function validateAdd(
   form: FormState,
   tenantId: string,
   propertyId: string,
+  chargeRequestId: string,
 ): { errors: FormErrors; input: AdmitStudentInput | null } {
   const errors = emptyErrors();
   const raw = {
@@ -328,7 +342,7 @@ function validateAdd(
     property_id: propertyId,
     initial_status: form.initialStatus,
     placement: form.assignBed ? placementToInput(form.placement, errors.placement) : undefined,
-    charge: form.addCharge ? chargeToInput(form.charge, errors.charge) : undefined,
+    charge: form.addCharge ? chargeToInput(form.charge, errors.charge, chargeRequestId) : undefined,
   };
   const parsed = admitStudentSchema.safeParse(raw);
   if (!parsed.success) {
@@ -353,6 +367,7 @@ function validateEdit(
   form: FormState,
   studentId: string,
   isDetailsDirty: boolean,
+  chargeRequestId: string,
 ): {
   errors: FormErrors;
   details: UpdateStudentDetailsInput | null;
@@ -371,7 +386,7 @@ function validateEdit(
   let charge: AddStudentChargeInput | null = null;
   if (form.addCharge) {
     const parsedCharge = addStudentChargeSchema.safeParse({
-      ...chargeToInput(form.charge, errors.charge),
+      ...chargeToInput(form.charge, errors.charge, chargeRequestId),
       student_id: studentId,
     });
     if (parsedCharge.success) charge = parsedCharge.data;
@@ -553,6 +568,8 @@ function OpenInvoicesList({ snapshot }: { snapshot: StudentEditSnapshot }) {
  * Add / Edit student (Students tab). Add admits the student in one transaction (optionally with a
  * bed and opening dues). Edit saves details + primary guardian, and can add a one-off charge;
  * status and bed changes live in the row's Actions menu so they follow the stay lifecycle.
+ * `permissions` hides the bed / fees / payment parts the caller can't use (UI only — every
+ * RPC re-checks); it defaults to the Hostel Admin's full access for existing call sites.
  */
 export function StudentFormDialog({
   open,
@@ -561,6 +578,7 @@ export function StudentFormDialog({
   tenantId,
   propertyId,
   studentId,
+  permissions = ADMIN_STUDENTS_PERMISSIONS,
   onDone,
 }: {
   open: boolean;
@@ -569,10 +587,15 @@ export function StudentFormDialog({
   tenantId: string;
   propertyId: string;
   studentId?: string;
+  permissions?: StudentFormPermissions;
   onDone: () => void;
 }) {
   const qc = useQueryClient();
   const isEdit = mode === "edit";
+  const { canAssignBedOnAdmit, canAddCharge, canRecordPayment, canViewDues, canChangeStatus } =
+    permissions;
+  // Edit always shows the fees section when there's anything to see or do there.
+  const showFees = isEdit ? canViewDues || canAddCharge || canRecordPayment : canAddCharge;
   const today = usePropertyToday(propertyId);
   const snapshotQ = useStudentForEdit(isEdit && open && studentId ? studentId : null);
   const snapshot = snapshotQ.data;
@@ -585,6 +608,9 @@ export function StudentFormDialog({
     bedId?: string;
   }>({});
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
+  // One idempotency key per charge draft: kept across retries (a retry after a lost response
+  // returns the charge already created), replaced only after a successful save or on close.
+  const [chargeRequestId, setChargeRequestId] = useState(() => crypto.randomUUID());
   const [focusTick, setFocusTick] = useState(0);
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -596,6 +622,7 @@ export function StudentFormDialog({
       setIsSubmitted(false);
       setServerErrors({});
       setIsPaymentOpen(false);
+      setChargeRequestId(crypto.randomUUID());
     }
   }, [open]);
 
@@ -623,8 +650,8 @@ export function StudentFormDialog({
   };
 
   const addResult = useMemo(
-    () => (isEdit ? null : validateAdd(form, tenantId, propertyId)),
-    [isEdit, form, tenantId, propertyId],
+    () => (isEdit ? null : validateAdd(form, tenantId, propertyId, chargeRequestId)),
+    [isEdit, form, tenantId, propertyId, chargeRequestId],
   );
   const isDetailsDirty = useMemo(() => {
     if (!isEdit || !snapshot) return false;
@@ -632,8 +659,9 @@ export function StudentFormDialog({
     return JSON.stringify(detailsToInput(form.details)) !== JSON.stringify(baseline);
   }, [isEdit, snapshot, form.details]);
   const editResult = useMemo(
-    () => (isEdit && studentId ? validateEdit(form, studentId, isDetailsDirty) : null),
-    [isEdit, form, studentId, isDetailsDirty],
+    () =>
+      isEdit && studentId ? validateEdit(form, studentId, isDetailsDirty, chargeRequestId) : null,
+    [isEdit, form, studentId, isDetailsDirty, chargeRequestId],
   );
   const validation = addResult?.errors ?? editResult?.errors ?? emptyErrors();
   const shown: FormErrors = isSubmitted ? validation : emptyErrors();
@@ -666,6 +694,19 @@ export function StudentFormDialog({
   const admitMut = useMutation({
     mutationFn: (input: AdmitStudentInput) => admitFn({ data: input }),
     onSuccess: async (r) => {
+      setChargeRequestId(crypto.randomUUID());
+      if (r.replayed) {
+        // A retry of an admission that had already gone through: nothing new was created.
+        toast.success(`Student was already added — admission ID ${r.admission_number}`, {
+          description: r.invoice_number
+            ? `Invoice ${r.invoice_number} was created with that admission.`
+            : undefined,
+        });
+        await invalidateAfterSave(true);
+        onDone();
+        onOpenChange(false);
+        return;
+      }
       const extras = [
         r.allocation_id ? "bed held" : null,
         r.invoice_number ? `invoice ${r.invoice_number}` : null,
@@ -696,16 +737,30 @@ export function StudentFormDialog({
         const charge = await chargeFn({ data: vars.charge });
         return { detailsSaved: Boolean(vars.details), charge };
       } catch (e) {
-        if (!vars.details) throw e;
-        // The details already saved; the form stays open so only the charge needs a retry.
-        await invalidateAfterSave(false);
+        // The charge may have committed even though no response arrived (timeout, network
+        // drop), so never claim it wasn't added. Refresh the open-invoices list so a charge
+        // that did go through shows up; a retry resends the same request id and can't bill
+        // twice. The form stays open (details already saved drop out of the dirty check).
+        await invalidateAfterSave(true);
+        const reason = getErrorMessage(e, "unknown error");
+        const prefix = vars.details ? "Details saved, but we" : "We";
         throw new Error(
-          `Details saved, but the charge wasn't added: ${getErrorMessage(e, "unknown error")}`,
+          `${prefix} couldn't confirm the charge was added — check the student's dues before retrying (${reason})`,
         );
       }
     },
     onSuccess: async ({ detailsSaved, charge }) => {
-      if (charge) {
+      if (charge) setChargeRequestId(crypto.randomUUID());
+      if (charge?.replayed) {
+        // A retry of a charge that had already gone through: nothing new was created.
+        const saved = detailsSaved ? "Details saved. " : "";
+        toast.success(
+          `${saved}This charge was already added — invoice ${charge.invoice_number ?? ""}`.trim(),
+          {
+            description: charge.payment_number ? `Payment ${charge.payment_number}.` : undefined,
+          },
+        );
+      } else if (charge) {
         toast.success(
           detailsSaved
             ? `Details saved and charge added — invoice ${charge.invoice_number ?? ""}`.trim()
@@ -729,6 +784,9 @@ export function StudentFormDialog({
   const isArchived = Boolean(snapshot?.deleted_at);
   const isReady = !isEdit || (snapshot !== undefined && hydratedId === snapshot.id);
   const hasEditChanges = isDetailsDirty || form.addCharge;
+  // record_manual_payment only accepts ISSUED / PARTIALLY_PAID / OVERDUE invoices.
+  const hasPayableInvoice = snapshot?.openInvoices.some((i) => i.is_payable) ?? false;
+  const hasUnpayableDues = snapshot?.openInvoices.some((i) => !i.is_payable) ?? false;
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -757,8 +815,16 @@ export function StudentFormDialog({
             <DialogTitle>{isEdit ? "Edit student" : "Add student"}</DialogTitle>
             <DialogDescription>
               {isEdit
-                ? "Update the student's details and guardian, or add a one-off charge."
-                : "Admit a student with their guardian. A bed and opening dues are optional."}
+                ? canAddCharge
+                  ? "Update the student's details and guardian, or add a one-off charge."
+                  : "Update the student's details and guardian."
+                : canAssignBedOnAdmit && canAddCharge
+                  ? "Admit a student with their guardian. A bed and opening dues are optional."
+                  : canAssignBedOnAdmit
+                    ? "Admit a student with their guardian. A bed is optional."
+                    : canAddCharge
+                      ? "Admit a student with their guardian. Opening dues are optional."
+                      : "Admit a student with their guardian."}
             </DialogDescription>
           </DialogHeader>
 
@@ -1122,7 +1188,10 @@ export function StudentFormDialog({
                               <SelectItem value="APPLICANT">
                                 Applicant — not yet verified
                               </SelectItem>
-                              <SelectItem value="VERIFIED">Verified — documents checked</SelectItem>
+                              {/* Verifying needs students_edit (the admit RPC's UPDATE is RLS-checked). */}
+                              <SelectItem value="VERIFIED" disabled={!canChangeStatus}>
+                                Verified — documents checked
+                              </SelectItem>
                             </SelectContent>
                           </Select>
                         )}
@@ -1130,100 +1199,116 @@ export function StudentFormDialog({
                     )}
                   </FormSection>
 
-                  {/* 4. Room & bed */}
-                  <FormSection
-                    icon={BedSingle}
-                    title="Room & bed"
-                    description={isEdit ? undefined : "Optional — you can also assign a bed later."}
-                    action={
-                      isEdit ? undefined : (
-                        <SectionToggle
-                          id="student-assign-bed"
-                          label="Assign a bed now"
+                  {/* 4. Room & bed (edit shows the current stay read-only) */}
+                  {isEdit || canAssignBedOnAdmit ? (
+                    <FormSection
+                      icon={BedSingle}
+                      title="Room & bed"
+                      description={
+                        isEdit ? undefined : "Optional — you can also assign a bed later."
+                      }
+                      action={
+                        isEdit ? undefined : (
+                          <SectionToggle
+                            id="student-assign-bed"
+                            label="Assign a bed now"
+                            disabled={isBusy}
+                            checked={form.assignBed}
+                            onCheckedChange={(assignBed) => {
+                              setServerErrors((s) => ({ ...s, bedId: undefined }));
+                              setForm((f) => ({
+                                ...f,
+                                assignBed,
+                                placement: EMPTY_STUDENT_PLACEMENT,
+                              }));
+                            }}
+                          />
+                        )
+                      }
+                    >
+                      {isEdit && snapshot ? (
+                        <CurrentStay allocation={snapshot.openAllocation} />
+                      ) : form.assignBed ? (
+                        <StudentPlacementFields
+                          propertyId={propertyId}
                           disabled={isBusy}
-                          checked={form.assignBed}
-                          onCheckedChange={(assignBed) => {
-                            setServerErrors((s) => ({ ...s, bedId: undefined }));
-                            setForm((f) => ({
-                              ...f,
-                              assignBed,
-                              placement: EMPTY_STUDENT_PLACEMENT,
-                            }));
+                          value={form.placement}
+                          onChange={(placement) => {
+                            if (placement.bedId !== form.placement.bedId) {
+                              setServerErrors((s) => ({ ...s, bedId: undefined }));
+                            }
+                            setForm((f) => ({ ...f, placement }));
                           }}
+                          errors={placementErrors}
                         />
-                      )
-                    }
-                  >
-                    {isEdit && snapshot ? (
-                      <CurrentStay allocation={snapshot.openAllocation} />
-                    ) : form.assignBed ? (
-                      <StudentPlacementFields
-                        propertyId={propertyId}
-                        disabled={isBusy}
-                        value={form.placement}
-                        onChange={(placement) => {
-                          if (placement.bedId !== form.placement.bedId) {
-                            setServerErrors((s) => ({ ...s, bedId: undefined }));
-                          }
-                          setForm((f) => ({ ...f, placement }));
-                        }}
-                        errors={placementErrors}
-                      />
-                    ) : null}
-                  </FormSection>
+                      ) : null}
+                    </FormSection>
+                  ) : null}
 
                   {/* 5. Fees & payment */}
-                  <FormSection
-                    icon={IndianRupee}
-                    title="Fees & payment"
-                    description={
-                      isEdit
-                        ? "Rent and deposit are billed automatically after the agreement is signed."
-                        : "Optional — for admission fee, back-dues or other one-off charges."
-                    }
-                    action={
-                      isEdit && isArchived ? undefined : (
-                        <SectionToggle
-                          id="student-add-charge"
-                          label={isEdit ? "Add charge" : "Add opening dues"}
+                  {showFees ? (
+                    <FormSection
+                      icon={IndianRupee}
+                      title="Fees & payment"
+                      description={
+                        isEdit
+                          ? "Rent and deposit are billed automatically after the agreement is signed."
+                          : "Optional — for admission fee, back-dues or other one-off charges."
+                      }
+                      action={
+                        (isEdit && isArchived) || !canAddCharge ? undefined : (
+                          <SectionToggle
+                            id="student-add-charge"
+                            label={isEdit ? "Add charge" : "Add opening dues"}
+                            disabled={isBusy}
+                            checked={form.addCharge}
+                            onCheckedChange={(addCharge) =>
+                              setForm((f) => ({
+                                ...f,
+                                addCharge,
+                                charge: { ...EMPTY_STUDENT_CHARGE, dueDate: today },
+                              }))
+                            }
+                          />
+                        )
+                      }
+                    >
+                      {isEdit && snapshot && (canViewDues || canRecordPayment) && (
+                        <div className="space-y-3">
+                          {canViewDues && <OpenInvoicesList snapshot={snapshot} />}
+                          {canRecordPayment && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isBusy || !hasPayableInvoice}
+                              onClick={() => setIsPaymentOpen(true)}
+                            >
+                              <ReceiptIndianRupee aria-hidden="true" className="h-4 w-4" />
+                              Record payment
+                            </Button>
+                          )}
+                          {canRecordPayment && hasUnpayableDues && (
+                            <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                              <Info aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />A
+                              partially refunded balance can't take a payment here — settle it from
+                              Finance.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {form.addCharge && (
+                        <StudentChargeFields
+                          idPrefix={isEdit ? "edit-charge" : "opening-dues"}
                           disabled={isBusy}
-                          checked={form.addCharge}
-                          onCheckedChange={(addCharge) =>
-                            setForm((f) => ({
-                              ...f,
-                              addCharge,
-                              charge: { ...EMPTY_STUDENT_CHARGE, dueDate: today },
-                            }))
-                          }
+                          value={form.charge}
+                          onChange={(charge) => setForm((f) => ({ ...f, charge }))}
+                          errors={shown.charge}
+                          canRecordPayment={canRecordPayment}
                         />
-                      )
-                    }
-                  >
-                    {isEdit && snapshot && (
-                      <div className="space-y-3">
-                        <OpenInvoicesList snapshot={snapshot} />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={isBusy || snapshot.openInvoices.length === 0}
-                          onClick={() => setIsPaymentOpen(true)}
-                        >
-                          <ReceiptIndianRupee aria-hidden="true" className="h-4 w-4" />
-                          Record payment
-                        </Button>
-                      </div>
-                    )}
-                    {form.addCharge && (
-                      <StudentChargeFields
-                        idPrefix={isEdit ? "edit-charge" : "opening-dues"}
-                        disabled={isBusy}
-                        value={form.charge}
-                        onChange={(charge) => setForm((f) => ({ ...f, charge }))}
-                        errors={shown.charge}
-                      />
-                    )}
-                  </FormSection>
+                      )}
+                    </FormSection>
+                  ) : null}
                 </>
               )}
             </div>
@@ -1255,7 +1340,7 @@ export function StudentFormDialog({
         </DialogContent>
       </Dialog>
 
-      {isEdit && studentId && (
+      {isEdit && studentId && canRecordPayment && (
         <RecordPaymentDialog
           open={isPaymentOpen}
           onOpenChange={setIsPaymentOpen}

@@ -2,7 +2,14 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { AlertCircle, CheckCircle2, Loader2, ReceiptIndianRupee, RotateCw } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Info,
+  Loader2,
+  ReceiptIndianRupee,
+  RotateCw,
+} from "lucide-react";
 
 import {
   Dialog,
@@ -70,7 +77,10 @@ const PAYMENT_PATH_TO_FIELD: Record<string, keyof FormState> = {
 
 /**
  * Records an offline payment against one of the student's unpaid invoices via
- * record_manual_payment (which also activates a stay awaiting its first payment).
+ * record_manual_payment (which also activates a stay awaiting its first payment
+ * when the paid invoice is a fee-plan invoice; one-off charges never do).
+ * Only invoices record_manual_payment accepts are offered (`is_payable`); a
+ * partially refunded balance is owed but has to be settled from Finance.
  */
 export function RecordPaymentDialog({
   open,
@@ -87,7 +97,13 @@ export function RecordPaymentDialog({
 }) {
   const qc = useQueryClient();
   const snapshotQ = useStudentForEdit(open ? studentId : null);
-  const invoices = useMemo(() => snapshotQ.data?.openInvoices ?? [], [snapshotQ.data]);
+  const owedInvoices = useMemo(() => snapshotQ.data?.openInvoices ?? [], [snapshotQ.data]);
+  const invoices = useMemo(() => owedInvoices.filter((i) => i.is_payable), [owedInvoices]);
+  /** Owed on invoices this dialog can't take a payment against (partially refunded). */
+  const unpayablePaise = useMemo(
+    () => owedInvoices.filter((i) => !i.is_payable).reduce((sum, i) => sum + i.balance_paise, 0),
+    [owedInvoices],
+  );
   const recordFn = useServerFn(recordManualPayment);
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -226,6 +242,20 @@ export function RecordPaymentDialog({
                   <RotateCw aria-hidden="true" className="h-3.5 w-3.5" /> Retry
                 </Button>
               </div>
+            ) : invoices.length === 0 && unpayablePaise > 0 ? (
+              <div
+                role="status"
+                className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-4 py-8 text-center"
+              >
+                <Info aria-hidden="true" className="h-6 w-6 text-warning" />
+                <p className="text-sm font-medium text-foreground">
+                  {formatRupees(unpayablePaise)} is owed on a partially refunded invoice
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  A payment can't be recorded against a partially refunded invoice here — settle it
+                  from Finance.
+                </p>
+              </div>
             ) : invoices.length === 0 ? (
               <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-4 py-8 text-center">
                 <CheckCircle2 aria-hidden="true" className="h-6 w-6 text-success" />
@@ -261,8 +291,9 @@ export function RecordPaymentDialog({
                       <SelectContent>
                         {invoices.map((inv) => (
                           <SelectItem key={inv.id} value={inv.id}>
-                            {inv.invoice_number} · due {formatIstDate(inv.due_date)} ·{" "}
-                            {formatRupees(inv.balance_paise)}
+                            {inv.invoice_number}
+                            {inv.is_one_off ? " · one-off charge" : ""} · due{" "}
+                            {formatIstDate(inv.due_date)} · {formatRupees(inv.balance_paise)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -271,6 +302,13 @@ export function RecordPaymentDialog({
                 </StudentField>
                 {selected?.notes && (
                   <p className="-mt-2 text-xs text-muted-foreground">{selected.notes}</p>
+                )}
+                {unpayablePaise > 0 && (
+                  <p className="-mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
+                    <Info aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    {formatRupees(unpayablePaise)} more is owed on a partially refunded invoice —
+                    settle it from Finance.
+                  </p>
                 )}
 
                 <StudentField

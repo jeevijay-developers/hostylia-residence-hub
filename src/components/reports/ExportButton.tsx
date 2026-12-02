@@ -8,7 +8,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { downloadCsv, toCsv, type CsvColumn } from "@/lib/csv";
-import { downloadPdf } from "@/lib/pdf";
 
 interface Props<Row extends Record<string, unknown>> {
   /** Base filename without extension, e.g. "occupancy-report". */
@@ -23,6 +22,8 @@ interface Props<Row extends Record<string, unknown>> {
    * complete data set at export time. `rows` then only decides whether the button is enabled.
    */
   loadRows?: () => Promise<Row[]>;
+  /** Extra classes for the trigger button (e.g. to match a page header's button height). */
+  className?: string;
 }
 
 /**
@@ -41,11 +42,12 @@ export function ExportButton<Row extends Record<string, unknown>>({
   columns,
   disabled,
   loadRows,
+  className,
 }: Props<Row>) {
   const isDisabled = disabled || rows.length === 0;
-  const exportRows = async (write: (all: Row[]) => void) => {
+  const exportRows = async (write: (all: Row[]) => void | Promise<void>) => {
     try {
-      write(loadRows ? await loadRows() : rows);
+      await write(loadRows ? await loadRows() : rows);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not export the report");
     }
@@ -53,7 +55,7 @@ export function ExportButton<Row extends Record<string, unknown>>({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" disabled={isDisabled}>
+        <Button variant="outline" size="sm" disabled={isDisabled} className={className}>
           <Download className="mr-2 h-4 w-4" />
           Export
           <ChevronDown className="ml-2 h-3.5 w-3.5" />
@@ -67,7 +69,11 @@ export function ExportButton<Row extends Record<string, unknown>>({
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() =>
-            exportRows((all) => downloadPdf(`${filename}.pdf`, title ?? filename, all, columns))
+            // jsPDF (~130 KB gzipped) loads on this click, not with every page that has Export.
+            exportRows(async (all) => {
+              const { downloadPdf } = await import("@/lib/pdf");
+              downloadPdf(`${filename}.pdf`, title ?? filename, all, columns);
+            })
           }
         >
           Export as PDF

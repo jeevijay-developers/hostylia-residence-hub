@@ -14,6 +14,8 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import { SiteFooter } from "@/components/layout/SiteFooter";
+import { ConnectionStatus } from "@/components/layout/ConnectionStatus";
+import { NavigationProgress } from "@/components/layout/NavigationProgress";
 import { Toaster } from "@/components/ui/sonner";
 import { PUBLIC_EMAIL, PUBLIC_PHONE_DISPLAY, SITE_ORIGIN } from "@/lib/site";
 import "@/i18n";
@@ -294,6 +296,8 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <ScrollToTop />
+      <NavigationProgress />
+      {appRoute ? <ConnectionStatus /> : null}
       {appRoute ? (
         <div className="flex min-h-screen flex-col bg-background text-foreground">
           <Outlet />

@@ -116,6 +116,35 @@ export async function assertCanEditStudents(
   if (!isAdmin && !canEdit) throw new Error("You don't have permission to edit students here");
 }
 
+export const GUARDIAN_WRITE_DENIED_MESSAGE = "You don't have permission to edit this guardian";
+
+/**
+ * Mirrors guardians_write_staff / student_guardians_write_staff (super admin, HOSTEL_ADMIN or
+ * WARDEN): students_edit alone does not let staff change guardians, so callers check this before
+ * writing anything rather than leaving a half-applied save behind.
+ */
+export async function assertCanWriteGuardians(
+  supabase: Client,
+  userId: string,
+  tenantId: string,
+): Promise<void> {
+  const [admin, warden, superAdmin] = await Promise.all([
+    supabase.rpc("has_tenant_role", {
+      _user_id: userId,
+      _tenant_id: tenantId,
+      _role: "HOSTEL_ADMIN",
+    }),
+    supabase.rpc("has_tenant_role", { _user_id: userId, _tenant_id: tenantId, _role: "WARDEN" }),
+    supabase.rpc("is_super_admin", { _user_id: userId }),
+  ]);
+  for (const r of [admin, warden, superAdmin]) {
+    if (r.error) throw new Error(r.error.message);
+  }
+  if (!admin.data && !warden.data && !superAdmin.data) {
+    throw new Error(GUARDIAN_WRITE_DENIED_MESSAGE);
+  }
+}
+
 /* ------------------------------------------------------------------------- */
 /* Error mapping                                                              */
 /* ------------------------------------------------------------------------- */
@@ -296,6 +325,16 @@ const nullableText = z
   .nullish()
   .transform((v) => v ?? null);
 
+/**
+ * fn_admit_student / fn_add_student_charge return the ORIGINAL result, without inserting anything,
+ * when the charge's request id was already used (a retry after a lost response). They may flag that
+ * with `replayed: true`; see `isReplayedCharge` for the fallback when they don't.
+ */
+const replayedFlag = z
+  .boolean()
+  .nullish()
+  .transform((v) => v === true);
+
 const admitRpcResultSchema = z.object({
   student_id: z.string().uuid(),
   admission_number: z.string(),
@@ -304,6 +343,7 @@ const admitRpcResultSchema = z.object({
   invoice_number: nullableText,
   payment_id: nullableText,
   payment_number: nullableText,
+  replayed: replayedFlag,
 });
 
 export const chargeRpcResultSchema = z.object({
@@ -311,7 +351,35 @@ export const chargeRpcResultSchema = z.object({
   invoice_number: nullableText,
   payment_id: nullableText,
   payment_number: nullableText,
+  replayed: replayedFlag,
 });
+
+/**
+ * True when this charge invoice was already handled by an earlier request: the RPC said so, or its
+ * OPENING_DUES_INVOICE_ISSUED audit row already exists. A replay must not regenerate the receipt
+ * (that re-notifies the parent) or write a second set of audit rows.
+ */
+export async function isReplayedCharge(rpcSaysReplayed: boolean, invoiceId: string) {
+  if (rpcSaysReplayed) return true;
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data, error } = await supabaseAdmin
+      .from("audit_logs")
+      .select("id")
+      .eq("entity_type", "invoices")
+      .eq("entity_id", invoiceId)
+      .eq("action", "OPENING_DUES_INVOICE_ISSUED")
+      .limit(1);
+    if (error) {
+      console.warn("[students] replay check failed", error.message);
+      return false;
+    }
+    return (data ?? []).length > 0;
+  } catch (e) {
+    console.warn("[students] replay check failed", e);
+    return false;
+  }
+}
 
 export interface AdmitResult {
   student_id: string;
@@ -321,6 +389,8 @@ export interface AdmitResult {
   invoice_number: string | null;
   payment_id: string | null;
   payment_number: string | null;
+  /** The charge's request id was already used: this is the earlier admission, nothing new was written. */
+  replayed: boolean;
   receiptWarning?: string;
 }
 
@@ -388,6 +458,9 @@ export async function admitStudentRow(
     p_payment_mode: payment?.mode ?? null,
     p_payment_reference: blankToNull(payment?.reference),
     p_cheque_date: blankToNull(payment?.cheque_date),
+    // Idempotency key for the opening-dues charge (and so the whole admission): a retry with the
+    // same id returns the student / invoice already created instead of admitting twice.
+    p_request_id: charge?.request_id ?? null,
   };
 
   let raw: unknown = null;
@@ -417,6 +490,11 @@ export async function admitStudentRow(
     );
   }
   const result: AdmitResult = parsed.data;
+  if (result.invoice_id) {
+    result.replayed = await isReplayedCharge(result.replayed, result.invoice_id);
+  }
+  // Receipt and audit trail were handled by the request that actually admitted the student.
+  if (result.replayed) return result;
 
   if (result.payment_id) {
     result.receiptWarning = await generateReceiptBestEffort(supabase, result.payment_id);

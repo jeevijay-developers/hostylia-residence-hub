@@ -9,6 +9,7 @@ import {
   complaintCategoryCreateSchema,
   COMPLAINT_STATUS_TRANSITIONS,
   resolutionSummaryError,
+  staffComplaintStatusSchema,
   type ComplaintStatus,
 } from "@/schemas/complaint";
 
@@ -530,4 +531,65 @@ export const createComplaintCategory = createServerFn({ method: "POST" })
       },
     });
     return created;
+  });
+
+/**
+ * A Warden's Start working / Resolve from the shared Complaints workspace (/warden/complaints).
+ * Unlike the Admin writes above there is no role check here: the update runs with the caller's
+ * own client, so the "complaints warden update" RLS policy (can_manage_complaints: the
+ * `complaints` permission, block-scoped) decides whether it is allowed, and the status-transition
+ * / resolution-summary triggers still apply. An update RLS filters out returns no row, which is
+ * reported as "no permission" instead of a silent success.
+ */
+export const setStaffComplaintStatus = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d: unknown) => staffComplaintStatusSchema.parse(d))
+  .handler(async ({ data, context }) => {
+    const db: Db = context.supabase;
+    const userId = context.userId;
+
+    const { data: existing, error: loadErr } = await db
+      .from("complaints")
+      .select("id, tenant_id, property_id, complaint_number, status, resolution_summary")
+      .eq("id", data.complaint_id)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (loadErr) throw friendly(loadErr, "We couldn't load the complaint. Please try again.");
+    if (!existing) throw new Error("This complaint could not be found.");
+
+    if (existing.status === data.status) {
+      return { id: existing.id, complaint_number: existing.complaint_number, status: data.status };
+    }
+    assertTransition(existing.status, data.status);
+
+    const patch: ComplaintUpdate = { status: data.status };
+    if (data.status === "RESOLVED") {
+      patch.resolution_summary = requireSummary(data.resolution_summary);
+      patch.resolved_by = userId;
+    }
+
+    const { data: updated, error: updErr } = await db
+      .from("complaints")
+      .update(patch)
+      .eq("id", existing.id)
+      .select("id, complaint_number, status")
+      .maybeSingle();
+    if (updErr) throw friendly(updErr, "We couldn't update the complaint.");
+    if (!updated) {
+      throw new Error(
+        "You don't have permission to update this complaint (it may be outside your block).",
+      );
+    }
+
+    await writeAudit({
+      tenant_id: existing.tenant_id,
+      property_id: existing.property_id,
+      actor_user_id: userId,
+      action: "COMPLAINT_STATUS_CHANGED_BY_STAFF",
+      entity_id: existing.id,
+      before_data: { status: existing.status, resolution_summary: existing.resolution_summary },
+      after_data: patch as Json,
+      metadata: { complaint_number: existing.complaint_number },
+    });
+    return updated;
   });

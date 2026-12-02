@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowRightLeft,
-  CalendarClock,
-  ChevronLeft,
-  ChevronRight,
   CircleAlert,
+  CircleDot,
+  Columns3,
   Eye,
   Flame,
+  LayoutList,
   MoreHorizontal,
   Pencil,
   UserRound,
@@ -22,12 +22,16 @@ import {
 } from "@/components/hostel/complaints/ComplaintBadges";
 import {
   SLA_TONE,
+  STATUS_META,
   TARGET_LABEL,
   useStatusTargets,
   type StatusTarget,
 } from "@/components/hostel/complaints/complaint-display";
+import { ModuleCardTitle } from "@/components/dashboard/ModuleHeader";
+import { PaginationBar } from "@/components/dashboard/PaginationBar";
+import { SortableHead, type SortDir } from "@/components/dashboard/SortableHead";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -45,9 +49,17 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { complaintLocation, type ComplaintsPermissions } from "@/lib/complaints-access";
+import {
   COMPLAINT_PAGE,
-  SORTS,
-  SORT_LABEL,
+  SORT_PRESETS,
   STATUS_FILTERS,
   complaintSla,
   formatRaised,
@@ -55,7 +67,9 @@ import {
   useKanbanColumn,
   usePropertyComplaintsPage,
   type ComplaintFilters,
+  type ComplaintListRow,
   type ComplaintSort,
+  type ComplaintSortKey,
   type PropertyComplaint,
   type StatusFilter,
 } from "@/lib/property-complaints";
@@ -65,140 +79,218 @@ export interface BoardActions {
   onOpen: (c: PropertyComplaint) => void;
   onEdit: (c: PropertyComplaint) => void;
   onStatus: (c: PropertyComplaint, target: StatusTarget) => void;
+  /** Display name of the assigned staff member ("You" for the caller), or null when unknown. */
+  assigneeName: (userId: string | null) => string | null;
 }
 
-function studentLine(c: PropertyComplaint) {
+export type ComplaintsView = "list" | "kanban";
+
+function studentLine(c: PropertyComplaint, permissions: ComplaintsPermissions) {
   const who = c.is_anonymous ? "Anonymous student" : (c.student_full_name ?? "—");
-  return c.room_number ? `${who} · ${c.room_number}` : who;
+  const { room } = complaintLocation(permissions, c);
+  return room ? `${who} · ${room}` : who;
+}
+
+/** The status menu (View / Edit / status moves) shared by table rows and Kanban cards. */
+function ComplaintActionsMenu({
+  c,
+  actions,
+  permissions,
+  triggerClassName,
+}: {
+  c: PropertyComplaint;
+  actions: BoardActions;
+  permissions: ComplaintsPermissions;
+  triggerClassName?: string;
+}) {
+  const targets = useStatusTargets(c, permissions);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn("h-8 w-8 rounded-lg", triggerClassName)}
+          aria-label={`Actions for ${c.complaint_number}`}
+          title="More actions"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuItem onSelect={() => actions.onOpen(c)}>
+          <Eye className="h-4 w-4" /> View details
+        </DropdownMenuItem>
+        {permissions.canEdit ? (
+          <DropdownMenuItem onSelect={() => actions.onEdit(c)}>
+            <Pencil className="h-4 w-4" /> Edit complaint
+          </DropdownMenuItem>
+        ) : null}
+        {targets.length ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-xs text-muted-foreground">
+              Change status
+            </DropdownMenuLabel>
+            {targets.map((t) => (
+              <DropdownMenuItem key={t} onSelect={() => actions.onStatus(c, t)}>
+                <ArrowRightLeft className="h-4 w-4" /> {TARGET_LABEL[t]}
+              </DropdownMenuItem>
+            ))}
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 /**
- * One column template for the header and every row, so columns line up down the list. Sized by
- * the list's own width (the 2xl side column narrows it): from 56rem every field has its own
- * column; from 46rem priority and status share one; narrower lists show each complaint as a card.
+ * One complaint as a table row. The columns are the fields of the New / Edit complaint form
+ * (student + room / bed, title + description, category, priority, status, assigned warden,
+ * raised at, SLA due) plus the complaint number.
  */
-const ROW_GRID =
-  "@[46rem]:grid @[46rem]:grid-cols-[100px_minmax(0,1fr)_132px_116px_164px_16px] @[46rem]:items-center @[46rem]:gap-x-3 @[56rem]:grid-cols-[100px_minmax(0,1fr)_132px_92px_116px_164px_16px]";
-
-function ComplaintListHeader() {
+function ComplaintTableRow({
+  c,
+  actions,
+  permissions,
+}: {
+  c: ComplaintListRow;
+  actions: BoardActions;
+  permissions: ComplaintsPermissions;
+}) {
+  const place = complaintLocation(permissions, c);
+  // A hidden anonymous location hides the bed too.
+  const bed = place.room ? c.bed_code : null;
+  const where = [place.room ? `Room ${place.room}` : null, bed ? `Bed ${bed}` : null]
+    .filter(Boolean)
+    .join(" · ");
+  const assignee = c.assigned_to ? (actions.assigneeName(c.assigned_to) ?? "Assigned") : null;
   return (
-    // The transparent border matches the rows' 4px accent / 1px borders, so labels sit over their cells.
-    <div
-      className={cn(
-        "hidden border border-l-4 border-transparent px-3 pb-1.5 text-xs font-medium text-muted-foreground @[46rem]:grid",
-        ROW_GRID,
-      )}
-      aria-hidden="true"
-    >
-      <span>Complaint</span>
-      <span>Details</span>
-      <span>Category</span>
-      <span className="@[56rem]:hidden">Priority / Status</span>
-      <span className="hidden @[56rem]:block">Priority</span>
-      <span className="hidden @[56rem]:block">Status</span>
-      <span>Raised / SLA</span>
-      <span />
-    </div>
-  );
-}
-
-function ComplaintRow({ c, onOpen }: { c: PropertyComplaint; onOpen: BoardActions["onOpen"] }) {
-  const tone = complaintSla(c).tone;
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={() => onOpen(c)}
-        aria-label={`Open ${c.complaint_number}: ${c.title}`}
-        className={cn(
-          "relative flex w-full flex-col items-start gap-2 rounded-xl border border-l-4 border-border/80 bg-card px-3 py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          ROW_GRID,
-          SLA_TONE[tone].accent,
+    <TableRow className="cursor-pointer" onClick={() => actions.onOpen(c)}>
+      <TableCell>
+        <ComplaintNumberPill number={c.complaint_number} />
+      </TableCell>
+      <TableCell className="max-w-[200px]">
+        <span className="flex items-center gap-1.5 font-medium text-foreground">
+          <UserRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="truncate">
+            {c.is_anonymous ? "Anonymous student" : (c.student_full_name ?? "—")}
+          </span>
+        </span>
+        {where ? (
+          <span className="block truncate pl-5 text-xs text-muted-foreground">{where}</span>
+        ) : null}
+      </TableCell>
+      <TableCell className="max-w-[260px]">
+        <span className="block truncate font-medium text-foreground" title={c.title}>
+          {c.title}
+        </span>
+        {c.description ? (
+          <span className="block truncate text-xs text-muted-foreground" title={c.description}>
+            {c.description}
+          </span>
+        ) : null}
+      </TableCell>
+      <TableCell>
+        <ComplaintCategoryChip name={c.category_name} />
+      </TableCell>
+      <TableCell>
+        <ComplaintPriorityPill priority={c.priority} />
+      </TableCell>
+      <TableCell>
+        <ComplaintStatusPill status={c.status} />
+      </TableCell>
+      <TableCell className="whitespace-nowrap text-sm">
+        {assignee ? (
+          <span className="text-foreground">{assignee}</span>
+        ) : (
+          <span className="text-muted-foreground">Unassigned</span>
         )}
-      >
-        <span className="flex min-w-0 max-w-full pr-6 @[46rem]:pr-0">
-          <ComplaintNumberPill number={c.complaint_number} />
+      </TableCell>
+      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+        {formatRaised(c.created_at)}
+      </TableCell>
+      <TableCell className="whitespace-nowrap">
+        <span className="block text-xs text-muted-foreground">{formatRaised(c.sla_due_at)}</span>
+        <span className="mt-1 flex">
+          <ComplaintSlaPill complaint={c} />
         </span>
-        <span className="block w-full min-w-0">
-          <span className="block truncate text-sm font-semibold text-foreground" title={c.title}>
-            {c.title}
-          </span>
-          <span className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-            <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{studentLine(c)}</span>
-          </span>
-        </span>
-        {/* Cards: one wrapping row of chips. Grid: each chip (group) becomes its own cell. */}
-        <span className="flex max-w-full flex-wrap items-center gap-1.5 @[46rem]:contents">
-          <span className="flex min-w-0 max-w-full">
-            <ComplaintCategoryChip name={c.category_name} />
-          </span>
-          <span className="contents @[46rem]:flex @[46rem]:min-w-0 @[46rem]:flex-col @[46rem]:items-start @[46rem]:gap-1 @[56rem]:contents">
-            <span className="flex min-w-0 max-w-full">
-              <ComplaintPriorityPill priority={c.priority} />
-            </span>
-            <span className="flex min-w-0 max-w-full">
-              <ComplaintStatusPill status={c.status} />
-            </span>
-          </span>
-        </span>
-        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1 @[46rem]:flex-col @[46rem]:items-start">
-          <span className="flex items-center gap-1.5 whitespace-nowrap text-xs text-foreground">
-            <CalendarClock
-              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-            {formatRaised(c.created_at)}
-          </span>
-          <span className="flex min-w-0 max-w-full">
-            <ComplaintSlaPill complaint={c} />
-          </span>
-        </span>
-        <ChevronRight
-          className="absolute right-3 top-3.5 h-4 w-4 text-muted-foreground @[46rem]:static"
-          aria-hidden="true"
-        />
-      </button>
-    </li>
+      </TableCell>
+      <TableCell onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-end gap-1.5">
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-8 w-8 rounded-lg"
+            onClick={() => actions.onOpen(c)}
+            aria-label={`View ${c.complaint_number}`}
+            title="View details"
+          >
+            <Eye className="h-4 w-4" />
+          </Button>
+          {permissions.canEdit ? (
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-8 w-8 rounded-lg"
+              onClick={() => actions.onEdit(c)}
+              aria-label={`Edit ${c.complaint_number}`}
+              title="Edit complaint"
+            >
+              <Pencil className="h-4 w-4" />
+            </Button>
+          ) : null}
+          <ComplaintActionsMenu c={c} actions={actions} permissions={permissions} />
+        </div>
+      </TableCell>
+    </TableRow>
   );
 }
 
-function ComplaintsList({
+function ComplaintsTable({
   filters,
   listQ,
   page,
   setPage,
+  sort,
+  onSortChange,
   actions,
+  permissions,
 }: {
   filters: ComplaintFilters;
   listQ: ReturnType<typeof usePropertyComplaintsPage>;
   page: number;
   setPage: (n: number) => void;
+  sort: ComplaintSort;
+  onSortChange: (s: ComplaintSort) => void;
   actions: BoardActions;
+  permissions: ComplaintsPermissions;
 }) {
   const rows = listQ.data?.rows ?? [];
   const total = listQ.data?.total ?? 0;
-  const pages = Math.max(1, Math.ceil(total / COMPLAINT_PAGE));
 
   const filtered =
     !!filters.q ||
     filters.status !== "ALL" ||
     filters.categoryId !== "ALL" ||
     filters.blockId !== "ALL" ||
-    filters.urgentOnly;
+    filters.urgentOnly ||
+    !!filters.unresolvedOnly ||
+    (!!filters.priority && filters.priority !== "ALL") ||
+    !!filters.mineFor;
 
   if (listQ.isLoading) {
     return (
-      <div className="space-y-2">
+      <div className="space-y-2" aria-busy="true" aria-label="Loading complaints">
         {Array.from({ length: 6 }).map((_, i) => (
-          <Skeleton key={i} className="h-16 w-full rounded-xl" />
+          <Skeleton key={i} className="h-12 w-full rounded-lg" />
         ))}
       </div>
     );
   }
   if (listQ.isError) {
     return (
-      <div className="py-10 text-center">
+      <div className="py-10 text-center" role="alert">
         <p className="text-sm text-muted-foreground">
           Couldn’t load complaints right now. Please try again.
         </p>
@@ -219,63 +311,69 @@ function ComplaintsList({
         </p>
         <p className="mt-1 text-sm text-muted-foreground">
           {filtered
-            ? "Try another search, status, category or block."
+            ? "Try another search or filter."
             : "Complaints raised by residents (or by you) show up here."}
         </p>
       </div>
     );
   }
+
+  const sortProps = {
+    activeKey: sort.key,
+    dir: sort.dir as SortDir,
+    onSort: (key: ComplaintSortKey, dir: SortDir) => onSortChange({ key, dir }),
+  };
+
   return (
     <>
-      {/* Header + rows switch to the shared column grid by the list's own width
-          (the 2xl side column narrows it). */}
-      <div className="@container mb-4">
-        <ComplaintListHeader />
-        <ul className={cn("space-y-2", listQ.isFetching && "opacity-70")}>
-          {rows.map((c) => (
-            <ComplaintRow key={c.id} c={c} onOpen={actions.onOpen} />
-          ))}
-        </ul>
+      <div className={cn("overflow-x-auto", listQ.isFetching && "opacity-70")}>
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead>Complaint</TableHead>
+              <TableHead>Student</TableHead>
+              <TableHead>Title</TableHead>
+              <TableHead>Category</TableHead>
+              <SortableHead label="Priority" sortKey="priority" {...sortProps} />
+              <TableHead>Status</TableHead>
+              <TableHead>Assigned to</TableHead>
+              <SortableHead label="Raised" sortKey="raised" {...sortProps} />
+              <SortableHead label="SLA due" sortKey="sla" {...sortProps} />
+              <TableHead className="w-[1%] text-right">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((c) => (
+              <ComplaintTableRow key={c.id} c={c} actions={actions} permissions={permissions} />
+            ))}
+          </TableBody>
+        </Table>
       </div>
       {total > COMPLAINT_PAGE ? (
-        <div className="mt-auto flex items-center justify-between gap-3 border-t border-border/60 pt-3 text-sm text-muted-foreground">
-          <span className="tabular-nums">
-            {page * COMPLAINT_PAGE + 1}–{Math.min(total, (page + 1) * COMPLAINT_PAGE)} of{" "}
-            {total.toLocaleString("en-IN")} complaints
-          </span>
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-8 w-8 rounded-lg"
-              disabled={page === 0}
-              onClick={() => setPage(page - 1)}
-              aria-label="Previous complaints"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <span className="px-1 tabular-nums">
-              {page + 1} / {pages}
-            </span>
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-8 w-8 rounded-lg"
-              disabled={page + 1 >= pages}
-              onClick={() => setPage(page + 1)}
-              aria-label="Next complaints"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
+        <div className="mt-auto border-t border-border/60 pt-2">
+          <PaginationBar
+            page={page}
+            pageSize={COMPLAINT_PAGE}
+            total={total}
+            onPageChange={setPage}
+          />
         </div>
       ) : null}
     </>
   );
 }
 
-function KanbanCard({ c, actions }: { c: PropertyComplaint; actions: BoardActions }) {
-  const targets = useStatusTargets(c);
+function KanbanCard({
+  c,
+  actions,
+  permissions,
+}: {
+  c: PropertyComplaint;
+  actions: BoardActions;
+  permissions: ComplaintsPermissions;
+}) {
   return (
     <li
       className={cn(
@@ -295,7 +393,7 @@ function KanbanCard({ c, actions }: { c: PropertyComplaint; actions: BoardAction
         <p className="line-clamp-2 text-sm font-semibold text-foreground">{c.title}</p>
         <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
           <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">{studentLine(c)}</span>
+          <span className="truncate">{studentLine(c, permissions)}</span>
         </p>
         <div className="flex flex-wrap items-center gap-1.5">
           <ComplaintCategoryChip name={c.category_name} />
@@ -304,39 +402,12 @@ function KanbanCard({ c, actions }: { c: PropertyComplaint; actions: BoardAction
       </button>
       <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5">
         <span className="text-xs text-muted-foreground">{formatRaised(c.created_at)}</span>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              aria-label={`Actions for ${c.complaint_number}`}
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuItem onSelect={() => actions.onOpen(c)}>
-              <Eye className="h-4 w-4" /> View details
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => actions.onEdit(c)}>
-              <Pencil className="h-4 w-4" /> Edit
-            </DropdownMenuItem>
-            {targets.length ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-xs text-muted-foreground">
-                  Change status
-                </DropdownMenuLabel>
-                {targets.map((t) => (
-                  <DropdownMenuItem key={t} onSelect={() => actions.onStatus(c, t)}>
-                    <ArrowRightLeft className="h-4 w-4" /> {TARGET_LABEL[t]}
-                  </DropdownMenuItem>
-                ))}
-              </>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ComplaintActionsMenu
+          c={c}
+          actions={actions}
+          permissions={permissions}
+          triggerClassName="h-7 w-7 border-transparent"
+        />
       </div>
     </li>
   );
@@ -347,11 +418,13 @@ function KanbanColumn({
   group,
   sort,
   actions,
+  permissions,
 }: {
   filters: ComplaintFilters;
   group: Exclude<StatusFilter, "ALL">;
   sort: ComplaintSort;
   actions: BoardActions;
+  permissions: ComplaintsPermissions;
 }) {
   const key = JSON.stringify([filters, sort]);
   const [state, setState] = useState({ key, limit: COMPLAINT_PAGE });
@@ -359,11 +432,12 @@ function KanbanColumn({
   const colQ = useKanbanColumn(filters, group, sort, limit);
   const rows = colQ.data?.rows ?? [];
   const total = colQ.data?.total ?? 0;
+  const label = STATUS_META[group]?.label ?? group;
 
   return (
     <section
       className="flex min-h-[200px] flex-col rounded-2xl border border-border/80 bg-muted/30 p-2.5"
-      aria-label={`${group} complaints`}
+      aria-label={`${label} complaints`}
     >
       <header className="mb-2 flex items-center justify-between gap-2 px-1">
         <ComplaintStatusPill status={group} />
@@ -388,7 +462,7 @@ function KanbanColumn({
       ) : (
         <ul className={cn("space-y-2", colQ.isFetching && "opacity-70")}>
           {rows.map((c) => (
-            <KanbanCard key={c.id} c={c} actions={actions} />
+            <KanbanCard key={c.id} c={c} actions={actions} permissions={permissions} />
           ))}
         </ul>
       )}
@@ -408,23 +482,34 @@ function KanbanColumn({
 }
 
 /**
- * The main "Complaints (n)" card: sort, and either the paged list (8 per page from the database)
- * or the Kanban board (one column per status, 8 at a time with Load more).
+ * The main complaints card: title + count, the search / filter toolbar, and either the sortable
+ * paged table (from the database) or the Kanban board (one column per status, Load more).
  */
 export function ComplaintsBoardCard({
   filters,
   view,
+  onViewChange,
   sort,
   onSortChange,
+  toolbar,
   onClearUrgent,
+  onClearUnresolved,
   actions,
+  permissions,
 }: {
   filters: ComplaintFilters;
-  view: "list" | "kanban";
+  view: ComplaintsView;
+  onViewChange: (v: ComplaintsView) => void;
   sort: ComplaintSort;
   onSortChange: (s: ComplaintSort) => void;
+  /** Search and filter controls, shown under the card title. */
+  toolbar?: ReactNode;
   onClearUrgent: () => void;
+  /** Clears the "not resolved yet" view a `?status=OPEN` / `?status=PENDING` link starts on. */
+  onClearUnresolved: () => void;
   actions: BoardActions;
+  /** What the signed-in staff member may do (UI only; every write is re-checked server-side). */
+  permissions: ComplaintsPermissions;
 }) {
   const pageKey = JSON.stringify([filters, sort]);
   const [paging, setPaging] = useState({ key: pageKey, page: 0 });
@@ -442,57 +527,125 @@ export function ComplaintsBoardCard({
   const groups = (filters.status === "ALL" ? STATUS_FILTERS.slice(1) : [filters.status]).filter(
     (g): g is Exclude<StatusFilter, "ALL"> => g !== "ALL",
   );
+  const preset = SORT_PRESETS.find((p) => p.sort.key === sort.key && p.sort.dir === sort.dir);
 
   return (
     <Card className="flex flex-1 flex-col rounded-2xl border-border/80 shadow-card-ambient">
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <CardTitle className="flex items-center gap-2.5 text-base font-semibold">
-            <CircleAlert className="h-5 w-5 text-primary" aria-hidden="true" />
-            Complaints{total !== undefined ? ` (${total.toLocaleString("en-IN")})` : ""}
-          </CardTitle>
-          {filters.urgentOnly ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 py-0.5 pl-2.5 pr-1 text-xs font-medium text-destructive">
-              <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-              Open urgent &amp; high
-              <button
-                type="button"
-                onClick={onClearUrgent}
-                className="grid h-5 w-5 place-items-center rounded-full hover:bg-destructive/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label="Show all priorities"
+      <CardHeader className="space-y-3 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <ModuleCardTitle
+              icon={CircleAlert}
+              title="All complaints"
+              count={total ?? null}
+              description="Click a complaint to see its details, messages and history"
+            />
+            {filters.urgentOnly ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 py-0.5 pl-2.5 pr-1 text-xs font-medium text-destructive">
+                <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                Open urgent &amp; high
+                <button
+                  type="button"
+                  onClick={onClearUrgent}
+                  className="grid h-5 w-5 place-items-center rounded-full hover:bg-destructive/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label="Show all priorities"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ) : null}
+            {filters.unresolvedOnly ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-info/10 py-0.5 pl-2.5 pr-1 text-xs font-medium text-info">
+                <CircleDot className="h-3.5 w-3.5" aria-hidden="true" />
+                Not resolved yet
+                <button
+                  type="button"
+                  onClick={onClearUnresolved}
+                  className="grid h-5 w-5 place-items-center rounded-full hover:bg-info/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label="Show resolved and closed complaints too"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            {view === "kanban" ? (
+              <Select
+                value={preset?.value ?? "raised-desc"}
+                onValueChange={(v) => {
+                  const next = SORT_PRESETS.find((p) => p.value === v);
+                  if (next) onSortChange(next.sort);
+                }}
               >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ) : null}
+                <SelectTrigger className="h-9 w-auto gap-1.5 rounded-xl text-sm" aria-label="Sort">
+                  <span className="text-muted-foreground">Sort:</span>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SORT_PRESETS.map((p) => (
+                    <SelectItem key={p.value} value={p.value}>
+                      {p.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+            <div
+              className="flex shrink-0 gap-1 rounded-xl border border-border/80 bg-card p-1"
+              role="group"
+              aria-label="Layout"
+            >
+              {(
+                [
+                  ["list", LayoutList, "Table"],
+                  ["kanban", Columns3, "Kanban"],
+                ] as const
+              ).map(([v, Icon, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={view === v}
+                  onClick={() => onViewChange(v)}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    view === v
+                      ? "bg-primary/10 text-primary"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-        <Select value={sort} onValueChange={(v) => onSortChange(v as ComplaintSort)}>
-          <SelectTrigger className="h-9 w-auto gap-1.5 rounded-xl text-sm" aria-label="Sort">
-            <span className="text-muted-foreground">Sort:</span>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {SORTS.map((s) => (
-              <SelectItem key={s} value={s}>
-                {SORT_LABEL[s]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {toolbar}
       </CardHeader>
       <CardContent className="flex flex-1 flex-col">
         {view === "list" ? (
-          <ComplaintsList
+          <ComplaintsTable
             filters={filters}
             listQ={listQ}
             page={page}
             setPage={(n) => setPaging({ key: pageKey, page: n })}
+            sort={sort}
+            onSortChange={onSortChange}
             actions={actions}
+            permissions={permissions}
           />
         ) : (
           <div className="grid auto-cols-[minmax(250px,1fr)] grid-flow-col gap-3 overflow-x-auto pb-1">
             {groups.map((g) => (
-              <KanbanColumn key={g} filters={filters} group={g} sort={sort} actions={actions} />
+              <KanbanColumn
+                key={g}
+                filters={filters}
+                group={g}
+                sort={sort}
+                actions={actions}
+                permissions={permissions}
+              />
             ))}
           </div>
         )}

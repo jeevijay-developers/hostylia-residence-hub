@@ -18,7 +18,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/dashboard/EmptyState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CollectionOverviewChart } from "@/components/reports/charts";
-import { getAgingReport } from "@/lib/reports.functions";
+import { getAgingBuckets, getCollectionReport } from "@/lib/reports.functions";
+import { last90DaysRange } from "@/lib/report-range";
 import { formatInr, INVOICE_STATUS_TONE, PAYMENT_STATUS_TONE } from "@/lib/finance";
 import { useAccountantProperty } from "@/lib/staff-scope";
 import { supabase } from "@/integrations/supabase/client";
@@ -27,17 +28,6 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/_authenticated/accountant/dashboard")({
   component: AccountantDashboardPage,
 });
-
-interface AgingInvoiceRow {
-  id: string;
-  invoice_number: string;
-  students: { full_name: string } | null;
-  due_date: string;
-  days_overdue: number;
-  aging_bucket: string;
-  balance_paise: number;
-  status: string;
-}
 
 /** Same "Today/This Week/This Month" captured-payments totals feed both the
  * "Today's Collection" KPI and the Collection Overview chart — one query. */
@@ -118,56 +108,59 @@ function useAccountantRecentInvoices(propertyId: string | null) {
   });
 }
 
-/** Re-buckets the same per-invoice aging rows the KPI cards use into the
- * 0–7 / 8–30 / 31–60 / 60+ day ranges — no new query, no DB view change
- * (v_invoice_aging's own current/0-30/31-60/60+ split feeds the Reports
- * page and RevenueCollectionsSummary elsewhere; this is a dashboard-only
- * re-grouping of the same `days_overdue` figures). */
-function rebucketAging(rows: AgingInvoiceRow[]) {
-  const buckets: Record<"0-7" | "8-30" | "31-60" | "60+", number> = {
-    "0-7": 0,
-    "8-30": 0,
-    "31-60": 0,
-    "60+": 0,
-  };
-  for (const r of rows) {
-    if (r.aging_bucket === "paid" || r.balance_paise <= 0) continue;
-    const d = r.days_overdue;
-    if (d <= 7) buckets["0-7"] += r.balance_paise;
-    else if (d <= 30) buckets["8-30"] += r.balance_paise;
-    else if (d <= 60) buckets["31-60"] += r.balance_paise;
-    else buckets["60+"] += r.balance_paise;
-  }
-  return buckets;
-}
-
+/**
+ * Accountant dashboard. Every receivables figure comes from the database-aggregated collection
+ * report (fn_collection_report / fn_aging_buckets — the same source as Reports and the Admin
+ * Revenue page), run with the accountant's own rights, so no invoice is dropped by a row limit and
+ * collections are net of completed refunds.
+ */
 function AccountantDashboardPage() {
   const { propertyId, isLoading: propertyLoading } = useAccountantProperty();
-  const fn = useServerFn(getAgingReport);
+  const collectionFn = useServerFn(getCollectionReport);
+  const bucketsFn = useServerFn(getAgingBuckets);
+  // All-time cohort: every live invoice of the property (no issue-date limit).
   const agingQ = useQuery({
-    queryKey: ["report-aging", propertyId],
+    queryKey: ["accountant-collection-all-time", propertyId],
     enabled: !!propertyId,
-    queryFn: () => fn({ data: { property_id: propertyId! } }),
+    queryFn: () => collectionFn({ data: { property_id: propertyId ?? "" } }),
+  });
+  // Billed in the last 90 days — the denominator of Days Sales Outstanding.
+  const dsoRange = last90DaysRange();
+  const recentQ = useQuery({
+    queryKey: ["accountant-collection-90d", propertyId, dsoRange.from, dsoRange.to],
+    enabled: !!propertyId,
+    queryFn: () =>
+      collectionFn({
+        data: { property_id: propertyId ?? "", from: dsoRange.from, to: dsoRange.to },
+      }),
+  });
+  const bucketsQ = useQuery({
+    queryKey: ["report-aging-buckets", propertyId],
+    enabled: !!propertyId,
+    queryFn: () => bucketsFn({ data: { property_id: propertyId ?? "" } }),
   });
   const collectionsQ = useAccountantCollectionsOverview(propertyId);
   const recentPaymentsQ = useAccountantRecentPayments(propertyId);
   const recentInvoicesQ = useAccountantRecentInvoices(propertyId);
 
-  const rows = (agingQ.data?.rows ?? []) as AgingInvoiceRow[];
-  // "Pending" = not yet due (v_invoice_aging's own "current" bucket);
-  // "Overdue" = same split the previous version of this page already used.
-  const pendingCount = rows.filter(
-    (r) => r.aging_bucket === "current" && r.balance_paise > 0,
-  ).length;
-  const overdueCount = rows.filter(
-    (r) => r.aging_bucket !== "paid" && r.aging_bucket !== "current" && r.balance_paise > 0,
-  ).length;
-  const hasInvoices = rows.length > 0;
-  const collectionRatePct =
-    agingQ.data && agingQ.data.total_issued_paise > 0
-      ? (agingQ.data.total_collected_paise / agingQ.data.total_issued_paise) * 100
-      : 0;
-  const agingBuckets = rebucketAging(rows);
+  const report = agingQ.data;
+  // "Pending" = owed but not yet due; "Overdue" = past the due date, balance still owed.
+  const overdueCount = report?.overdue_count ?? 0;
+  const pendingCount = report ? Math.max(0, report.due_unpaid_count - report.overdue_count) : 0;
+  const hasInvoices = (report?.eligible_invoice_count ?? 0) > 0;
+  const collectionRatePct = report?.collection_rate_pct ?? 0;
+  // DSO = what is owed now ÷ what was billed in the last 90 days × 90 days.
+  const billed90 = recentQ.data?.billed_paise ?? 0;
+  const dsoDays =
+    report && recentQ.data && billed90 > 0
+      ? Math.round((report.pending_paise / billed90) * 90)
+      : null;
+  const agingBuckets = bucketsQ.data?.aging_paise ?? {
+    current: 0,
+    "0-30": 0,
+    "31-60": 0,
+    "60+": 0,
+  };
 
   const loading = propertyLoading || (!!propertyId && agingQ.isLoading);
   const collectionsLoading = propertyLoading || (!!propertyId && collectionsQ.isLoading);
@@ -186,7 +179,7 @@ function AccountantDashboardPage() {
         <FinanceKpiCard
           icon={CircleDollarSign}
           label="Total Outstanding"
-          value={agingQ.data ? formatInr(agingQ.data.total_outstanding_paise) : "—"}
+          value={report ? formatInr(report.pending_paise) : "—"}
           loading={loading}
           tone="info"
           to="/accountant/invoices"
@@ -228,7 +221,15 @@ function AccountantDashboardPage() {
         />
       )}
 
-      {propertyId && !agingQ.isLoading && !hasInvoices && (
+      {propertyId && agingQ.isError ? (
+        <EmptyState
+          title="Couldn't load your receivables"
+          description="Something went wrong while loading the invoice figures."
+          action={{ label: "Try again", onClick: () => void agingQ.refetch() }}
+        />
+      ) : null}
+
+      {propertyId && !agingQ.isLoading && !agingQ.isError && !hasInvoices && (
         <EmptyState
           title="No invoices yet"
           description="Once invoices are generated, they'll show up here for follow-up."
@@ -261,10 +262,18 @@ function AccountantDashboardPage() {
                     <Gauge className="h-5 w-5" />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-xs text-muted-foreground">Days Sales Outstanding</p>
-                    <p className="font-display text-xl font-bold text-foreground">
-                      {loading ? "—" : `${agingQ.data?.dso_days ?? 0}d`}
+                    <p className="text-xs text-muted-foreground">
+                      Days Sales Outstanding (last 90 days)
                     </p>
+                    <p
+                      className="font-display text-xl font-bold text-foreground"
+                      title="What is owed now, divided by what was billed in the last 90 days, times 90"
+                    >
+                      {loading || recentQ.isLoading ? "—" : dsoDays === null ? "—" : `${dsoDays}d`}
+                    </p>
+                    {!loading && !recentQ.isLoading && dsoDays === null ? (
+                      <p className="text-xs text-muted-foreground">Nothing billed in 90 days</p>
+                    ) : null}
                   </div>
                 </div>
                 <div className="space-y-1.5">
@@ -296,7 +305,15 @@ function AccountantDashboardPage() {
               <CardTitle className="text-base">Aging Summary</CardTitle>
             </CardHeader>
             <CardContent>
-              <AgingBucketRows buckets={agingBuckets} />
+              {bucketsQ.isLoading ? (
+                <Skeleton className="h-40 w-full rounded-xl" />
+              ) : bucketsQ.isError ? (
+                <p className="text-sm text-muted-foreground" role="alert">
+                  Couldn’t load the aging summary. Please refresh to try again.
+                </p>
+              ) : (
+                <AgingBucketRows buckets={agingBuckets} />
+              )}
             </CardContent>
           </Card>
 
@@ -400,21 +417,22 @@ function FinanceKpiCard({
   return <div className={className}>{content}</div>;
 }
 
-const AGING_BUCKET_LABELS: Array<[keyof ReturnType<typeof rebucketAging>, string]> = [
-  ["0-7", "0–7 days"],
-  ["8-30", "8–30 days"],
-  ["31-60", "31–60 days"],
-  ["60+", "60+ days"],
+// The same buckets as Reports > Collections & aging and the Admin Revenue page (fn_aging_buckets).
+const AGING_BUCKET_LABELS: Array<[string, string]> = [
+  ["current", "Not yet due"],
+  ["0-30", "1–30 days overdue"],
+  ["31-60", "31–60 days overdue"],
+  ["60+", "60+ days overdue"],
 ];
 
 const AGING_BUCKET_TONE: Record<string, string> = {
-  "0-7": "bg-info/15 text-info border-info/30",
-  "8-30": "bg-warning/15 text-warning border-warning/30",
-  "31-60": "bg-destructive/15 text-destructive border-destructive/30",
+  current: "bg-success/15 text-success border-success/30",
+  "0-30": "bg-info/15 text-info border-info/30",
+  "31-60": "bg-warning/15 text-warning border-warning/30",
   "60+": "bg-destructive/15 text-destructive border-destructive/30",
 };
 
-function AgingBucketRows({ buckets }: { buckets: ReturnType<typeof rebucketAging> }) {
+function AgingBucketRows({ buckets }: { buckets: Record<string, number> }) {
   return (
     <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/80">
       {AGING_BUCKET_LABELS.map(([key, label]) => (
@@ -431,7 +449,7 @@ function AgingBucketRows({ buckets }: { buckets: ReturnType<typeof rebucketAging
             <span className="truncate text-sm font-medium text-foreground">{label}</span>
           </span>
           <span className="shrink-0 font-mono text-sm font-semibold text-foreground">
-            {formatInr(buckets[key])}
+            {formatInr(buckets[key] ?? 0)}
           </span>
         </div>
       ))}

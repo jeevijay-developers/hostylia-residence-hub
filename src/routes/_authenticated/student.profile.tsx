@@ -71,8 +71,8 @@ import {
 
 // ─── Field-level validators (shared by blur and submit) ──────────────────────
 // Reuse the same shared schemas the rest of the app already validates these
-// field *types* with (fullNameSchema/indianMobileSchema from signup &
-// StudentProfileEditDialog, pincodeSchema) — not a new rule invented for
+// field *types* with (fullNameSchema/indianMobileSchema from signup and the
+// staff student form, pincodeSchema) — not a new rule invented for
 // this page, just applied earlier (typing/blur) than before (previously
 // submit-only, and for phone/pincode not applied here at all).
 const PLACE_NAME_REGEX = /^\p{L}[\p{L}\s.'-]*$/u;

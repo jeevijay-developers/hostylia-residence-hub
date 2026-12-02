@@ -649,7 +649,10 @@ export const getCollectionSeries = createServerFn({ method: "POST" })
       rpc: (
         fn: string,
         args: Record<string, unknown>,
-      ) => PromiseLike<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>;
+      ) => PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        error: { message: string } | null;
+      }>;
     };
     const { data: rows, error } = await rpcClient.rpc("fn_collection_series", {
       p_property_id: data.property_id,
@@ -728,6 +731,18 @@ export const listPropertyInvoices = createServerFn({ method: "POST" })
         // can request everything in one call without needing a separate
         // "export" endpoint, while still bounding the worst case.
         pageSize: z.number().int().min(1).max(5000).default(20),
+        // Column sort for the invoice table (whitelisted — never a raw column name from the client).
+        sort_by: z
+          .enum([
+            "issue_date",
+            "due_date",
+            "total_paise",
+            "paid_paise",
+            "balance_paise",
+            "invoice_number",
+          ])
+          .default("issue_date"),
+        sort_dir: z.enum(["asc", "desc"]).default("desc"),
       })
       .refine(
         (v) => isRangeValid(v.issue_from, v.issue_to),
@@ -757,12 +772,15 @@ export const listPropertyInvoices = createServerFn({ method: "POST" })
     let q = supabase
       .from("invoices")
       .select(
-        "id, invoice_number, student_id, allocation_id, billing_period_start, billing_period_end, issue_date, due_date, status, subtotal_paise, tax_paise, total_paise, paid_paise, balance_paise, notes, void_reason, students(full_name)",
+        "id, invoice_number, student_id, allocation_id, fee_plan_id, billing_period_start, billing_period_end, issue_date, due_date, status, subtotal_paise, tax_paise, total_paise, paid_paise, balance_paise, notes, void_reason, students(full_name), fee_plans(name), allocations(rooms(room_number), beds(code))",
         { count: "exact" },
       )
       .eq("property_id", data.property_id)
       .is("deleted_at", null)
-      .order("issue_date", { ascending: false })
+      .order(data.sort_by, { ascending: data.sort_dir === "asc" })
+      // Tie-breakers keep paging stable when many rows share a date or amount.
+      .order("invoice_number", { ascending: false })
+      .order("id", { ascending: true })
       .range(data.page * data.pageSize, data.page * data.pageSize + data.pageSize - 1);
     // Every filter is a literal stored status (the dropdown value IS the status; see
     // INVOICE_FILTER_OPTIONS). OVERDUE is now accurate at rest because fn_mark_overdue_invoices

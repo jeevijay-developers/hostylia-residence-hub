@@ -417,37 +417,57 @@ export function humanize(value: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** The latest payments (test payments excluded) and refund requests, newest first. */
-export function usePropertyTransactions(propertyId: string) {
+/** Which kinds of transaction a caller may read (UI gating; RLS is the boundary). */
+export interface TransactionKinds {
+  payments: boolean;
+  refunds: boolean;
+}
+
+const ALL_TRANSACTION_KINDS: TransactionKinds = { payments: true, refunds: true };
+
+/**
+ * The latest payments (test payments excluded) and refund requests, newest
+ * first. A kind the caller may not read is not queried at all, so it never
+ * shows up as a partial, RLS-trimmed list.
+ */
+export function usePropertyTransactions(
+  propertyId: string,
+  kinds: TransactionKinds = ALL_TRANSACTION_KINDS,
+) {
   return useQuery({
-    queryKey: ["property-finance", propertyId, "transactions"],
+    queryKey: ["property-finance", propertyId, "transactions", kinds.payments, kinds.refunds],
     staleTime: STALE,
+    enabled: kinds.payments || kinds.refunds,
     queryFn: async (): Promise<FinanceTransaction[]> => {
       const [payments, refunds] = await Promise.all([
-        supabase
-          .from("payments")
-          .select(
-            "id, payment_number, amount_paise, status, mode, paid_at, created_at, student_id, invoice_id, students(full_name), invoices(fee_plans(name))",
-          )
-          .eq("property_id", propertyId)
-          .or(NOT_SIMULATED)
-          .order("created_at", { ascending: false })
-          .limit(TRANSACTIONS_LIMIT),
-        supabase
-          .from("refunds")
-          .select(
-            "id, refund_number, amount_paise, status, mode, initiated_at, completed_at, student_id, students(full_name)",
-          )
-          .eq("property_id", propertyId)
-          .neq("status", "DRAFT")
-          .order("initiated_at", { ascending: false })
-          .limit(TRANSACTIONS_LIMIT),
+        kinds.payments
+          ? supabase
+              .from("payments")
+              .select(
+                "id, payment_number, amount_paise, status, mode, paid_at, created_at, student_id, invoice_id, students(full_name), invoices(fee_plans(name))",
+              )
+              .eq("property_id", propertyId)
+              .or(NOT_SIMULATED)
+              .order("created_at", { ascending: false })
+              .limit(TRANSACTIONS_LIMIT)
+          : null,
+        kinds.refunds
+          ? supabase
+              .from("refunds")
+              .select(
+                "id, refund_number, amount_paise, status, mode, initiated_at, completed_at, student_id, students(full_name)",
+              )
+              .eq("property_id", propertyId)
+              .neq("status", "DRAFT")
+              .order("initiated_at", { ascending: false })
+              .limit(TRANSACTIONS_LIMIT)
+          : null,
       ]);
-      if (payments.error || refunds.error) {
+      if (payments?.error || refunds?.error) {
         throw new Error("We couldn't load recent transactions. Please try again.");
       }
       const items: FinanceTransaction[] = [];
-      for (const p of payments.data ?? []) {
+      for (const p of payments?.data ?? []) {
         items.push({
           key: `pay-${p.id}`,
           kind: "PAYMENT",
@@ -461,7 +481,7 @@ export function usePropertyTransactions(propertyId: string) {
           status: p.status,
         });
       }
-      for (const r of refunds.data ?? []) {
+      for (const r of refunds?.data ?? []) {
         items.push({
           key: `ref-${r.id}`,
           kind: "REFUND",

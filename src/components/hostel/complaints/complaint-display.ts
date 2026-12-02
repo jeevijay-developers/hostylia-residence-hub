@@ -26,10 +26,11 @@ import {
 } from "lucide-react";
 
 import { useCanOverrideReopen } from "@/lib/complaint";
+import { canChangeComplaintStatus, type ComplaintsPermissions } from "@/lib/complaints-access";
 import type { PropertyComplaint, SlaTone } from "@/lib/property-complaints";
 import { COMPLAINT_STATUS_TRANSITIONS, type ComplaintStatus } from "@/schemas/complaint";
 
-/** Display metadata (labels, icons, semantic tones) shared by the property Complaints tab. */
+/** Display metadata (labels, icons, semantic tones) shared by the Complaints workspace. */
 
 export const STATUS_META: Record<string, { label: string; icon: LucideIcon; className: string }> = {
   OPEN: { label: "Open", icon: CircleDot, className: "bg-info/10 text-info" },
@@ -114,20 +115,29 @@ export const SLA_TONE: Record<
 export type StatusTarget = "ASSIGNED" | "IN_PROGRESS" | "RESOLVED" | "REOPENED";
 
 /**
- * Status moves an Admin can make from a complaint's current status — the workflow's transitions
- * (CLOSED is the system's job), plus the reopen override when the Admin holds that permission.
+ * Status moves the signed-in staff member can make from a complaint's current status — the
+ * workflow's transitions (CLOSED is the system's job) they are allowed to make (Assign needs
+ * canAssign; Start working / Resolve need canChangeStatus within their block), plus the reopen
+ * override when the Admin holds that permission.
  */
-export function useStatusTargets(complaint: PropertyComplaint): StatusTarget[] {
-  const canOverrideQ = useCanOverrideReopen(complaint);
+export function useStatusTargets(
+  complaint: PropertyComplaint,
+  permissions: ComplaintsPermissions,
+): StatusTarget[] {
+  const canOverrideQ = useCanOverrideReopen(complaint, permissions.canReopenOverride);
+  const canMove = canChangeComplaintStatus(permissions, complaint);
+  const { canAssign, canReopenOverride } = permissions;
   return useMemo(() => {
     const next = (COMPLAINT_STATUS_TRANSITIONS[complaint.status as ComplaintStatus] ?? []).filter(
-      (s): s is StatusTarget => s === "ASSIGNED" || s === "IN_PROGRESS" || s === "RESOLVED",
+      (s): s is StatusTarget =>
+        (s === "ASSIGNED" && canAssign) || ((s === "IN_PROGRESS" || s === "RESOLVED") && canMove),
     );
     const canReopen =
+      canReopenOverride &&
       (complaint.status === "RESOLVED" || complaint.status === "CLOSED") &&
       canOverrideQ.data === true;
     return canReopen ? [...next, "REOPENED"] : next;
-  }, [complaint.status, canOverrideQ.data]);
+  }, [complaint.status, canOverrideQ.data, canAssign, canMove, canReopenOverride]);
 }
 
 export const TARGET_LABEL: Record<StatusTarget, string> = {

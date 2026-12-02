@@ -1321,16 +1321,110 @@ SELECT pg_temp.assert_eq((SELECT count(*) FROM public.payments WHERE student_id=
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.students WHERE id='11111111-1111-1111-1111-11111111000f' AND status='APPLICANT'), 1, 'paying opening dues never activates the student');
 ROLLBACK;
 
--- 4) Opening-dues charge: a paid charge is refused while the first invoice is pending
---    (record_manual_payment would otherwise activate the allocation); unpaid is fine.
+-- 4) Paying a one-off (opening-dues, fee_plan_id NULL) invoice never activates a
+--    PENDING_PAYMENT stay — neither a paid charge nor a later record_manual_payment
+--    on an unpaid one. Paying the fee-plan invoice still does (positive control).
 BEGIN;
 UPDATE public.allocations SET status='PENDING_PAYMENT' WHERE id='11111111-1111-1111-1111-1111111100a2';
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.deposit_ledger_entries WHERE allocation_id='11111111-1111-1111-1111-1111111100a2' AND entry_type='DEPOSIT_RECEIVED'), 0, 'precondition: no deposit credited on a2');
 SELECT pg_temp.assume('00000000-0000-0000-0000-000000000010');
-SELECT pg_temp.assert_sqlstate($$SELECT public.fn_add_student_charge('11111111-1111-1111-1111-111111110002', 100000, current_date, NULL, 100000, 'CASH', NULL, NULL)$$, '55000', 'paid charge refused while allocation is PENDING_PAYMENT');
+SELECT public.fn_add_student_charge('11111111-1111-1111-1111-111111110002', 100000, current_date, 'Paid at desk', 100000, 'CASH', NULL, NULL);
 SELECT public.fn_add_student_charge('11111111-1111-1111-1111-111111110002', 100000, current_date, NULL);
+SELECT public.record_manual_payment((SELECT id FROM public.invoices WHERE student_id='11111111-1111-1111-1111-111111110002' AND notes='Opening dues'), 'CASH', 40000, NULL, NULL, 'Part of the one-off');
 RESET ROLE;
-SELECT pg_temp.assert_eq((SELECT count(*) FROM public.allocations WHERE id='11111111-1111-1111-1111-1111111100a2' AND status='PENDING_PAYMENT'), 1, 'allocation stays PENDING_PAYMENT');
-SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE student_id='11111111-1111-1111-1111-111111110002' AND notes='Opening dues' AND status='ISSUED'), 1, 'unpaid charge still allowed (no note -> plain marker)');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE student_id='11111111-1111-1111-1111-111111110002' AND notes='Opening dues: Paid at desk' AND status='PAID' AND allocation_id='11111111-1111-1111-1111-1111111100a2'), 1, 'paid charge allowed while PENDING_PAYMENT (tied to the stay)');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE student_id='11111111-1111-1111-1111-111111110002' AND notes='Opening dues' AND status='PARTIALLY_PAID'), 1, 'unpaid charge allowed, then part-paid (no note -> plain marker)');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.allocations WHERE id='11111111-1111-1111-1111-1111111100a2' AND status='PENDING_PAYMENT'), 1, 'paying one-off invoices leaves the allocation PENDING_PAYMENT');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.deposit_ledger_entries WHERE allocation_id='11111111-1111-1111-1111-1111111100a2' AND entry_type='DEPOSIT_RECEIVED'), 0, 'paying one-off invoices credits no deposit');
+-- Positive control: a payment on the fee-plan invoice (e02, fee_plan_id fa01) activates.
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000010');
+SELECT public.record_manual_payment('11111111-1111-1111-1111-111111110e02', 'CASH', 100000, NULL, NULL, 'Rent instalment');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.allocations WHERE id='11111111-1111-1111-1111-1111111100a2' AND status='ACTIVE'), 1, 'paying the fee-plan invoice activates the stay');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.deposit_ledger_entries WHERE allocation_id='11111111-1111-1111-1111-1111111100a2' AND entry_type='DEPOSIT_RECEIVED'), 1, 'activation credits the deposit once');
+ROLLBACK;
+
+-- 4b) A Warden who may create invoices + payments but NOT view allocations: the
+--     charge is still tied to the student's open allocation (read past their RLS
+--     by fn_student_open_allocation_id), and a paid one still doesn't activate.
+BEGIN;
+UPDATE public.allocations SET status='PENDING_PAYMENT' WHERE id='11111111-1111-1111-1111-1111111100a2';
+UPDATE public.role_assignments SET permissions = '{"invoices_create": true, "invoices_view": true, "payments_create": true, "allocations_view": false}'::jsonb
+  WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011';
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000011'); -- Warden_A_blockA, allocations_view=false
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.allocations WHERE id='11111111-1111-1111-1111-1111111100a2'), 0, 'precondition: warden cannot see the allocation');
+SELECT public.fn_add_student_charge('11111111-1111-1111-1111-111111110002', 100000, current_date, 'Warden unpaid');
+SELECT public.fn_add_student_charge('11111111-1111-1111-1111-111111110002', 50000, current_date, 'Warden paid', 50000, 'CASH', NULL, NULL);
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE notes='Opening dues: Warden unpaid' AND allocation_id='11111111-1111-1111-1111-1111111100a2'), 1, 'warden charge tied to the open allocation it cannot see');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE notes='Opening dues: Warden paid' AND allocation_id='11111111-1111-1111-1111-1111111100a2' AND status='PAID'), 1, 'warden paid charge recorded');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.allocations WHERE id='11111111-1111-1111-1111-1111111100a2' AND status='PENDING_PAYMENT'), 1, 'warden paid charge does not activate the stay');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.deposit_ledger_entries WHERE allocation_id='11111111-1111-1111-1111-1111111100a2' AND entry_type='DEPOSIT_RECEIVED'), 0, 'warden paid charge credits no deposit');
+ROLLBACK;
+
+-- 4c) The SECURITY DEFINER helpers leak nothing to callers who could not add the charge.
+BEGIN;
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000020'); -- Student 01
+SELECT pg_temp.assert_sqlstate($$SELECT public.fn_student_open_allocation_id('11111111-1111-1111-1111-111111110001')$$, 'P0002', 'student cannot probe their open allocation through the helper');
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000100'); -- HOSTEL_ADMIN Tenant B
+SELECT pg_temp.assert_sqlstate($$SELECT public.fn_student_open_allocation_id('11111111-1111-1111-1111-111111110001')$$, 'P0002', 'AdminB cannot probe a Tenant A allocation through the helper');
+RESET ROLE;
+ROLLBACK;
+
+-- 4d) Idempotency: replaying fn_add_student_charge with the same request id returns
+--     the ORIGINAL invoice + payment and writes no second invoice / payment.
+BEGIN;
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000010');
+SELECT public.fn_add_student_charge('11111111-1111-1111-1111-11111111000f', 300000, current_date + 5, 'Idempotent', 100000, 'CASH', NULL, NULL, 'a1d00000-0000-4000-8000-000000000001');
+SELECT pg_temp.assert_eq((
+  SELECT count(*) FROM (SELECT public.fn_add_student_charge('11111111-1111-1111-1111-11111111000f', 300000, current_date + 5, 'Idempotent', 100000, 'CASH', NULL, NULL, 'a1d00000-0000-4000-8000-000000000001') AS j) r
+  WHERE (r.j ->> 'replayed')::boolean
+    AND (r.j ->> 'invoice_id')::uuid = (SELECT id FROM public.invoices WHERE client_request_id='a1d00000-0000-4000-8000-000000000001')
+    AND (r.j ->> 'payment_id')::uuid = (SELECT p.id FROM public.payments p JOIN public.invoices i ON i.id=p.invoice_id WHERE i.client_request_id='a1d00000-0000-4000-8000-000000000001')
+    AND r.j ->> 'invoice_number' LIKE 'INV-%' AND r.j ->> 'payment_number' LIKE 'PMT-%'
+), 1, 'replay returns the original invoice + payment, flagged replayed');
+SELECT pg_temp.assert_sqlstate($$SELECT public.fn_add_student_charge('11111111-1111-1111-1111-111111110001', 300000, current_date + 5, 'Idempotent', NULL, NULL, NULL, NULL, 'a1d00000-0000-4000-8000-000000000001')$$, '23505', 'a request id cannot be reused for another student');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE notes='Opening dues: Idempotent'), 1, 'replay wrote no second invoice');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.payments p JOIN public.invoices i ON i.id=p.invoice_id WHERE i.notes='Opening dues: Idempotent'), 1, 'replay recorded no second payment');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE client_request_id='a1d00000-0000-4000-8000-000000000001' AND paid_paise=100000 AND balance_paise=200000), 1, 'original invoice balance untouched by the replay');
+ROLLBACK;
+
+-- 4e) Idempotency: replaying fn_admit_student with the charge's request id returns the
+--     original student / allocation / invoice / payment; nothing is admitted twice.
+BEGIN;
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000010');
+SELECT public.fn_admit_student(
+  p_tenant_id => '11111111-1111-1111-1111-111111111111', p_property_id => '11111111-1111-1111-1111-11111111a001',
+  p_admission_number => 'ADM-R-0001', p_full_name => 'Replayed Student',
+  p_bed_id => '11111111-1111-1111-1111-11111111e007', p_fee_plan_id => '11111111-1111-1111-1111-11111111fa01',
+  p_opening_dues_paise => 150000, p_dues_note => 'Replay fee', p_payment_amount_paise => 50000, p_payment_mode => 'CASH',
+  p_request_id => 'a1d00000-0000-4000-8000-000000000002');
+-- The retry carries a freshly generated admission ID and the (now occupied) bed.
+SELECT pg_temp.assert_eq((
+  SELECT count(*) FROM (SELECT public.fn_admit_student(
+    p_tenant_id => '11111111-1111-1111-1111-111111111111', p_property_id => '11111111-1111-1111-1111-11111111a001',
+    p_admission_number => 'ADM-R-0002', p_full_name => 'Replayed Student',
+    p_bed_id => '11111111-1111-1111-1111-11111111e007', p_fee_plan_id => '11111111-1111-1111-1111-11111111fa01',
+    p_opening_dues_paise => 150000, p_dues_note => 'Replay fee', p_payment_amount_paise => 50000, p_payment_mode => 'CASH',
+    p_request_id => 'a1d00000-0000-4000-8000-000000000002') AS j) r
+  WHERE (r.j ->> 'replayed')::boolean
+    AND r.j ->> 'admission_number' = 'ADM-R-0001'
+    AND (r.j ->> 'student_id')::uuid = (SELECT id FROM public.students WHERE admission_number='ADM-R-0001')
+    AND (r.j ->> 'allocation_id')::uuid = (SELECT a.id FROM public.allocations a JOIN public.students s ON s.id=a.student_id WHERE s.admission_number='ADM-R-0001')
+    AND (r.j ->> 'agreement_id') IS NOT NULL
+    AND (r.j ->> 'invoice_id')::uuid = (SELECT id FROM public.invoices WHERE client_request_id='a1d00000-0000-4000-8000-000000000002')
+    AND (r.j ->> 'payment_id') IS NOT NULL
+), 1, 'admit replay returns the original admission, flagged replayed');
+SELECT pg_temp.assert_sqlstate($$SELECT public.fn_admit_student(
+  p_tenant_id => '11111111-1111-1111-1111-111111111111', p_property_id => '11111111-1111-1111-1111-11111111a002',
+  p_admission_number => 'ADM-R-0003', p_full_name => 'Other Property', p_opening_dues_paise => 150000,
+  p_request_id => 'a1d00000-0000-4000-8000-000000000002')$$, '23505', 'an admit request id cannot be replayed into another property');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.students WHERE admission_number LIKE 'ADM-R-%'), 1, 'admit replay created no second student');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.allocations WHERE bed_id='11111111-1111-1111-1111-11111111e007' AND status='PENDING_AGREEMENT'), 1, 'admit replay created no second allocation');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE notes='Opening dues: Replay fee'), 1, 'admit replay wrote no second invoice');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.payments p JOIN public.invoices i ON i.id=p.invoice_id WHERE i.notes='Opening dues: Replay fee'), 1, 'admit replay recorded no second payment');
 ROLLBACK;
 
 -- 5) Opening-dues charge: student and cross-tenant admin are refused; nothing is written.
@@ -1426,6 +1520,39 @@ SELECT pg_temp.assume('00000000-0000-0000-0000-000000000010'); -- staff are not 
 SELECT pg_temp.assert_eq(pg_temp.affected($sql$UPDATE public.students SET admission_number='ADM-0001-B' WHERE id='11111111-1111-1111-1111-111111110001'$sql$), 1, 'Hostel Admin can still change an admission number');
 RESET ROLE;
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.students WHERE id='11111111-1111-1111-1111-111111110001' AND status='ACTIVE' AND deleted_at IS NULL AND full_name='Student 01 Renamed'), 1, 'only the allowed student edit landed');
+ROLLBACK;
+
+-- Agreements guard (now reached for linked students): signing a SENT agreement works
+-- (acceptAgreementClickwrap's exact write); staff-controlled columns stay locked.
+BEGIN;
+INSERT INTO public.agreements (id, tenant_id, property_id, student_id, allocation_id, template_version, status, sent_at, signature_method)
+VALUES ('11111111-1111-1111-1111-11111111a901','11111111-1111-1111-1111-111111111111','11111111-1111-1111-1111-11111111a001','11111111-1111-1111-1111-111111110001','11111111-1111-1111-1111-1111111100a1','v1','SENT', now(),'CLICK_CONSENT');
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000020'); -- Student 01 (holds a STUDENT role row)
+SELECT pg_temp.assert_throws($$UPDATE public.agreements SET void_reason='Student voided' WHERE id='11111111-1111-1111-1111-11111111a901'$$, 'linked student cannot set void_reason');
+SELECT pg_temp.assert_throws($$UPDATE public.agreements SET deleted_at=now() WHERE id='11111111-1111-1111-1111-11111111a901'$$, 'linked student cannot soft-delete an agreement');
+SELECT pg_temp.assert_throws($$UPDATE public.agreements SET template_version='v0' WHERE id='11111111-1111-1111-1111-11111111a901'$$, 'linked student cannot change the template version');
+SELECT pg_temp.assert_throws($$UPDATE public.agreements SET status='VOID' WHERE id='11111111-1111-1111-1111-11111111a901'$$, 'linked student can only move an agreement to SIGNED');
+SELECT pg_temp.assert_eq(pg_temp.affected($sql$UPDATE public.agreements SET status='SIGNED', signed_at=now(), signed_by_user_id='00000000-0000-0000-0000-000000000020', signature_method='CLICK_CONSENT', signature_evidence='{"accepted_at":"now","ip_address":"127.0.0.1","user_agent":"rls-test","document_hash":"abc123"}'::jsonb WHERE id='11111111-1111-1111-1111-11111111a901'$sql$), 1, 'linked student can sign their own SENT agreement');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.agreements WHERE id='11111111-1111-1111-1111-11111111a901' AND status='SIGNED' AND signed_by_user_id='00000000-0000-0000-0000-000000000020' AND void_reason IS NULL AND deleted_at IS NULL AND template_version='v1'), 1, 'only the signature landed');
+ROLLBACK;
+
+-- Gate-pass guard (now reached for linked students): QR re-issue and cancel work;
+-- staff-controlled columns and any status other than CANCELLED are refused.
+BEGIN;
+UPDATE public.gate_passes SET status='APPROVED', warden_approved_by='00000000-0000-0000-0000-000000000011', warden_approved_at=now()
+ WHERE id='11111111-1111-1111-1111-11111111da01';
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000020'); -- Student 01 (holds a STUDENT role row)
+SELECT pg_temp.assert_eq(pg_temp.affected($sql$UPDATE public.gate_passes SET qr_token_hash=repeat('b',64) WHERE id='11111111-1111-1111-1111-11111111da01'$sql$), 1, 'linked student can re-issue the QR of their APPROVED pass');
+SELECT pg_temp.assert_throws($$UPDATE public.gate_passes SET expected_in_at=expected_in_at + interval '1 hour' WHERE id='11111111-1111-1111-1111-11111111da01'$$, 'linked student cannot extend expected_in_at');
+SELECT pg_temp.assert_throws($$UPDATE public.gate_passes SET out_at=out_at - interval '1 hour' WHERE id='11111111-1111-1111-1111-11111111da01'$$, 'linked student cannot move out_at');
+SELECT pg_temp.assert_throws($$UPDATE public.gate_passes SET decision_reason='self approved' WHERE id='11111111-1111-1111-1111-11111111da01'$$, 'linked student cannot write decision_reason');
+SELECT pg_temp.assert_throws($$UPDATE public.gate_passes SET qr_expires_at=now() + interval '30 days' WHERE id='11111111-1111-1111-1111-11111111da01'$$, 'linked student cannot extend the QR expiry');
+SELECT pg_temp.assert_throws($$UPDATE public.gate_passes SET status='APPROVED' WHERE id='11111111-1111-1111-1111-11111111da05'$$, 'linked student cannot approve their own pass');
+SELECT pg_temp.assert_eq(pg_temp.affected($sql$UPDATE public.gate_passes SET status='CANCELLED' WHERE id='11111111-1111-1111-1111-11111111da05'$sql$), 1, 'linked student can cancel their own pass');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.gate_passes WHERE id='11111111-1111-1111-1111-11111111da01' AND status='APPROVED' AND qr_token_hash=repeat('b',64) AND decision_reason IS NULL), 1, 'QR re-issued, nothing else changed');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.gate_passes WHERE id='11111111-1111-1111-1111-11111111da05' AND status='CANCELLED'), 1, 'pass cancelled');
 ROLLBACK;
 
 SELECT '=== RLS TESTS COMPLETED ===' AS status;

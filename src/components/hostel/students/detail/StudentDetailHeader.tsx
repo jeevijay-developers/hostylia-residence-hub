@@ -1,0 +1,309 @@
+import { type ReactNode } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { Link } from "@tanstack/react-router";
+import {
+  ArrowRightLeft,
+  BedDouble,
+  Bell,
+  CalendarDays,
+  ChevronDown,
+  CircleX,
+  DoorOpen,
+  Hash,
+  IndianRupee,
+  Link2,
+  Loader2,
+  Mail,
+  Pencil,
+  Phone,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Undo2,
+  type LucideIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { StudentAvatar, StudentStatusPill } from "@/components/hostel/students/StudentStatusPill";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { formatIstDate } from "@/lib/ist";
+import { setStudentReviewStatus } from "@/lib/student-admin.functions";
+import {
+  invalidateStudentDetail,
+  stayLocation,
+  type StudentAllocationRow,
+  type StudentDetailRow,
+} from "@/lib/student-detail";
+import {
+  studentDetailAllocationsLink,
+  studentDetailMoveOutLink,
+  type StudentDetailArea,
+  type StudentDetailPermissions,
+} from "@/lib/student-detail-access";
+import { confirmStudentAdmission } from "@/lib/student.functions";
+import { formatRupees } from "@/lib/student-placement";
+import { displayIndianPhone } from "@/schemas/auth";
+
+import { DETAIL_CARD, useOpenOnStudentProperty, type KycSummary } from "./student-detail-display";
+import { KycPill, PortalLinkPill } from "./StudentDetailUi";
+
+export type StudentDetailDialogKind = "edit" | "payment" | "reject" | "notice";
+
+type ReviewMove = "VERIFIED" | "APPLICANT";
+
+const REVIEW_TOAST: Record<string, string> = {
+  "APPLICANT>VERIFIED": "marked verified",
+  "VERIFIED>APPLICANT": "moved back to applicants",
+  "REJECTED>APPLICANT": "restored to applicants",
+};
+
+function ItemHint({ children }: { children: ReactNode }) {
+  return <span className="block text-xs font-normal text-muted-foreground">{children}</span>;
+}
+
+function MetaItem({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="truncate">{children}</span>
+    </span>
+  );
+}
+
+/**
+ * The profile header: who the student is, where they stay, and the lifecycle
+ * actions valid for their status (the same moves as the Students directory's
+ * row menu). Every action goes through its own server function / RPC, which
+ * re-checks the rules; `permissions` only hides what the caller can't use.
+ */
+export function StudentDetailHeader({
+  student,
+  area,
+  permissions,
+  stay,
+  kyc,
+  duesPaise,
+  onOpenDialog,
+}: {
+  student: StudentDetailRow;
+  area: StudentDetailArea;
+  permissions: StudentDetailPermissions;
+  /** The bed-holding allocation, if any. */
+  stay: StudentAllocationRow | null;
+  kyc: KycSummary | null;
+  /** Outstanding dues; null when unknown or not viewable. */
+  duesPaise: number | null;
+  onOpenDialog: (kind: StudentDetailDialogKind) => void;
+}) {
+  const qc = useQueryClient();
+  const openOnProperty = useOpenOnStudentProperty(area, student.property_id);
+  const refresh = () => invalidateStudentDetail(qc, student.id, student.property_id);
+
+  const status = student.status;
+  const isArchived = student.deleted_at !== null;
+  const isReviewable = status === "APPLICANT" || status === "VERIFIED";
+  const isLiving = status === "ACTIVE" || status === "NOTICE_GIVEN";
+  const hasOpenAllocation = stay !== null;
+  const canReview = permissions.canChangeStatus && !isArchived;
+  const moveOutLink = studentDetailMoveOutLink(area, student.id);
+  const canMoveOut = permissions.canMoveOut && !isArchived && isLiving;
+  const canGiveNotice = canMoveOut && status === "ACTIVE" && stay?.status === "ACTIVE";
+  const canStartMoveOut = canMoveOut && moveOutLink !== null;
+  const hasStatusMenu =
+    (canReview && (isReviewable || status === "REJECTED")) || canGiveNotice || canStartMoveOut;
+  const allocationsLink = studentDetailAllocationsLink(area, student.id);
+  const showBedLink =
+    !isArchived &&
+    allocationsLink !== null &&
+    (hasOpenAllocation ? permissions.canChangeBed : isReviewable && permissions.canAllocate);
+  const showLinkAccount = permissions.canLinkAccount && !student.profile_id && !isArchived;
+  const showPayment = permissions.canRecordPayment && !isArchived && (duesPaise ?? 0) > 0;
+  const showEdit = permissions.canEdit && !isArchived;
+
+  const reviewFn = useServerFn(setStudentReviewStatus);
+  const review = useMutation({
+    mutationFn: (next: ReviewMove) => reviewFn({ data: { student_id: student.id, status: next } }),
+    onSuccess: (_res, next) => {
+      toast.success(`${student.full_name} ${REVIEW_TOAST[`${status}>${next}`] ?? "updated"}`);
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't change the status"),
+    onSettled: () => refresh(),
+  });
+
+  const confirmFn = useServerFn(confirmStudentAdmission);
+  const confirmAdmission = useMutation({
+    mutationFn: () => confirmFn({ data: { student_id: student.id } }),
+    onSuccess: () => {
+      toast.success("Account linked — the student can now sign in to their portal");
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not link the account"),
+    onSettled: () => refresh(),
+  });
+
+  const location = stay ? stayLocation(stay.bed) : null;
+  const joined = student.joined_at ?? stay?.activated_at ?? null;
+
+  return (
+    <Card className={`overflow-hidden ${DETAIL_CARD}`}>
+      <CardContent className="flex flex-col gap-5 p-5 sm:p-6 xl:flex-row xl:items-start xl:justify-between">
+        <div className="flex min-w-0 items-start gap-4">
+          <StudentAvatar
+            id={student.id}
+            name={student.full_name}
+            className="h-16 w-16 text-xl ring-2 ring-background sm:h-20 sm:w-20 sm:text-2xl"
+          />
+          <div className="min-w-0 space-y-2">
+            <h1 className="break-words font-display text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+              {student.full_name}
+            </h1>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StudentStatusPill status={status} />
+              {isArchived ? <StudentStatusPill status="ARCHIVED" /> : null}
+              <PortalLinkPill isLinked={!!student.profile_id} />
+              {kyc ? <KycPill summary={kyc} /> : null}
+            </div>
+            <div className="flex flex-col gap-x-5 gap-y-1.5 text-sm text-foreground sm:flex-row sm:flex-wrap">
+              <MetaItem icon={Hash}>{student.admission_number}</MetaItem>
+              <MetaItem icon={Phone}>
+                {student.phone ? (
+                  displayIndianPhone(student.phone)
+                ) : (
+                  <span className="text-muted-foreground">No phone</span>
+                )}
+              </MetaItem>
+              {student.email ? <MetaItem icon={Mail}>{student.email}</MetaItem> : null}
+              <MetaItem icon={BedDouble}>
+                {location ?? <span className="text-muted-foreground">No bed</span>}
+              </MetaItem>
+              {joined ? (
+                <MetaItem icon={CalendarDays}>Joined {formatIstDate(joined)}</MetaItem>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 xl:max-w-md xl:justify-end">
+          {showPayment ? (
+            <Button className="h-9 rounded-xl" onClick={() => onOpenDialog("payment")}>
+              <IndianRupee className="h-4 w-4" aria-hidden="true" /> Record payment
+              {duesPaise ? <span className="sr-only"> — {formatRupees(duesPaise)} due</span> : null}
+            </Button>
+          ) : null}
+          {showEdit ? (
+            <Button
+              variant="outline"
+              className="h-9 rounded-xl"
+              onClick={() => onOpenDialog("edit")}
+            >
+              <Pencil className="h-4 w-4" aria-hidden="true" /> Edit details
+            </Button>
+          ) : null}
+          {showBedLink && allocationsLink ? (
+            <Button asChild variant="outline" className="h-9 rounded-xl">
+              <Link {...allocationsLink} onClick={openOnProperty}>
+                {hasOpenAllocation ? (
+                  <>
+                    <ArrowRightLeft className="h-4 w-4" aria-hidden="true" /> Change bed
+                  </>
+                ) : (
+                  <>
+                    <BedDouble className="h-4 w-4" aria-hidden="true" /> Assign bed
+                  </>
+                )}
+              </Link>
+            </Button>
+          ) : null}
+          {showLinkAccount ? (
+            <Button
+              variant="outline"
+              className="h-9 rounded-xl"
+              disabled={confirmAdmission.isPending}
+              onClick={() => confirmAdmission.mutate()}
+            >
+              {confirmAdmission.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Link2 className="h-4 w-4" aria-hidden="true" />
+              )}
+              Confirm &amp; link account
+            </Button>
+          ) : null}
+          {hasStatusMenu ? (
+            // Non-modal so a dialog opened from an item gets focus cleanly once the menu closes.
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className="h-9 rounded-xl" disabled={review.isPending}>
+                  {review.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  Change status
+                  <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+                  Lifecycle
+                </DropdownMenuLabel>
+                {canReview && status === "APPLICANT" ? (
+                  <DropdownMenuItem onSelect={() => review.mutate("VERIFIED")}>
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Mark verified
+                  </DropdownMenuItem>
+                ) : null}
+                {canReview && status === "VERIFIED" ? (
+                  <DropdownMenuItem onSelect={() => review.mutate("APPLICANT")}>
+                    <Undo2 className="h-4 w-4" aria-hidden="true" /> Back to applicant
+                  </DropdownMenuItem>
+                ) : null}
+                {canReview && status === "REJECTED" ? (
+                  <DropdownMenuItem onSelect={() => review.mutate("APPLICANT")}>
+                    <RotateCcw className="h-4 w-4" aria-hidden="true" /> Restore to applicant
+                  </DropdownMenuItem>
+                ) : null}
+                {canGiveNotice ? (
+                  <DropdownMenuItem onSelect={() => onOpenDialog("notice")}>
+                    <Bell className="h-4 w-4" aria-hidden="true" /> Record move-out notice
+                  </DropdownMenuItem>
+                ) : null}
+                {canStartMoveOut && moveOutLink ? (
+                  <DropdownMenuItem asChild>
+                    <Link {...moveOutLink}>
+                      <DoorOpen className="h-4 w-4" aria-hidden="true" /> Start move-out
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
+                {canReview && isReviewable ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      disabled={hasOpenAllocation}
+                      onSelect={() => onOpenDialog("reject")}
+                      className="items-start text-destructive focus:text-destructive"
+                    >
+                      <CircleX className="mt-0.5 h-4 w-4" aria-hidden="true" />
+                      <span>
+                        Reject…
+                        {hasOpenAllocation ? <ItemHint>They hold a bed allocation</ItemHint> : null}
+                      </span>
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

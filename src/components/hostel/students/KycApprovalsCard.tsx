@@ -68,34 +68,34 @@ export function CardPager({
   );
 }
 
-function KycRow({ row }: { row: KycQueueRow }) {
-  const decide = useDecideKycDocument();
+function KycRow({ row, canReview }: { row: KycQueueRow; canReview: boolean }) {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState("");
   const reasonId = useId();
   const label = docLabel(row.documentType);
   const name = row.student?.full_name ?? "Unknown student";
 
+  // Hook-level callbacks: they run before the queue refresh, so the toast still
+  // shows when the refreshed queue drops this row and it unmounts.
+  const decide = useDecideKycDocument({
+    onSuccess: (vars) => {
+      toast.success(
+        `${label} ${vars.decision === "VERIFIED" ? "approved" : "rejected"} for ${name}`,
+      );
+      setRejectOpen(false);
+      setReason("");
+    },
+    // "This document has already been reviewed" (another reviewer won the race) is shown verbatim.
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save the decision"),
+  });
+
   const run = (decision: "VERIFIED" | "REJECTED") =>
-    decide.mutate(
-      {
-        documentId: row.documentId,
-        ownerId: row.student?.id ?? "",
-        decision,
-        reason: decision === "REJECTED" ? reason : undefined,
-      },
-      {
-        onSuccess: () => {
-          toast.success(
-            `${label} ${decision === "VERIFIED" ? "approved" : "rejected"} for ${name}`,
-          );
-          setRejectOpen(false);
-          setReason("");
-        },
-        // "This document has already been reviewed" (another reviewer won the race) is shown verbatim.
-        onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save the decision"),
-      },
-    );
+    decide.mutate({
+      documentId: row.documentId,
+      ownerId: row.student?.id ?? "",
+      decision,
+      reason: decision === "REJECTED" ? reason : undefined,
+    });
 
   return (
     <li className="py-3 first:pt-0">
@@ -118,66 +118,75 @@ function KycRow({ row }: { row: KycQueueRow }) {
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         <KycDocumentViewButton documentId={row.documentId} documentType={row.documentType} />
-        <Popover open={rejectOpen} onOpenChange={setRejectOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={decide.isPending}
-              className="text-destructive hover:text-destructive"
-            >
-              <X className="h-4 w-4" aria-hidden="true" /> Reject
+        {canReview ? (
+          <>
+            <Popover open={rejectOpen} onOpenChange={setRejectOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={decide.isPending}
+                  className="text-destructive hover:text-destructive"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" /> Reject
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-72 space-y-2">
+                <Label htmlFor={reasonId}>Why are you rejecting this {label}?</Label>
+                <Textarea
+                  id={reasonId}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  rows={3}
+                  maxLength={500}
+                  placeholder="e.g. Photo is blurry — please upload a clearer copy"
+                />
+                <p className="text-xs text-muted-foreground">The student sees this reason.</p>
+                <div className="flex justify-end gap-2">
+                  <Button size="sm" variant="ghost" onClick={() => setRejectOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={decide.isPending || !reason.trim()}
+                    onClick={() => run("REJECTED")}
+                  >
+                    {decide.isPending && decide.variables?.decision === "REJECTED" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : null}
+                    Reject
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
+            <Button size="sm" disabled={decide.isPending} onClick={() => run("VERIFIED")}>
+              {decide.isPending && decide.variables?.decision === "VERIFIED" ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Check className="h-4 w-4" aria-hidden="true" />
+              )}
+              Approve
             </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-72 space-y-2">
-            <Label htmlFor={reasonId}>Why are you rejecting this {label}?</Label>
-            <Textarea
-              id={reasonId}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              rows={3}
-              maxLength={500}
-              placeholder="e.g. Photo is blurry — please upload a clearer copy"
-            />
-            <p className="text-xs text-muted-foreground">The student sees this reason.</p>
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setRejectOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={decide.isPending || !reason.trim()}
-                onClick={() => run("REJECTED")}
-              >
-                {decide.isPending && decide.variables?.decision === "REJECTED" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : null}
-                Reject
-              </Button>
-            </div>
-          </PopoverContent>
-        </Popover>
-        <Button size="sm" disabled={decide.isPending} onClick={() => run("VERIFIED")}>
-          {decide.isPending && decide.variables?.decision === "VERIFIED" ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <Check className="h-4 w-4" aria-hidden="true" />
-          )}
-          Approve
-        </Button>
+          </>
+        ) : null}
       </div>
     </li>
   );
 }
 
-/** This property's pending KYC documents, oldest first, approved or rejected in place. */
+/**
+ * This property's pending KYC documents, oldest first, approved or rejected in
+ * place (view-only when `canReview` is false).
+ */
 export function KycApprovalsCard({
   tenantId,
   propertyId,
+  canReview,
 }: {
   tenantId: string;
   propertyId: string;
+  canReview: boolean;
 }) {
   const [page, setPage] = useState(0);
   const kycQ = usePropertyKycQueue(tenantId, propertyId, page);
@@ -230,7 +239,7 @@ export function KycApprovalsCard({
           <>
             <ul className="divide-y divide-border/60" aria-busy={kycQ.isFetching}>
               {rows.map((r) => (
-                <KycRow key={r.documentId} row={r} />
+                <KycRow key={r.documentId} row={r} canReview={canReview} />
               ))}
             </ul>
             <CardPager page={page} pages={pages} onPageChange={setPage} label="KYC documents" />

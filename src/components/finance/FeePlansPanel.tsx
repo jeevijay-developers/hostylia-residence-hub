@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { Pencil, Trash2 } from "lucide-react";
+import { Building2, CalendarRange, Layers, Pencil, Plus, Search, Trash2 } from "lucide-react";
+
 import { FeePlanForm } from "@/components/finance/FeePlanForm";
-import { Button } from "@/components/ui/button";
+import { FeePlanStatusPill } from "@/components/finance/FinanceStatusPills";
+import { FinanceCardTitle, FinancePageHeader } from "@/components/hostel/finance/FinancePageHeader";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,192 +17,354 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { formatInr } from "@/lib/finance";
 import { deleteOrDeactivateFeePlan } from "@/lib/finance.functions";
+import { billingFrequencyLabel, FEE_PLAN_STATUS_LABEL } from "@/lib/fee-plan-display";
+import { fullDate } from "@/lib/property-finance";
 import { useMyPermission } from "@/lib/staff-scope";
-import type { FeePlanFormInput } from "@/schemas/finance";
+import { cn } from "@/lib/utils";
+import {
+  billingFrequencyEnum,
+  componentTypeEnum,
+  feePlanFormSchema,
+  type FeePlanFormInput,
+} from "@/schemas/finance";
+
+const STATUS_FILTERS = ["ALL", "ACTIVE", "DRAFT", "INACTIVE", "ARCHIVED"] as const;
+type StatusFilter = (typeof STATUS_FILTERS)[number];
+
+interface FeePlanRow {
+  id: string;
+  property_id: string;
+  name: string;
+  code: string;
+  billing_frequency: string;
+  due_day: number;
+  grace_period_days: number;
+  late_fee_type: string;
+  late_fee_value: number;
+  effective_from: string;
+  effective_until: string | null;
+  status: string;
+  fee_plan_components:
+    | {
+        id: string;
+        name: string;
+        component_type: string;
+        amount_paise: number;
+        allow_zero_amount: boolean;
+        is_refundable: boolean;
+        is_taxable: boolean;
+        tax_rate_basis_points: number;
+        is_active: boolean | null;
+        display_order: number | null;
+      }[]
+    | null;
+}
+
+function activeComponents(p: FeePlanRow) {
+  return (p.fee_plan_components ?? [])
+    .filter((c) => c.is_active !== false)
+    .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
+}
+
+/** A saved row -> the exact values the Create / Edit form edits. */
+function toFormInput(p: FeePlanRow): FeePlanFormInput {
+  const shape = feePlanFormSchema.shape;
+  return {
+    id: p.id,
+    property_id: p.property_id,
+    name: p.name,
+    code: p.code,
+    billing_frequency: billingFrequencyEnum.catch("MONTHLY").parse(p.billing_frequency),
+    due_day: p.due_day,
+    grace_period_days: p.grace_period_days,
+    late_fee_type: shape.late_fee_type.catch("NONE").parse(p.late_fee_type),
+    late_fee_value: p.late_fee_value,
+    effective_from: p.effective_from,
+    effective_until: p.effective_until ?? "",
+    status: shape.status.catch("DRAFT").parse(p.status),
+    components: activeComponents(p).map((c) => ({
+      id: c.id,
+      name: c.name,
+      component_type: componentTypeEnum.catch("OTHER").parse(c.component_type),
+      amount_paise: c.amount_paise,
+      allow_zero_amount: c.allow_zero_amount,
+      is_refundable: c.is_refundable,
+      is_taxable: c.is_taxable,
+      tax_rate_basis_points: c.tax_rate_basis_points,
+    })),
+  };
+}
 
 /**
- * Shared fee-plan view (create/edit form + list) — reused by both the Admin
- * and Accountant fee-plans routes so the query/list rendering isn't
- * duplicated. RLS (`fee_plans_staff_select/insert/update/delete` via
- * `can_view_fee_plans`/`can_create_fee_plans`/`can_edit_fee_plans`/
- * `can_delete_fee_plans`) already allows View/Create/Edit for both
- * HOSTEL_ADMIN and ACCOUNTANT by default — Delete defaults to HOSTEL_ADMIN
- * only, hidden here to match (an Admin can still opt an Accountant into it
- * via Customize Permissions).
+ * Fee Templates page — shared by the Admin, Accountant and Warden fee-plan
+ * routes. RLS (`fee_plans_staff_*` via can_view/create/edit/delete_fee_plans)
+ * is the real boundary; `canCreate` / `canEdit` only hide what the caller may
+ * not do (both default to true for the Admin / Accountant routes). Delete
+ * defaults to Hostel Admin only (useMyPermission's explicit false default).
  *
- * `canCreate`/`canEdit` default to `true` so the existing Admin/Accountant
- * call sites (which pass neither) keep their unconditional access exactly
- * as before — only the Warden fee-plans route passes explicit, permission-
- * derived values. `canDelete` already defaults correctly per-caller via
- * `useMyPermission`'s explicit `false` default, so it isn't a prop here.
+ * The saved list shows exactly what the form edits (name, code, frequency,
+ * generation day, grace days, start date, status, components / total), and
+ * Create and Edit use the same form.
  */
 export function FeePlansPanel({
   propertyId,
   canCreate = true,
   canEdit = true,
-  backFallbackTo,
 }: {
   propertyId: string;
   canCreate?: boolean;
   canEdit?: boolean;
-  /** Passed through to the form: shows its Back button (see FeePlanForm). */
-  backFallbackTo?: string;
 }) {
   const qc = useQueryClient();
   const deleteFn = useServerFn(deleteOrDeactivateFeePlan);
   const canDelete = useMyPermission("fee_plans_delete", false);
   const [editingPlan, setEditingPlan] = useState<FeePlanFormInput | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
+  const [focusKey, setFocusKey] = useState(0);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("ALL");
 
   const q = useQuery({
     queryKey: ["fee_plans", propertyId],
-    queryFn: async () => {
+    queryFn: async (): Promise<FeePlanRow[]> => {
       const { data, error } = await supabase
         .from("fee_plans")
         .select(
-          "id, property_id, name, code, billing_frequency, due_day, grace_period_days, late_fee_type, late_fee_value, effective_from, effective_until, status, fee_plan_components(id, name, component_type, amount_paise, allow_zero_amount, is_refundable, is_taxable, tax_rate_basis_points, is_active)",
+          "id, property_id, name, code, billing_frequency, due_day, grace_period_days, late_fee_type, late_fee_value, effective_from, effective_until, status, fee_plan_components(id, name, component_type, amount_paise, allow_zero_amount, is_refundable, is_taxable, tax_rate_basis_points, is_active, display_order)",
         )
         .eq("property_id", propertyId)
         .is("deleted_at", null)
         .order("created_at", { ascending: false });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error("We couldn't load the fee templates. Please try again.");
       return data ?? [];
     },
   });
 
   const del = useMutation({
     mutationFn: (feePlanId: string) => deleteFn({ data: { fee_plan_id: feePlanId } }),
-    onSuccess: (out) => {
+    onSuccess: (out, feePlanId) => {
       toast.success(
         out.mode === "deactivated"
-          ? "This plan still has active allocations, so it was deactivated instead of deleted."
-          : "Fee plan deleted",
+          ? "This template still backs active allocations, so it was made inactive instead of deleted."
+          : "Fee template deleted",
       );
+      if (editingPlan?.id === feePlanId) setEditingPlan(null);
       setPendingDelete(null);
       qc.invalidateQueries({ queryKey: ["fee_plans", propertyId] });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not delete fee plan"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't delete the template"),
   });
+
+  const rows = useMemo(() => q.data ?? [], [q.data]);
+  const filtered = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return rows.filter(
+      (p) =>
+        (status === "ALL" || p.status === status) &&
+        (!needle || p.name.toLowerCase().includes(needle) || p.code.toLowerCase().includes(needle)),
+    );
+  }, [rows, search, status]);
 
   const showForm = editingPlan ? canEdit : canCreate;
 
+  function scrollToForm() {
+    requestAnimationFrame(() =>
+      document
+        .getElementById("fee-plan-form")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="w-full space-y-4 sm:space-y-5">
+      <FinancePageHeader
+        icon={Layers}
+        title="Fee Templates"
+        description="Create reusable billing templates for hostel fees and charges."
+        actions={
+          canCreate ? (
+            <Button
+              className="h-10 gap-2 rounded-xl px-4 font-semibold"
+              onClick={() => {
+                setEditingPlan(null);
+                setFocusKey((k) => k + 1);
+                scrollToForm();
+              }}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" /> Create fee template
+            </Button>
+          ) : null
+        }
+      />
+
       {showForm ? (
         <FeePlanForm
           propertyId={propertyId}
           plan={editingPlan ?? undefined}
+          focusKey={focusKey}
           onSaved={() => setEditingPlan(null)}
-          backFallbackTo={backFallbackTo}
+          onCancelEdit={() => setEditingPlan(null)}
         />
-      ) : (
-        <p className="rounded-2xl border border-dashed border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-          Access denied — you don't have permission to {editingPlan ? "edit" : "create"} fee plans.
-        </p>
-      )}
-      <div className="space-y-2.5">
-        {(q.data ?? []).map((p) => {
-          const activeComponents = (p.fee_plan_components ?? []).filter(
-            (c) => c.is_active !== false,
-          );
-          return (
-            <div
-              key={p.id}
-              className="rounded-xl border border-border/80 bg-card p-4 shadow-sm transition-colors hover:border-border"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="font-semibold text-foreground">{p.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {p.code} · {p.billing_frequency} · due day {p.due_day} · {p.status}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <p className="mr-2 font-mono text-sm font-semibold text-foreground">
-                    {formatInr(
-                      activeComponents.reduce(
-                        (s: number, c: { amount_paise: number }) => s + c.amount_paise,
-                        0,
-                      ),
-                    )}
-                  </p>
-                  {canEdit && (
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      title="Edit"
-                      aria-label="Edit"
-                      onClick={() =>
-                        setEditingPlan({
-                          id: p.id,
-                          property_id: p.property_id,
-                          name: p.name,
-                          code: p.code,
-                          billing_frequency: p.billing_frequency,
-                          due_day: p.due_day,
-                          grace_period_days: p.grace_period_days,
-                          late_fee_type: p.late_fee_type,
-                          late_fee_value: p.late_fee_value,
-                          effective_from: p.effective_from,
-                          effective_until: p.effective_until ?? "",
-                          status: p.status,
-                          components: activeComponents.map((c) => ({
-                            id: c.id,
-                            name: c.name,
-                            component_type: c.component_type,
-                            amount_paise: c.amount_paise,
-                            allow_zero_amount: c.allow_zero_amount,
-                            is_refundable: c.is_refundable,
-                            is_taxable: c.is_taxable,
-                            tax_rate_basis_points: c.tax_rate_basis_points,
-                          })),
-                        } as FeePlanFormInput)
-                      }
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                  )}
-                  {canDelete && (
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      title="Delete"
-                      aria-label="Delete"
-                      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      onClick={() => setPendingDelete({ id: p.id, name: p.name })}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  )}
-                </div>
-              </div>
+      ) : null}
+
+      <Card className="rounded-2xl border-border/80 shadow-card-ambient">
+        <CardHeader className="flex flex-col gap-3 space-y-0 pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <FinanceCardTitle
+            icon={Layers}
+            title="Saved Fee Templates"
+            count={q.data ? rows.length : null}
+            description={
+              canEdit || canDelete
+                ? "All fee templates in this property. Edit or delete them here."
+                : "All fee templates in this property."
+            }
+          />
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <div className="relative sm:w-64">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search templates…"
+                aria-label="Search fee templates by name or code"
+                className="h-10 rounded-xl pl-9"
+              />
             </div>
-          );
-        })}
-        {q.data && q.data.length === 0 && (
-          <p className="rounded-2xl border border-dashed border-border/80 bg-card p-6 text-center text-sm text-muted-foreground">
-            No fee plans yet.
-          </p>
-        )}
-      </div>
+            <Select
+              value={status}
+              onValueChange={(v) => setStatus(STATUS_FILTERS.find((s) => s === v) ?? "ALL")}
+            >
+              <SelectTrigger className="h-10 rounded-xl sm:w-40" aria-label="Filter by status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STATUS_FILTERS.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s === "ALL" ? "All statuses" : FEE_PLAN_STATUS_LABEL[s]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {q.isLoading ? (
+            <div className="space-y-2" aria-busy="true" aria-label="Loading fee templates">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <Skeleton key={i} className="h-16 w-full rounded-xl" />
+              ))}
+            </div>
+          ) : q.isError ? (
+            <div className="py-10 text-center" role="alert">
+              <p className="text-sm text-muted-foreground">
+                We couldn't load the fee templates. Please try again.
+              </p>
+              <Button variant="outline" size="sm" className="mt-3" onClick={() => q.refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="flex flex-col items-center py-12 text-center">
+              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-muted text-muted-foreground">
+                <Layers className="h-6 w-6" aria-hidden="true" />
+              </span>
+              <p className="mt-3 text-sm font-medium text-foreground">
+                {rows.length === 0 ? "No fee templates yet" : "No templates match"}
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {rows.length === 0
+                  ? canCreate
+                    ? "Create your first template above — rent, mess and deposit in one plan."
+                    : "Fee templates for this property will appear here."
+                  : "Try another search or status."}
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Template</TableHead>
+                    <TableHead>Frequency</TableHead>
+                    <TableHead>Due day</TableHead>
+                    <TableHead>Grace</TableHead>
+                    <TableHead>Starts from</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Components</TableHead>
+                    <TableHead className="text-right">Total</TableHead>
+                    {canEdit || canDelete ? (
+                      <TableHead className="w-[1%] text-right">
+                        <span className="sr-only">Actions</span>
+                      </TableHead>
+                    ) : null}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((p) => (
+                    <FeePlanTableRow
+                      key={p.id}
+                      plan={p}
+                      hasActions={canEdit || canDelete}
+                      isEditing={editingPlan?.id === p.id}
+                      onEdit={
+                        canEdit
+                          ? () => {
+                              setEditingPlan(toFormInput(p));
+                              scrollToForm();
+                            }
+                          : undefined
+                      }
+                      onDelete={
+                        canDelete ? () => setPendingDelete({ id: p.id, name: p.name }) : undefined
+                      }
+                    />
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <AlertDialog open={!!pendingDelete} onOpenChange={(open) => !open && setPendingDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete {pendingDelete?.name ?? "this fee plan"}?</AlertDialogTitle>
+            <AlertDialogTitle>Delete “{pendingDelete?.name ?? "this template"}”?</AlertDialogTitle>
             <AlertDialogDescription>
-              Existing invoices and payments already generated from this plan are never affected. If
-              it still backs an active allocation, it's deactivated instead of deleted so current
-              tenants keep billing correctly; otherwise it's soft-deleted and disappears from this
-              list.
+              Invoices and payments already generated from this template are never affected. If it
+              still backs an active allocation, it's made inactive instead so current residents keep
+              billing correctly; otherwise it's removed from this list.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={del.isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={(e) => {
                 e.preventDefault();
                 if (pendingDelete) del.mutate(pendingDelete.id);
@@ -213,5 +377,100 @@ export function FeePlansPanel({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+/** One saved template: the same attributes the form edits, one per column. */
+function FeePlanTableRow({
+  plan: p,
+  hasActions,
+  isEditing,
+  onEdit,
+  onDelete,
+}: {
+  plan: FeePlanRow;
+  hasActions: boolean;
+  isEditing: boolean;
+  onEdit?: () => void;
+  onDelete?: () => void;
+}) {
+  const comps = activeComponents(p);
+  const total = comps.reduce((s, c) => s + c.amount_paise, 0);
+  const breakdown = comps.map((c) => `${c.name}: ${formatInr(c.amount_paise)}`).join(" · ");
+  return (
+    <TableRow className={cn(isEditing && "bg-primary/5 hover:bg-primary/10")}>
+      <TableCell>
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+            <Building2 className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="max-w-[220px] truncate font-semibold text-foreground" title={p.name}>
+              {p.name}
+            </p>
+            <p className="font-mono text-xs text-muted-foreground">{p.code}</p>
+          </div>
+        </div>
+      </TableCell>
+      <TableCell className="whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-foreground">
+          <CalendarRange className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          {billingFrequencyLabel(p.billing_frequency)}
+        </span>
+      </TableCell>
+      <TableCell className="whitespace-nowrap tabular-nums text-foreground">{p.due_day}</TableCell>
+      <TableCell className="whitespace-nowrap tabular-nums text-foreground">
+        {p.grace_period_days} day{p.grace_period_days === 1 ? "" : "s"}
+      </TableCell>
+      <TableCell className="whitespace-nowrap text-muted-foreground">
+        {fullDate(p.effective_from)}
+      </TableCell>
+      <TableCell>
+        <FeePlanStatusPill status={p.status} />
+      </TableCell>
+      <TableCell className="max-w-[220px]">
+        <span className="block truncate text-foreground" title={breakdown}>
+          {comps.length > 0 ? comps.map((c) => c.name).join(", ") : "—"}
+        </span>
+        <span className="block text-xs text-muted-foreground">
+          {comps.length} component{comps.length === 1 ? "" : "s"}
+        </span>
+      </TableCell>
+      <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums text-foreground">
+        {formatInr(total)}
+      </TableCell>
+      {hasActions ? (
+        <TableCell>
+          <div className="flex items-center justify-end gap-1.5">
+            {onEdit ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="h-8 w-8 rounded-lg"
+                onClick={onEdit}
+                aria-label={`Edit ${p.name}`}
+                title="Edit"
+              >
+                <Pencil className="h-4 w-4" />
+              </Button>
+            ) : null}
+            {onDelete ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="h-8 w-8 rounded-lg border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={onDelete}
+                aria-label={`Delete ${p.name}`}
+                title="Delete"
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            ) : null}
+          </div>
+        </TableCell>
+      ) : null}
+    </TableRow>
   );
 }

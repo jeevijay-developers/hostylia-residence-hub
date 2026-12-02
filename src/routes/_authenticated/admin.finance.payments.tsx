@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PaymentEntryForm } from "@/components/finance/PaymentEntryForm";
+
+import { PaymentsWorkspace } from "@/components/finance/PaymentsWorkspace";
 import { usePropertyStore } from "@/stores/property-store";
 
 export const Route = createFileRoute("/_authenticated/admin/finance/payments")({
+  head: () => ({ meta: [{ title: "Payments — Hostylia" }] }),
   component: AdminPaymentsPage,
 });
 
@@ -14,9 +16,5 @@ function AdminPaymentsPage() {
         Choose a property first.
       </p>
     );
-  return (
-    <div className="space-y-4">
-      <PaymentEntryForm propertyId={propertyId} />
-    </div>
-  );
+  return <PaymentsWorkspace key={propertyId} propertyId={propertyId} canRecord canViewDues />;
 }

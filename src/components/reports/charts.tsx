@@ -59,7 +59,7 @@ export function OccupancyChart({
 
 /** Today/This Week/This Month collections — same bar-chart shape as the
  * other report charts, "success" tone since collected money is the good
- * outcome (same semantic as RevenueCollectionsSummary's "Collected" KPI). */
+ * outcome (same semantic as RevenueWorkspace's "Collected (net)" KPI). */
 export function CollectionOverviewChart({
   data,
 }: {

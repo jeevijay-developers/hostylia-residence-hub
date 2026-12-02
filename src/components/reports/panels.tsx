@@ -1,32 +1,83 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  CalendarClock,
-  CalendarDays,
-  FileText,
+  AlertTriangle,
+  BedDouble,
+  BedSingle,
+  CalendarCheck,
+  CircleCheck,
+  CircleDashed,
+  Clock,
+  Gauge,
+  ListChecks,
+  MessageSquareWarning,
+  Percent,
+  ShieldCheck,
   TrendingUp,
   UserCheck,
   Users,
   UserX,
-  Wallet,
-  type LucideIcon,
 } from "lucide-react";
-import { ReportTable, type Column } from "@/components/reports/ReportTable";
+
+import { MonthPicker } from "@/components/attendance/workspace/AttendancePageHeader";
+import { FinanceKpiTile } from "@/components/hostel/finance/FinanceKpiTile";
+import { OccupancyChart, SlaComplianceChart } from "@/components/reports/charts";
 import { ExportButton } from "@/components/reports/ExportButton";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { OccupancyChart, DsoChart, SlaComplianceChart } from "@/components/reports/charts";
-import {
-  getOccupancyReport,
-  getAgingReport,
-  getSlaComplianceReport,
-  getAttendanceReport,
-} from "@/lib/reports.functions";
-import { formatInr } from "@/lib/finance";
-import { cn } from "@/lib/utils";
+import { ReportCard } from "@/components/reports/ReportSection";
+import { ReportTable, type Column } from "@/components/reports/ReportTable";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { CsvColumn } from "@/lib/csv";
 import { propertyOccupancyTotal } from "@/lib/occupancy-total";
+import { avatarTone, initials } from "@/lib/property-finance";
+import {
+  getAttendanceReport,
+  getOccupancyReport,
+  getSlaComplianceReport,
+} from "@/lib/reports.functions";
+import { cn } from "@/lib/utils";
+
+const n = (v: number) => v.toLocaleString("en-IN");
+
+/** Chart area with its own loading / error state (never an empty chart while loading). */
+function ChartState({
+  isLoading,
+  isError,
+  onRetry,
+  isEmpty,
+  emptyText,
+  children,
+}: {
+  isLoading: boolean;
+  isError: boolean;
+  onRetry: () => void;
+  isEmpty: boolean;
+  emptyText: string;
+  children: ReactNode;
+}) {
+  if (isLoading) return <Skeleton className="h-64 w-full rounded-xl" />;
+  if (isError) {
+    return (
+      <div className="grid h-64 place-items-center text-center" role="alert">
+        <div>
+          <p className="text-sm text-muted-foreground">Couldn’t load this chart.</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (isEmpty) {
+    return (
+      <p className="grid h-40 place-items-center text-center text-sm text-muted-foreground">
+        {emptyText}
+      </p>
+    );
+  }
+  return <>{children}</>;
+}
 
 /* ----------------------- OCCUPANCY ----------------------- */
 
@@ -62,6 +113,7 @@ const occupancyCsv: CsvColumn<OccupancyRow>[] = occupancyCols.map((c) => ({
   label: c.header,
 }));
 
+/** Occupancy accuracy per block: bed KPIs, the chart and the per-block table. */
 export function OccupancyReportPanel({
   propertyId,
   showExport = true,
@@ -77,143 +129,93 @@ export function OccupancyReportPanel({
     queryKey: ["report-occupancy", propertyId],
     queryFn: () => fn({ data: { property_id: propertyId } }),
   });
-  const rows = (q.data ?? []) as OccupancyRow[];
-  // Summed from the very rows shown above: every bed once (unassigned beds are the "(no block)" row).
-  const total: OccupancyRow | undefined =
+  const rows = useMemo(() => (q.data ?? []) as OccupancyRow[], [q.data]);
+  // Summed from the very rows shown below: every bed once (unassigned beds are the "(no block)" row).
+  const totals = propertyOccupancyTotal(rows);
+  const footer: OccupancyRow | undefined =
     showPropertyTotal && rows.length > 0
-      ? { block_id: null, block_name: "Property Total", ...propertyOccupancyTotal(rows) }
+      ? { block_id: null, block_name: "Property Total", ...totals }
       : undefined;
+  const kpi = { isLoading: q.isLoading, isError: q.isError, onRetry: () => q.refetch() };
+
   return (
-    <section className="space-y-4 sm:space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="font-display text-xl font-bold text-foreground sm:text-2xl">
-          Occupancy accuracy
-        </h2>
-        {showExport && (
-          <ExportButton
-            filename="occupancy-report"
-            title="Occupancy accuracy"
-            rows={rows}
-            columns={occupancyCsv}
-          />
-        )}
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+        <FinanceKpiTile
+          {...kpi}
+          icon={BedDouble}
+          label="Total beds"
+          value={n(totals.total_beds)}
+          caption="Every bed of the property"
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={UserCheck}
+          label="Occupied"
+          value={n(totals.occupied_beds)}
+          caption="Beds with a resident"
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={BedSingle}
+          label="Vacant"
+          value={n(totals.vacant_beds)}
+          caption={`${n(totals.maintenance_beds + totals.blocked_beds)} more under maintenance or blocked`}
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={Percent}
+          label="Occupancy"
+          value={`${totals.occupancy_pct}%`}
+          caption="Occupied of occupied + vacant beds"
+        />
       </div>
-      {rows.length > 0 && (
-        <div className="rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient sm:p-6">
+
+      <ReportCard
+        icon={Gauge}
+        title="Occupancy by block"
+        description="Occupied and vacant beds in each block"
+      >
+        <ChartState
+          isLoading={q.isLoading}
+          isError={q.isError}
+          onRetry={() => q.refetch()}
+          isEmpty={rows.length === 0}
+          emptyText="No beds set up yet."
+        >
           <OccupancyChart data={rows} />
-        </div>
-      )}
-      <ReportTable rows={rows} columns={occupancyCols} footer={total} />
-    </section>
-  );
-}
+        </ChartState>
+      </ReportCard>
 
-/* ----------------------- AGING / DSO ----------------------- */
-
-interface AgingInvoiceRow extends Record<string, unknown> {
-  invoice_number: string;
-  students: { full_name: string } | null;
-  due_date: string;
-  days_overdue: number;
-  aging_bucket: string;
-  balance_paise: number;
-  status: string;
-}
-
-const agingCols: Column<AgingInvoiceRow>[] = [
-  { key: "invoice_number", header: "Invoice #", sortable: true },
-  { key: "students", header: "Student", render: (r) => r.students?.full_name ?? "—" },
-  { key: "due_date", header: "Due", sortable: true },
-  { key: "days_overdue", header: "Days overdue", align: "right", sortable: true },
-  { key: "aging_bucket", header: "Bucket", sortable: true },
-  {
-    key: "balance_paise",
-    header: "Outstanding",
-    align: "right",
-    sortable: true,
-    render: (r) => formatInr(r.balance_paise),
-  },
-  { key: "status", header: "Status", sortable: true },
-];
-
-const agingCsv: CsvColumn<AgingInvoiceRow>[] = [
-  { key: "invoice_number", label: "Invoice #" },
-  { key: "students", label: "Student", format: (_, r) => r.students?.full_name ?? "" },
-  { key: "due_date", label: "Due" },
-  { key: "days_overdue", label: "Days overdue" },
-  { key: "aging_bucket", label: "Bucket" },
-  { key: "balance_paise", label: "Outstanding (INR)", format: (v) => (Number(v) / 100).toFixed(2) },
-  { key: "status", label: "Status" },
-];
-
-export function AgingReportPanel({
-  propertyId,
-  showExport = true,
-}: {
-  propertyId: string;
-  showExport?: boolean;
-}) {
-  const fn = useServerFn(getAgingReport);
-  const q = useQuery({
-    queryKey: ["report-aging", propertyId],
-    queryFn: () => fn({ data: { property_id: propertyId } }),
-  });
-  const d = q.data;
-  const rows = (d?.rows ?? []).filter((r: any) => r.aging_bucket !== "paid") as AgingInvoiceRow[];
-
-  return (
-    <section className="space-y-4 sm:space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="font-display text-xl font-bold text-foreground sm:text-2xl">
-          DSO &amp; aging
-        </h2>
-        {showExport && (
-          <ExportButton
-            filename="aging-report"
-            title="DSO & aging"
-            rows={rows}
-            columns={agingCsv}
-          />
-        )}
-      </div>
-      {d && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-          <Kpi
-            icon={Wallet}
-            label="Outstanding"
-            value={formatInr(d.total_outstanding_paise)}
-            tone="warning"
-          />
-          <Kpi
-            icon={Wallet}
-            label="Collected"
-            value={formatInr(d.total_collected_paise)}
-            tone="success"
-          />
-          <Kpi
-            icon={FileText}
-            label="Total issued"
-            value={formatInr(d.total_issued_paise)}
-            tone="info"
-            className="col-span-2 sm:col-span-1"
-          />
-          <Kpi
-            icon={CalendarClock}
-            label="DSO (avg days)"
-            value={`${d.dso_days}d`}
-            tone="neutral"
-            className="col-span-2 sm:col-span-1"
-          />
-        </div>
-      )}
-      {d && (
-        <div className="rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient sm:p-6">
-          <h3 className="mb-4 text-sm font-semibold text-foreground">DSO aging buckets (₹)</h3>
-          <DsoChart aging={d.aging_paise} />
-        </div>
-      )}
-      <ReportTable rows={rows} columns={agingCols} empty="No overdue invoices. 🎉" />
-    </section>
+      <ReportCard
+        icon={ListChecks}
+        title="Occupancy accuracy"
+        description="Bed counts per block, straight from the bed records"
+        actions={
+          showExport ? (
+            <ExportButton
+              filename="occupancy-report"
+              title="Occupancy accuracy"
+              rows={rows}
+              columns={occupancyCsv}
+              className="h-10 rounded-xl"
+            />
+          ) : null
+        }
+      >
+        <ReportTable
+          bare
+          rows={rows}
+          columns={occupancyCols}
+          footer={footer}
+          isLoading={q.isLoading}
+          isError={q.isError}
+          onRetry={() => q.refetch()}
+          rowKey={(r) => r.block_id ?? "no-block"}
+          empty="No beds set up yet."
+        />
+      </ReportCard>
+    </div>
   );
 }
 
@@ -246,6 +248,7 @@ const slaCols: Column<SlaRow>[] = [
 
 const slaCsv: CsvColumn<SlaRow>[] = slaCols.map((c) => ({ key: c.key, label: c.header }));
 
+/** Complaint SLA compliance by category and warden. */
 export function SlaComplianceReportPanel({
   propertyId,
   showExport = true,
@@ -258,29 +261,92 @@ export function SlaComplianceReportPanel({
     queryKey: ["report-sla", propertyId],
     queryFn: () => fn({ data: { property_id: propertyId } }),
   });
-  const rows = (q.data ?? []) as SlaRow[];
+  const rows = useMemo(() => (q.data ?? []) as SlaRow[], [q.data]);
+  const sum = (pick: (r: SlaRow) => number) => rows.reduce((s, r) => s + (Number(pick(r)) || 0), 0);
+  const total = sum((r) => r.total_complaints);
+  const within = sum((r) => r.resolved_within_sla);
+  const breached = sum((r) => r.breached);
+  const resolved = sum((r) => r.resolved_total);
+  const compliance = resolved > 0 ? Math.round((within * 1000) / resolved) / 10 : null;
+  const kpi = { isLoading: q.isLoading, isError: q.isError, onRetry: () => q.refetch() };
+
   return (
-    <section className="space-y-4 sm:space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="font-display text-xl font-bold text-foreground sm:text-2xl">
-          Complaint SLA compliance
-        </h2>
-        {showExport && (
-          <ExportButton
-            filename="sla-compliance"
-            title="Complaint SLA compliance"
-            rows={rows}
-            columns={slaCsv}
-          />
-        )}
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+        <FinanceKpiTile
+          {...kpi}
+          icon={MessageSquareWarning}
+          label="Complaints"
+          value={n(total)}
+          caption="Raised at this property"
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={ShieldCheck}
+          label="Resolved within SLA"
+          value={n(within)}
+          caption={`${n(resolved)} resolved in all`}
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={AlertTriangle}
+          label="SLA breached"
+          value={n(breached)}
+          caption="Went past their SLA"
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={Percent}
+          label="Compliance"
+          value={compliance === null ? "—" : `${compliance}%`}
+          caption="Resolved within SLA, of all resolved"
+        />
       </div>
-      {rows.length > 0 && (
-        <div className="rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient sm:p-6">
+
+      <ReportCard
+        icon={TrendingUp}
+        title="SLA compliance by category"
+        description="How often complaints are resolved within their SLA"
+      >
+        <ChartState
+          isLoading={q.isLoading}
+          isError={q.isError}
+          onRetry={() => q.refetch()}
+          isEmpty={rows.length === 0}
+          emptyText="No complaints yet."
+        >
           <SlaComplianceChart data={rows} />
-        </div>
-      )}
-      <ReportTable rows={rows} columns={slaCols} />
-    </section>
+        </ChartState>
+      </ReportCard>
+
+      <ReportCard
+        icon={ListChecks}
+        title="Complaint SLA compliance"
+        description="By category and the warden it was assigned to"
+        actions={
+          showExport ? (
+            <ExportButton
+              filename="sla-compliance"
+              title="Complaint SLA compliance"
+              rows={rows}
+              columns={slaCsv}
+              className="h-10 rounded-xl"
+            />
+          ) : null
+        }
+      >
+        <ReportTable
+          bare
+          rows={rows}
+          columns={slaCols}
+          isLoading={q.isLoading}
+          isError={q.isError}
+          onRetry={() => q.refetch()}
+          rowKey={(r, i) => `${r.category_name}|${r.warden_name}|${i}`}
+          empty="No complaints yet."
+        />
+      </ReportCard>
+    </div>
   );
 }
 
@@ -299,19 +365,29 @@ interface AttendanceSummaryRow extends Record<string, unknown> {
   attendance_pct: number | null;
 }
 
-const AVATAR_COLOR_PAIRS = [
-  { bg: "bg-emerald-100 dark:bg-emerald-950/80", text: "text-emerald-600 dark:text-emerald-400", border: "border-emerald-300 dark:border-emerald-800/50" },
-  { bg: "bg-purple-100 dark:bg-purple-950/80", text: "text-purple-600 dark:text-purple-400", border: "border-purple-300 dark:border-purple-800/50" },
-  { bg: "bg-teal-100 dark:bg-teal-950/80", text: "text-teal-600 dark:text-teal-400", border: "border-teal-300 dark:border-teal-800/50" },
-  { bg: "bg-amber-100 dark:bg-amber-950/80", text: "text-amber-700 dark:text-amber-400", border: "border-amber-300 dark:border-amber-800/50" },
-  { bg: "bg-blue-100 dark:bg-blue-950/80", text: "text-blue-600 dark:text-blue-400", border: "border-blue-300 dark:border-blue-800/50" },
-  { bg: "bg-indigo-100 dark:bg-indigo-950/80", text: "text-indigo-600 dark:text-indigo-400", border: "border-indigo-300 dark:border-indigo-800/50" },
-];
-
-function getAvatarStyle(name: string) {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash += name.charCodeAt(i);
-  return AVATAR_COLOR_PAIRS[Math.abs(hash) % AVATAR_COLOR_PAIRS.length];
+/** Attendance % as icon + colour + text (good / watch / low). */
+function AttendancePct({ pct }: { pct: number | null }) {
+  if (pct === null) return <span className="text-muted-foreground">—</span>;
+  const tone =
+    pct >= 85
+      ? { icon: CircleCheck, className: "bg-success/10 text-success" }
+      : pct >= 70
+        ? { icon: CircleDashed, className: "bg-info/10 text-info" }
+        : pct >= 50
+          ? { icon: Clock, className: "bg-warning/10 text-warning" }
+          : { icon: AlertTriangle, className: "bg-destructive/10 text-destructive" };
+  const Icon = tone.icon;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
+        tone.className,
+      )}
+    >
+      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+      {pct}%
+    </span>
+  );
 }
 
 const attendanceCols: Column<AttendanceSummaryRow>[] = [
@@ -321,15 +397,19 @@ const attendanceCols: Column<AttendanceSummaryRow>[] = [
     sortable: true,
     render: (r) => {
       const name = r.full_name || "—";
-      const initial = name !== "—" ? name.trim()[0]?.toUpperCase() ?? "?" : "?";
-      const avatarStyle = getAvatarStyle(name);
       return (
-        <div className="flex items-center gap-3">
-          <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ${avatarStyle.bg} ${avatarStyle.text} border ${avatarStyle.border} shrink-0`}>
-            {initial}
-          </div>
-          <span className="font-semibold text-foreground text-sm">{name}</span>
-        </div>
+        <span className="flex items-center gap-2.5">
+          <span
+            className={cn(
+              "grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold",
+              avatarTone(r.student_id),
+            )}
+            aria-hidden="true"
+          >
+            {name === "—" ? "?" : initials(name)}
+          </span>
+          <span className="font-medium text-foreground">{name}</span>
+        </span>
       );
     },
   },
@@ -345,19 +425,7 @@ const attendanceCols: Column<AttendanceSummaryRow>[] = [
     header: "Attendance %",
     align: "right",
     sortable: true,
-    render: (r) => {
-      if (r.attendance_pct === null) return "—";
-      const pct = r.attendance_pct;
-      const colorClass =
-        pct >= 85
-          ? "text-success font-bold"
-          : pct >= 70
-            ? "text-info font-bold"
-            : pct >= 50
-              ? "text-warning font-bold"
-              : "text-destructive font-bold";
-      return <span className={colorClass}>{pct}%</span>;
-    },
+    render: (r) => <AttendancePct pct={r.attendance_pct} />,
   },
 ];
 
@@ -371,17 +439,32 @@ function currentMonthValue(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
+/**
+ * Monthly attendance summary, one row per student. When the parent controls the month (the
+ * Attendance page, which has its own month picker), this panel shows no picker of its own.
+ */
 export function AttendanceReportPanel({
   propertyId,
   showExport = true,
   totalStudentsTile = false,
+  month: controlledMonth,
+  onMonthChange,
 }: {
   propertyId: string;
   showExport?: boolean;
   /** Swap the first KPI tile from "Students marked" to "Total Students". */
   totalStudentsTile?: boolean;
+  /** "YYYY-MM" — when given, the month is controlled by the parent page. */
+  month?: string;
+  onMonthChange?: (month: string) => void;
 }) {
-  const [monthInput, setMonthInput] = useState(currentMonthValue());
+  const [ownMonth, setOwnMonth] = useState(currentMonthValue());
+  const monthInput = controlledMonth ?? ownMonth;
+  const setMonthInput = (m: string) => {
+    if (!m) return;
+    if (controlledMonth === undefined) setOwnMonth(m);
+    onMonthChange?.(m);
+  };
   const month = `${monthInput}-01`;
 
   const fn = useServerFn(getAttendanceReport);
@@ -393,7 +476,6 @@ export function AttendanceReportPanel({
 
   const summary = useMemo(() => {
     const studentsMarked = rows.filter((r) => r.marked_days > 0).length;
-    const totalStudents = rows.length;
     const present = rows.reduce((s, r) => s + r.present_days, 0);
     const absent = rows.reduce((s, r) => s + r.absent_days, 0);
     const withPct = rows.filter((r) => r.attendance_pct !== null);
@@ -402,195 +484,79 @@ export function AttendanceReportPanel({
           (withPct.reduce((s, r) => s + (r.attendance_pct ?? 0), 0) / withPct.length) * 10,
         ) / 10
       : null;
-    return { studentsMarked, totalStudents, present, absent, avgPct };
+    return { studentsMarked, totalStudents: rows.length, present, absent, avgPct };
   }, [rows]);
+  const kpi = { isLoading: q.isLoading, isError: q.isError, onRetry: () => q.refetch() };
 
   return (
-    <section className="space-y-4 sm:space-y-6 max-w-6xl pb-4 overflow-x-hidden">
-      {/* Top Controls Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
-        <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-foreground">
-          Attendance summary
-        </h1>
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          <div className="flex items-center gap-2">
-            <Label htmlFor="attendance-report-month" className="text-xs text-muted-foreground font-semibold">
-              Month
-            </Label>
-            <div className="relative">
-              <CalendarDays className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                id="attendance-report-month"
-                type="month"
-                className="h-9 w-36 sm:h-10 sm:w-44 bg-background/90 border-border text-foreground rounded-xl pr-8 text-xs sm:text-sm scheme-dark [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
-                value={monthInput}
-                max={currentMonthValue()}
-                onChange={(e) => setMonthInput(e.target.value)}
-              />
-            </div>
-          </div>
-          {showExport && (
-            <ExportButton
-              filename={`attendance-report-${month}`}
-              title={`Attendance summary — ${month}`}
-              rows={rows}
-              columns={attendanceCsv}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* KPI Cards Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="min-w-0 space-y-2 rounded-xl border border-border/80 bg-card p-3 shadow-card-ambient panel-lift sm:space-y-3 sm:rounded-2xl sm:p-5">
-          <div
-            className="grid h-9 w-9 place-items-center rounded-full border border-neutral-accent/30 bg-neutral-accent/10 text-neutral-accent shadow-tone-glow sm:h-11 sm:w-11"
-            style={{ ["--glow-tone" as string]: "var(--neutral-accent)" }}
-          >
-            <Users className="h-4 w-4 sm:h-5 sm:w-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-sm">
-              {totalStudentsTile ? "Total Students" : "Students marked"}
-            </p>
-            <p className="mt-1 text-xl font-bold text-neutral-accent sm:text-3xl">
-              {totalStudentsTile ? summary.totalStudents : summary.studentsMarked}
-            </p>
-          </div>
-        </div>
-
-        <div className="min-w-0 space-y-2 rounded-xl border border-border/80 bg-card p-3 shadow-card-ambient panel-lift sm:space-y-3 sm:rounded-2xl sm:p-5">
-          <div
-            className="grid h-9 w-9 place-items-center rounded-full border border-success/30 bg-success/10 text-success shadow-tone-glow sm:h-11 sm:w-11"
-            style={{ ["--glow-tone" as string]: "var(--success)" }}
-          >
-            <UserCheck className="h-4 w-4 sm:h-5 sm:w-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-sm">Present (days)</p>
-            <p className="mt-1 text-xl font-bold text-success sm:text-3xl">{summary.present}</p>
-          </div>
-        </div>
-
-        <div className="min-w-0 space-y-2 rounded-xl border border-border/80 bg-card p-3 shadow-card-ambient panel-lift sm:space-y-3 sm:rounded-2xl sm:p-5">
-          <div
-            className="grid h-9 w-9 place-items-center rounded-full border border-warning/30 bg-warning/10 text-warning shadow-tone-glow sm:h-11 sm:w-11"
-            style={{ ["--glow-tone" as string]: "var(--warning)" }}
-          >
-            <UserX className="h-4 w-4 sm:h-5 sm:w-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-sm">Absent (days)</p>
-            <p className="mt-1 text-xl font-bold text-warning sm:text-3xl">{summary.absent}</p>
-          </div>
-        </div>
-
-        <div className="min-w-0 space-y-2 rounded-xl border border-border/80 bg-card p-3 shadow-card-ambient panel-lift sm:space-y-3 sm:rounded-2xl sm:p-5">
-          <div
-            className="grid h-9 w-9 place-items-center rounded-full border border-info/30 bg-info/10 text-info shadow-tone-glow sm:h-11 sm:w-11"
-            style={{ ["--glow-tone" as string]: "var(--info)" }}
-          >
-            <TrendingUp className="h-4 w-4 sm:h-5 sm:w-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-sm">Avg attendance %</p>
-            <p className="mt-1 text-xl font-bold text-info sm:text-3xl">
-              {summary.avgPct === null ? "—" : `${summary.avgPct}%`}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Summary Table */}
-      <div className="rounded-xl sm:rounded-2xl border border-border/80 bg-card shadow-card-ambient overflow-hidden p-1">
-        <ReportTable
-          rows={rows}
-          columns={attendanceCols}
-          empty="No attendance marked for this month yet."
+    <div className="min-w-0 space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+        <FinanceKpiTile
+          {...kpi}
+          icon={Users}
+          label={totalStudentsTile ? "Total students" : "Students marked"}
+          value={n(totalStudentsTile ? summary.totalStudents : summary.studentsMarked)}
+          caption={totalStudentsTile ? "In this month's report" : "With at least one marked day"}
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={UserCheck}
+          label="Present (days)"
+          value={n(summary.present)}
+          caption="Across all students"
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={UserX}
+          label="Absent (days)"
+          value={n(summary.absent)}
+          caption="Across all students"
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={TrendingUp}
+          label="Average attendance"
+          value={summary.avgPct === null ? "—" : `${summary.avgPct}%`}
+          caption="Of students with marked days"
         />
       </div>
-    </section>
-  );
-}
 
-
-const KPI_TONE = {
-  success: { border: "border-l-success", text: "text-success", iconBg: "bg-success/15", glow: "var(--success)" },
-  warning: { border: "border-l-warning", text: "text-warning", iconBg: "bg-warning/15", glow: "var(--warning)" },
-  info: { border: "border-l-info", text: "text-info", iconBg: "bg-info/15", glow: "var(--info)" },
-  neutral: {
-    border: "border-l-neutral-accent",
-    text: "text-neutral-accent",
-    iconBg: "bg-neutral-accent/15",
-    glow: "var(--neutral-accent)",
-  },
-} as const;
-
-export function Kpi({
-  icon: Icon,
-  label,
-  value,
-  tone = "neutral",
-  className,
-  detail,
-  onClick,
-  ariaLabel,
-}: {
-  icon?: LucideIcon;
-  label: string;
-  value: string;
-  tone?: keyof typeof KPI_TONE;
-  className?: string;
-  /** Secondary information under the value (e.g. "₹X collected of ₹Y billed"). */
-  detail?: React.ReactNode;
-  /** Makes the whole card a button (keyboard accessible). */
-  onClick?: () => void;
-  ariaLabel?: string;
-}) {
-  const t = KPI_TONE[tone];
-  const card = (
-    <div
-      className={cn(
-        "flex min-w-0 items-center gap-3 rounded-2xl border-l-4 bg-card p-3 shadow-card-ambient panel-lift sm:p-5",
-        t.border,
-        onClick && "h-full transition-colors hover:bg-muted/40",
-        !onClick && className,
-      )}
-    >
-      {Icon && (
-        <span
-          className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-full shadow-tone-glow sm:h-11 sm:w-11", t.iconBg, t.text)}
-          style={{ ["--glow-tone" as string]: t.glow }}
-        >
-          <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
-        </span>
-      )}
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-xs text-muted-foreground sm:text-sm">{label}</p>
-        <p
-          className={cn(
-            "mt-0.5 break-words font-display text-lg font-bold leading-tight sm:text-3xl",
-            t.text,
-          )}
-        >
-          {value}
-        </p>
-        {detail && <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">{detail}</div>}
-      </div>
+      <ReportCard
+        icon={CalendarCheck}
+        title="Attendance summary"
+        description="Days present, absent, late, on leave and out per student"
+        actions={
+          <>
+            {controlledMonth === undefined ? (
+              <MonthPicker
+                value={monthInput}
+                maxMonth={currentMonthValue()}
+                onChange={setMonthInput}
+              />
+            ) : null}
+            {showExport ? (
+              <ExportButton
+                filename={`attendance-report-${month}`}
+                title={`Attendance summary — ${month}`}
+                rows={rows}
+                columns={attendanceCsv}
+                className="h-10 rounded-xl"
+              />
+            ) : null}
+          </>
+        }
+      >
+        <ReportTable
+          bare
+          rows={rows}
+          columns={attendanceCols}
+          isLoading={q.isLoading}
+          isError={q.isError}
+          onRetry={() => q.refetch()}
+          rowKey={(r) => r.student_id}
+          empty="No attendance marked for this month yet."
+        />
+      </ReportCard>
     </div>
-  );
-  if (!onClick) return card;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={ariaLabel}
-      className={cn(
-        "block min-w-0 cursor-pointer rounded-2xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        className,
-      )}
-    >
-      {card}
-    </button>
   );
 }

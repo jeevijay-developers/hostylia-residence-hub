@@ -1,29 +1,35 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   AlertCircle,
   ArrowRight,
+  Ban,
   Bell,
   Building2,
-  Calendar,
+  CalendarDays,
+  CircleCheck,
   Clock,
   CreditCard,
-  FileText,
-  Globe,
+  Hourglass,
+  Landmark,
   Loader2,
-  Mail,
-  Phone,
+  MapPin,
+  PauseCircle,
   RotateCw,
   Save,
+  Settings,
   ShieldCheck,
   XCircle,
+  type LucideIcon,
 } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
+import { ModuleCardTitle, ModulePageHeader } from "@/components/dashboard/ModuleHeader";
+import { DATE_INPUT_CLASS } from "@/components/hostel/students/StudentChargeFields";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -48,15 +54,21 @@ import { Textarea } from "@/components/ui/textarea";
 import { SearchableSelect } from "@/components/hostel/PropertyLocationPickers";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
+import { updateOrganization, updatePropertySettings } from "@/lib/admin-staff.functions";
 import { usePropertySlug } from "@/lib/admin-properties";
+import { formatInr } from "@/lib/finance";
+import { cancelMySubscription } from "@/lib/hostel.functions";
 import { IST_TIME_ZONE, formatIstDate } from "@/lib/ist";
 import { allTimeZones, isValidTimeZone, timeZoneOffsetLabel } from "@/lib/locations";
 import { relevantEndDate } from "@/lib/subscription-expiry";
-import { getErrorMessage } from "@/lib/utils";
 import { useResolvedRole } from "@/lib/user-role";
+import { cn, getErrorMessage } from "@/lib/utils";
 import { usePropertyStore } from "@/stores/property-store";
-import { updateOrganization, updatePropertySettings } from "@/lib/admin-staff.functions";
-import { cancelMySubscription } from "@/lib/hostel.functions";
+import {
+  organizationSettingsSchema,
+  readRegisteredAddress,
+  type RegisteredAddress,
+} from "@/schemas/settings";
 import { CANCELLATION_REASON_LABELS, cancellationReasonSchema } from "@/schemas/subscription";
 import type { CancellationReason } from "@/schemas/subscription";
 
@@ -69,8 +81,15 @@ export const Route = createFileRoute("/_authenticated/admin/settings")({
     const tab = SETTINGS_TABS.find((t) => t === search.tab);
     return tab ? { tab } : {};
   },
+  head: () => ({ meta: [{ title: "Settings — Hostylia" }] }),
   component: AdminSettingsPage,
 });
+
+const TAB_META: Record<(typeof SETTINGS_TABS)[number], { label: string; icon: LucideIcon }> = {
+  property: { label: "Property", icon: Building2 },
+  organization: { label: "Organization", icon: Landmark },
+  billing: { label: "Billing", icon: CreditCard },
+};
 
 function AdminSettingsPage() {
   const { data: role } = useResolvedRole();
@@ -79,29 +98,30 @@ function AdminSettingsPage() {
   const { tab } = Route.useSearch();
 
   return (
-    <div className="space-y-6 max-w-4xl pb-10 lg:max-w-6xl">
-      {/* Tabs Container */}
-      <Tabs key={tab ?? "property"} defaultValue={tab ?? "property"} className="space-y-6">
-        <TabsList className="bg-card/80 border border-border/80 p-1.5 rounded-xl h-auto inline-flex w-full sm:w-auto gap-1 overflow-x-auto">
-          <TabsTrigger
-            value="property"
-            className="flex-1 sm:flex-initial data-[state=active]:bg-background data-[state=active]:text-amber-700 dark:text-amber-400 data-[state=active]:border-amber-500/80 data-[state=active]:shadow-md data-[state=active]:shadow-amber-500/10 border border-transparent text-muted-foreground font-semibold px-6 py-2.5 rounded-lg text-sm transition-all"
-          >
-            Property
-          </TabsTrigger>
-          <TabsTrigger
-            value="organization"
-            className="flex-1 sm:flex-initial data-[state=active]:bg-background data-[state=active]:text-amber-700 dark:text-amber-400 data-[state=active]:border-amber-500/80 data-[state=active]:shadow-md data-[state=active]:shadow-amber-500/10 border border-transparent text-muted-foreground font-semibold px-6 py-2.5 rounded-lg text-sm transition-all"
-          >
-            Organization
-          </TabsTrigger>
-          <TabsTrigger
-            value="billing"
-            className="flex-1 sm:flex-initial data-[state=active]:bg-background data-[state=active]:text-amber-700 dark:text-amber-400 data-[state=active]:border-amber-500/80 data-[state=active]:shadow-md data-[state=active]:shadow-amber-500/10 border border-transparent text-muted-foreground font-semibold px-6 py-2.5 rounded-lg text-sm transition-all"
-          >
-            Billing
-          </TabsTrigger>
-        </TabsList>
+    <div className="w-full space-y-4 sm:space-y-5">
+      <ModulePageHeader
+        icon={Settings}
+        title="Settings"
+        description="Property preferences, your organization's legal details and your Hostylia plan"
+      />
+      <Tabs key={tab ?? "property"} defaultValue={tab ?? "property"} className="space-y-4">
+        <div className="overflow-x-auto [scrollbar-width:none]">
+          <TabsList className="h-auto gap-1 rounded-xl p-1">
+            {SETTINGS_TABS.map((t) => {
+              const Icon = TAB_META[t].icon;
+              return (
+                <TabsTrigger
+                  key={t}
+                  value={t}
+                  className="gap-1.5 rounded-lg px-3 py-1.5 data-[state=active]:text-primary"
+                >
+                  <Icon className="h-4 w-4" aria-hidden="true" />
+                  {TAB_META[t].label}
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </div>
 
         <TabsContent value="property" className="mt-0 focus-visible:outline-none">
           {propertyId ? (
@@ -109,230 +129,83 @@ function AdminSettingsPage() {
             // previous property can be saved against the new one.
             <PropertyForm key={propertyId} propertyId={propertyId} />
           ) : (
-            <div className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
-              Pick a property from the switcher.
-            </div>
+            <p className="rounded-2xl border border-dashed border-border/80 bg-card p-6 text-sm text-muted-foreground">
+              Choose a property from the sidebar first.
+            </p>
           )}
         </TabsContent>
         <TabsContent value="organization" className="mt-0 focus-visible:outline-none">
-          {tenantId ? (
-            <OrgForm tenantId={tenantId} />
-          ) : (
-            <div className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
-              Loading…
-            </div>
-          )}
+          {tenantId ? <OrgForm tenantId={tenantId} /> : <SettingsSkeleton />}
         </TabsContent>
         <TabsContent value="billing" className="mt-0 focus-visible:outline-none">
-          {tenantId ? (
-            <BillingTab tenantId={tenantId} />
-          ) : (
-            <div className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
-              Loading…
-            </div>
-          )}
+          {tenantId ? <BillingTab tenantId={tenantId} /> : <SettingsSkeleton />}
         </TabsContent>
       </Tabs>
     </div>
   );
 }
 
-/** `settings.curfew_time` from the properties.settings JSON, if it is a string. */
-function readCurfewTime(settings: Json | null | undefined): string | null {
-  if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return null;
-  const v = settings.curfew_time;
-  return typeof v === "string" && v ? v.slice(0, 5) : null;
+function SettingsSkeleton() {
+  return (
+    <div className="space-y-3" aria-busy="true" aria-label="Loading settings">
+      <Skeleton className="h-16 w-full rounded-2xl" />
+      <Skeleton className="h-64 w-full rounded-2xl" />
+    </div>
+  );
 }
 
-function PropertyForm({ propertyId }: { propertyId: string }) {
-  const qc = useQueryClient();
-  const updateFn = useServerFn(updatePropertySettings);
-  const slugQ = usePropertySlug(propertyId);
-  const propertyQ = useQuery({
-    queryKey: ["property-settings", propertyId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("properties")
-        .select("id,name,timezone,settings")
-        .eq("id", propertyId)
-        .single();
-      if (error) throw error;
-      return data;
-    },
-  });
-  const data = propertyQ.data;
-  const curfewInputRef = useRef<HTMLInputElement>(null);
-  const [curfewTime, setCurfewTime] = useState("21:00");
-  const [timezone, setTimezone] = useState(IST_TIME_ZONE);
-  // Id of the property row the form state was last seeded from. Save stays
-  // disabled until it matches, so the initial defaults (IST / 21:00) can never
-  // overwrite a property's real timezone and curfew.
-  const [seededFor, setSeededFor] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (data) {
-      setCurfewTime(readCurfewTime(data.settings) ?? "21:00");
-      setTimezone(data.timezone || IST_TIME_ZONE);
-      setSeededFor(data.id);
-    }
-  }, [data]);
-
-  const isFormReady = data?.id === propertyId && seededFor === propertyId;
-
-  const timeZoneOptions = useMemo(() => {
-    const zones = allTimeZones();
-    const ordered = zones.includes(timezone) ? zones : [timezone, ...zones];
-    return ordered.map((z) => ({
-      value: z,
-      label: z.replace(/_/g, " "),
-      hint: timeZoneOffsetLabel(z),
-    }));
-  }, [timezone]);
-
-  const save = useMutation({
-    mutationFn: () => {
-      if (!isFormReady) throw new Error("Property settings are still loading");
-      if (!curfewTime) throw new Error("Enter a curfew time");
-      if (!isValidTimeZone(timezone)) throw new Error("Choose a time zone from the list");
-      return updateFn({
-        data: { property_id: propertyId, curfew_time: curfewTime, timezone },
-      });
-    },
-    onSuccess: () => {
-      toast.success("Saved");
-      qc.invalidateQueries({ queryKey: ["property-settings", propertyId] });
-      // Everything that reads properties.timezone for this property.
-      qc.invalidateQueries({ queryKey: ["property-timezone"] });
-      qc.invalidateQueries({ queryKey: ["admin-dashboard-property"] });
-      qc.invalidateQueries({ queryKey: ["property-by-slug"] });
-    },
-    onError: (e) => toast.error(getErrorMessage(e, "Could not save property settings")),
-  });
-
-  if (propertyQ.isError) {
-    return (
-      <SettingsLoadError
-        message={getErrorMessage(propertyQ.error, "Could not load property settings.")}
-        isRetrying={propertyQ.isFetching}
-        onRetry={() => void propertyQ.refetch()}
-      />
-    );
-  }
-  if (!isFormReady) return <Skeleton className="h-80 w-full rounded-2xl" />;
-
+/** Label + control + hint / error, the standard settings field layout. */
+function SettingsField({
+  id,
+  label,
+  hint,
+  error,
+  className,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint?: ReactNode;
+  error?: string;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="rounded-2xl border border-border/80 bg-card p-6 sm:p-8 space-y-6 shadow-2xl">
-      <div className="space-y-1">
-        <h2 className="text-xl font-bold tracking-tight text-foreground">Property settings</h2>
-        <p className="text-sm text-muted-foreground">
-          Manage property level preferences and defaults.
-        </p>
-      </div>
-
-      <div className="border-b border-border/60" />
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Curfew time */}
-        <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-700 dark:text-amber-400 shrink-0 mt-1 shadow-sm shadow-amber-500/10">
-            <Clock className="w-5 h-5" />
-          </div>
-          <div className="flex-1 space-y-1.5 min-w-0">
-            <Label className="text-foreground text-sm font-semibold">Curfew time</Label>
-            <div className="relative sm:max-w-sm">
-              <Input
-                ref={curfewInputRef}
-                type="time"
-                value={curfewTime}
-                onChange={(e) => setCurfewTime(e.target.value)}
-                className="bg-background/90 border-border focus:border-amber-500 focus:ring-amber-500/30 text-foreground rounded-xl h-11 pl-3.5 pr-8 text-sm font-medium scheme-dark [&::-webkit-calendar-picker-indicator]:hidden"
-              />
-              <button
-                type="button"
-                onClick={() => curfewInputRef.current?.showPicker?.()}
-                aria-label="Open time picker"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-amber-600 hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300"
-              >
-                <Clock className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Gate entries after this time flag as late.
-            </p>
-          </div>
-        </div>
-
-        {/* Timezone */}
-        <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-full bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 mt-1 shadow-sm shadow-blue-500/10">
-            <Globe className="w-5 h-5" />
-          </div>
-          <div className="flex-1 space-y-1.5 min-w-0">
-            <Label htmlFor="property-timezone" className="text-foreground text-sm font-semibold">
-              Timezone
-            </Label>
-            <div className="sm:max-w-sm">
-              <SearchableSelect
-                id="property-timezone"
-                value={timezone}
-                options={timeZoneOptions}
-                onChange={setTimezone}
-                placeholder="Choose the time zone"
-                searchPlaceholder="Search time zones, e.g. Kolkata…"
-                emptyText="No time zone matches that search."
-                icon={
-                  <Clock className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                }
-              />
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Used for attendance dates, curfew and gate-pass times.
-            </p>
-          </div>
-        </div>
-
-        {/* Notice channels live with the property's notices */}
-        <div className="flex items-start gap-4 lg:col-span-2">
-          <div className="w-11 h-11 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0 mt-1 shadow-sm shadow-emerald-500/10">
-            <Bell className="w-5 h-5" />
-          </div>
-          <div className="flex-1 space-y-1 min-w-0 pt-1">
-            <p className="text-foreground text-sm font-semibold">Notice channels</p>
-            <p className="text-sm text-muted-foreground">
-              Default notice channels are set in this property&apos;s{" "}
-              {slugQ.data ? (
-                <Link
-                  to="/admin/properties/$slug/notices"
-                  params={{ slug: slugQ.data }}
-                  className="inline-flex items-center gap-1 rounded-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  Notices tab
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
-              ) : (
-                "Notices tab"
-              )}
-              .
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div className="pt-2">
-        <Button
-          onClick={() => save.mutate()}
-          disabled={save.isPending || !isFormReady}
-          className="w-full sm:w-auto bg-primary text-primary-foreground hover:bg-primary/90 dark:bg-linear-to-r dark:from-amber-500 dark:via-amber-500 dark:to-amber-600 dark:hover:from-amber-400 dark:hover:to-amber-500 dark:text-slate-950 font-bold h-11 px-6 rounded-xl shadow-lg shadow-primary/20 dark:shadow-amber-500/20 border border-primary/30 dark:border-amber-300/40 transition-all duration-200 hover:shadow-primary/30 dark:hover:shadow-amber-500/30 active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer"
-        >
-          {save.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin text-primary-foreground dark:text-slate-950" />
-          ) : (
-            <Save className="h-4 w-4 text-primary-foreground dark:text-slate-950 stroke-[2.5]" />
-          )}
-          <span>{save.isPending ? "Saving…" : "Save changes"}</span>
-        </Button>
-      </div>
+    <div className={cn("space-y-1.5", className)}>
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+      {error ? (
+        <p className="text-xs font-medium text-destructive">{error}</p>
+      ) : hint ? (
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      ) : null}
     </div>
+  );
+}
+
+function SaveButton({
+  isSaving,
+  disabled,
+  onClick,
+}: {
+  isSaving: boolean;
+  disabled?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <Button
+      type={onClick ? "button" : "submit"}
+      onClick={onClick}
+      disabled={isSaving || disabled}
+      className="h-10 gap-2 rounded-xl px-5 font-semibold"
+    >
+      {isSaving ? (
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      ) : (
+        <Save className="h-4 w-4" aria-hidden="true" />
+      )}
+      {isSaving ? "Saving…" : "Save changes"}
+    </Button>
   );
 }
 
@@ -367,16 +240,209 @@ function SettingsLoadError({
         ) : (
           <RotateCw className="h-4 w-4" aria-hidden="true" />
         )}
-        {isRetrying ? "Retrying…" : "Retry"}
+        {isRetrying ? "Retrying…" : "Try again"}
       </Button>
     </div>
   );
 }
 
+/** `settings.curfew_time` from the properties.settings JSON, if it is a string. */
+function readCurfewTime(settings: Json | null | undefined): string | null {
+  if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return null;
+  const v = settings.curfew_time;
+  return typeof v === "string" && v ? v.slice(0, 5) : null;
+}
+
+function PropertyForm({ propertyId }: { propertyId: string }) {
+  const qc = useQueryClient();
+  const updateFn = useServerFn(updatePropertySettings);
+  const slugQ = usePropertySlug(propertyId);
+  const propertyQ = useQuery({
+    queryKey: ["property-settings", propertyId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("properties")
+        .select("id,name,timezone,settings")
+        .eq("id", propertyId)
+        .single();
+      if (error) throw new Error("We couldn't load this property's settings.");
+      return data;
+    },
+  });
+  const data = propertyQ.data;
+  const [curfewTime, setCurfewTime] = useState("21:00");
+  const [timezone, setTimezone] = useState(IST_TIME_ZONE);
+  // Id of the property row the form state was last seeded from. Save stays
+  // disabled until it matches, so the initial defaults (IST / 21:00) can never
+  // overwrite a property's real timezone and curfew.
+  const [seededFor, setSeededFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (data) {
+      setCurfewTime(readCurfewTime(data.settings) ?? "21:00");
+      setTimezone(data.timezone || IST_TIME_ZONE);
+      setSeededFor(data.id);
+    }
+  }, [data]);
+
+  const isFormReady = data?.id === propertyId && seededFor === propertyId;
+
+  const timeZoneOptions = useMemo(() => {
+    const zones = allTimeZones();
+    const ordered = zones.includes(timezone) ? zones : [timezone, ...zones];
+    return ordered.map((z) => ({
+      value: z,
+      label: z.replace(/_/g, " "),
+      hint: timeZoneOffsetLabel(z),
+    }));
+  }, [timezone]);
+
+  const curfewError = curfewTime ? undefined : "Enter a curfew time";
+  const timezoneError = isValidTimeZone(timezone) ? undefined : "Choose a time zone from the list";
+
+  const save = useMutation({
+    mutationFn: () => {
+      if (!isFormReady) throw new Error("Property settings are still loading");
+      if (curfewError) throw new Error(curfewError);
+      if (timezoneError) throw new Error(timezoneError);
+      return updateFn({
+        data: { property_id: propertyId, curfew_time: curfewTime, timezone },
+      });
+    },
+    onSuccess: () => {
+      toast.success("Property settings saved");
+      qc.invalidateQueries({ queryKey: ["property-settings", propertyId] });
+      // Everything that reads properties.timezone for this property.
+      qc.invalidateQueries({ queryKey: ["property-timezone"] });
+      qc.invalidateQueries({ queryKey: ["admin-dashboard-property"] });
+      qc.invalidateQueries({ queryKey: ["property-by-slug"] });
+    },
+    onError: (e) => toast.error(getErrorMessage(e, "Could not save property settings")),
+  });
+
+  if (propertyQ.isError) {
+    return (
+      <SettingsLoadError
+        message={getErrorMessage(propertyQ.error, "We couldn't load this property's settings.")}
+        isRetrying={propertyQ.isFetching}
+        onRetry={() => void propertyQ.refetch()}
+      />
+    );
+  }
+  if (!isFormReady) return <SettingsSkeleton />;
+
+  return (
+    <Card className="rounded-2xl border-border/80 shadow-card-ambient">
+      <CardHeader className="pb-3">
+        <ModuleCardTitle
+          icon={Building2}
+          title="Property settings"
+          description={`Preferences for ${data?.name ?? "this property"}`}
+        />
+      </CardHeader>
+      <CardContent>
+        <form
+          noValidate
+          className="space-y-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            <SettingsField
+              id="property-curfew"
+              label="Curfew time"
+              error={curfewError}
+              hint="Gate entries after this time are flagged as late."
+            >
+              <Input
+                id="property-curfew"
+                type="time"
+                className={cn("h-10 rounded-xl", DATE_INPUT_CLASS)}
+                value={curfewTime}
+                disabled={save.isPending}
+                onChange={(e) => setCurfewTime(e.target.value)}
+              />
+            </SettingsField>
+            <SettingsField
+              id="property-timezone"
+              label="Time zone"
+              error={timezoneError}
+              hint="Used for attendance dates, curfew and gate-pass times."
+            >
+              <SearchableSelect
+                id="property-timezone"
+                value={timezone}
+                options={timeZoneOptions}
+                onChange={setTimezone}
+                placeholder="Choose the time zone"
+                searchPlaceholder="Search time zones, e.g. Kolkata…"
+                emptyText="No time zone matches that search."
+                icon={
+                  <Clock className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                }
+              />
+            </SettingsField>
+          </div>
+
+          <div className="flex items-start gap-3 rounded-xl border border-border/80 bg-muted/30 p-3">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <Bell className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">Notice channels</p>
+              <p className="text-sm text-muted-foreground">
+                Default notice channels are set in this property&apos;s{" "}
+                {slugQ.data ? (
+                  <Link
+                    to="/admin/properties/$slug/notices"
+                    params={{ slug: slugQ.data }}
+                    className="inline-flex items-center gap-1 rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    Notices tab
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                ) : (
+                  "Notices tab"
+                )}
+                .
+              </p>
+            </div>
+          </div>
+
+          <div className="flex justify-end border-t border-border/60 pt-4">
+            <SaveButton isSaving={save.isPending} disabled={!!curfewError || !!timezoneError} />
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+type OrgFields = {
+  legal_name: string;
+  gstin: string;
+  billing_email: string;
+  billing_phone: string;
+} & Required<{ [K in keyof RegisteredAddress]: string }>;
+
+const EMPTY_ORG: OrgFields = {
+  legal_name: "",
+  gstin: "",
+  billing_email: "",
+  billing_phone: "",
+  line1: "",
+  line2: "",
+  city: "",
+  state: "",
+  postal_code: "",
+};
+
 function OrgForm({ tenantId }: { tenantId: string }) {
   const qc = useQueryClient();
   const updateFn = useServerFn(updateOrganization);
-  const { data: org } = useQuery({
+  const orgQ = useQuery({
     queryKey: ["organization", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -384,151 +450,198 @@ function OrgForm({ tenantId }: { tenantId: string }) {
         .select("id,legal_name,gstin,billing_email,billing_phone,registered_address")
         .eq("tenant_id", tenantId)
         .maybeSingle();
-      if (error) throw error;
+      if (error) throw new Error("We couldn't load your organization details.");
       return data;
     },
   });
-  const [legal, setLegal] = useState("");
-  const [gstin, setGstin] = useState("");
-  const [bEmail, setBEmail] = useState("");
-  const [bPhone, setBPhone] = useState("");
+  const org = orgQ.data;
+  const [v, setV] = useState<OrgFields>(EMPTY_ORG);
+  const [isSubmitted, setIsSubmitted] = useState(false);
+  // Save stays off until the form holds this organization's real values (never the blanks).
+  const [seededFor, setSeededFor] = useState<string | null>(null);
+  const patch = (next: Partial<OrgFields>) => setV((cur) => ({ ...cur, ...next }));
 
   useEffect(() => {
-    if (org) {
-      setLegal(org.legal_name ?? "");
-      setGstin(org.gstin ?? "");
-      setBEmail(org.billing_email ?? "");
-      setBPhone(org.billing_phone ?? "");
-    }
+    if (!org) return;
+    setV({
+      legal_name: org.legal_name ?? "",
+      gstin: org.gstin ?? "",
+      billing_email: org.billing_email ?? "",
+      billing_phone: org.billing_phone ?? "",
+      ...readRegisteredAddress(org.registered_address),
+    });
+    setSeededFor(org.id);
   }, [org]);
+
+  const parsed = organizationSettingsSchema.safeParse({
+    organization_id: org?.id ?? "00000000-0000-0000-0000-000000000000",
+    legal_name: v.legal_name,
+    gstin: v.gstin,
+    billing_email: v.billing_email,
+    billing_phone: v.billing_phone,
+    registered_address: {
+      line1: v.line1,
+      line2: v.line2,
+      city: v.city,
+      state: v.state,
+      postal_code: v.postal_code,
+    },
+  });
+  const errors: Partial<Record<keyof OrgFields, string>> = {};
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const key = (issue.path[0] === "registered_address" ? issue.path[1] : issue.path[0]) as
+        keyof OrgFields | undefined;
+      if (key && !errors[key]) errors[key] = issue.message;
+    }
+  }
+  const shown = isSubmitted ? errors : {};
+  const isReady = !!org && seededFor === org.id;
 
   const save = useMutation({
     mutationFn: () => {
-      if (!org) throw new Error("No organization record yet");
-      return updateFn({
-        data: {
-          organization_id: org.id,
-          legal_name: legal || null,
-          gstin: gstin || null,
-          billing_email: bEmail || null,
-          billing_phone: bPhone || null,
-        },
-      });
+      if (!parsed.success || !org) throw new Error("Check the highlighted fields");
+      return updateFn({ data: parsed.data });
     },
     onSuccess: () => {
-      toast.success("Saved");
+      toast.success("Organization details saved");
+      setIsSubmitted(false);
       qc.invalidateQueries({ queryKey: ["organization", tenantId] });
     },
-    onError: (e) => toast.error(getErrorMessage(e, "Could not save organization settings")),
+    onError: (e) => toast.error(getErrorMessage(e, "Could not save organization details")),
   });
 
-  if (!org) {
+  if (orgQ.isLoading) return <SettingsSkeleton />;
+  if (orgQ.isError) {
     return (
-      <div className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
-        No organization record yet.
-      </div>
+      <SettingsLoadError
+        message={getErrorMessage(orgQ.error, "We couldn't load your organization details.")}
+        isRetrying={orgQ.isFetching}
+        onRetry={() => void orgQ.refetch()}
+      />
     );
   }
+  if (!org) {
+    return (
+      <p className="rounded-2xl border border-dashed border-border/80 bg-card p-6 text-sm text-muted-foreground">
+        No organization record exists for your account yet — contact Hostylia support.
+      </p>
+    );
+  }
+  if (!isReady) return <SettingsSkeleton />;
+
+  const busy = save.isPending;
+  const field = (key: keyof OrgFields, inputProps?: Partial<Parameters<typeof Input>[0]>) => (
+    <Input
+      id={`org-${key}`}
+      className="h-10 rounded-xl"
+      disabled={busy}
+      aria-invalid={!!shown[key]}
+      value={v[key]}
+      onChange={(e) => patch({ [key]: e.target.value } as Partial<OrgFields>)}
+      {...inputProps}
+    />
+  );
 
   return (
-    <div className="rounded-2xl border border-border/80 bg-card p-6 sm:p-8 space-y-6 shadow-2xl">
-      <div className="space-y-1">
-        <h2 className="text-xl font-bold tracking-tight text-foreground">Organization settings</h2>
-        <p className="text-sm text-muted-foreground">
-          Manage legal entity details and billing contact information.
-        </p>
+    <form
+      noValidate
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setIsSubmitted(true);
+        if (parsed.success) save.mutate();
+      }}
+    >
+      <Card className="rounded-2xl border-border/80 shadow-card-ambient">
+        <CardHeader className="pb-3">
+          <ModuleCardTitle
+            icon={Landmark}
+            title="Legal entity"
+            description="Printed on GST invoices and receipts"
+          />
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <SettingsField id="org-legal_name" label="Legal name" error={shown.legal_name}>
+            {field("legal_name", { placeholder: "e.g. Hostylia Residency Pvt. Ltd." })}
+          </SettingsField>
+          <SettingsField
+            id="org-gstin"
+            label="GSTIN"
+            error={shown.gstin}
+            hint="15 characters. Leave empty if you're not GST-registered."
+          >
+            {field("gstin", {
+              placeholder: "22AAAAA0000A1Z5",
+              maxLength: 15,
+              autoComplete: "off",
+              className: "h-10 rounded-xl uppercase placeholder:normal-case",
+            })}
+          </SettingsField>
+          <SettingsField id="org-billing_email" label="Billing email" error={shown.billing_email}>
+            {field("billing_email", { type: "email", placeholder: "billing@yourhostel.com" })}
+          </SettingsField>
+          <SettingsField id="org-billing_phone" label="Billing phone" error={shown.billing_phone}>
+            {field("billing_phone", {
+              type: "tel",
+              inputMode: "tel",
+              placeholder: "+91 98765 43210",
+            })}
+          </SettingsField>
+        </CardContent>
+      </Card>
+
+      <Card className="rounded-2xl border-border/80 shadow-card-ambient">
+        <CardHeader className="pb-3">
+          <ModuleCardTitle
+            icon={MapPin}
+            title="Registered address"
+            description="The legal entity's registered office"
+          />
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <SettingsField
+            id="org-line1"
+            label="Address line 1"
+            error={shown.line1}
+            className="md:col-span-2"
+          >
+            {field("line1", { placeholder: "Building, street" })}
+          </SettingsField>
+          <SettingsField
+            id="org-line2"
+            label="Address line 2 (optional)"
+            error={shown.line2}
+            className="md:col-span-2"
+          >
+            {field("line2", { placeholder: "Area, landmark" })}
+          </SettingsField>
+          <SettingsField id="org-city" label="City" error={shown.city}>
+            {field("city")}
+          </SettingsField>
+          <SettingsField id="org-state" label="State" error={shown.state}>
+            {field("state")}
+          </SettingsField>
+          <SettingsField id="org-postal_code" label="PIN code" error={shown.postal_code}>
+            {field("postal_code", { inputMode: "numeric", maxLength: 6, placeholder: "324005" })}
+          </SettingsField>
+        </CardContent>
+      </Card>
+
+      <div className="flex justify-end">
+        <SaveButton isSaving={busy} />
       </div>
-
-      <div className="border-b border-border/60" />
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Legal name */}
-        <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-full bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0 mt-1 shadow-sm shadow-indigo-500/10">
-            <Building2 className="w-5 h-5" />
-          </div>
-          <div className="flex-1 space-y-1.5 min-w-0">
-            <Label className="text-foreground text-sm font-semibold">Legal name</Label>
-            <Input
-              value={legal}
-              onChange={(e) => setLegal(e.target.value)}
-              placeholder="e.g. Hostylia Residency Pvt Ltd"
-              className="bg-background/90 border-border focus:border-indigo-500 focus:ring-indigo-500/30 text-foreground rounded-xl h-11 px-3.5 text-sm font-medium sm:max-w-sm"
-            />
-          </div>
-        </div>
-
-        {/* GSTIN */}
-        <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-full bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0 mt-1 shadow-sm shadow-cyan-500/10">
-            <FileText className="w-5 h-5" />
-          </div>
-          <div className="flex-1 space-y-1.5 min-w-0">
-            <Label className="text-foreground text-sm font-semibold">GSTIN</Label>
-            <Input
-              value={gstin}
-              onChange={(e) => setGstin(e.target.value)}
-              placeholder="22AAAAA0000A1Z5"
-              className="bg-background/90 border-border focus:border-cyan-500 focus:ring-cyan-500/30 text-foreground rounded-xl h-11 px-3.5 text-sm font-medium sm:max-w-sm"
-            />
-          </div>
-        </div>
-
-        {/* Billing email */}
-        <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-full bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0 mt-1 shadow-sm shadow-sky-500/10">
-            <Mail className="w-5 h-5" />
-          </div>
-          <div className="flex-1 space-y-1.5 min-w-0">
-            <Label className="text-foreground text-sm font-semibold">Billing email</Label>
-            <Input
-              type="email"
-              value={bEmail}
-              onChange={(e) => setBEmail(e.target.value)}
-              placeholder="billing@hostel.com"
-              className="bg-background/90 border-border focus:border-sky-500 focus:ring-sky-500/30 text-foreground rounded-xl h-11 px-3.5 text-sm font-medium sm:max-w-sm"
-            />
-          </div>
-        </div>
-
-        {/* Billing phone */}
-        <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0 mt-1 shadow-sm shadow-emerald-500/10">
-            <Phone className="w-5 h-5" />
-          </div>
-          <div className="flex-1 space-y-1.5 min-w-0">
-            <Label className="text-foreground text-sm font-semibold">Billing phone</Label>
-            <Input
-              value={bPhone}
-              onChange={(e) => setBPhone(e.target.value)}
-              placeholder="+91 9876543210"
-              className="bg-background/90 border-border focus:border-emerald-500 focus:ring-emerald-500/30 text-foreground rounded-xl h-11 px-3.5 text-sm font-medium sm:max-w-sm"
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="pt-2">
-        <Button
-          onClick={() => save.mutate()}
-          disabled={save.isPending}
-          className="w-full sm:w-auto bg-primary text-primary-foreground hover:bg-primary/90 dark:bg-linear-to-r dark:from-amber-500 dark:via-amber-500 dark:to-amber-600 dark:hover:from-amber-400 dark:hover:to-amber-500 dark:text-slate-950 font-bold h-11 px-6 rounded-xl shadow-lg shadow-primary/20 dark:shadow-amber-500/20 border border-primary/30 dark:border-amber-300/40 transition-all duration-200 hover:shadow-primary/30 dark:hover:shadow-amber-500/30 active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer"
-        >
-          {save.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin text-primary-foreground dark:text-slate-950" />
-          ) : (
-            <Save className="h-4 w-4 text-primary-foreground dark:text-slate-950 stroke-[2.5]" />
-          )}
-          <span>{save.isPending ? "Saving…" : "Save changes"}</span>
-        </Button>
-      </div>
-    </div>
+    </form>
   );
 }
 
-function formatInr(paise: number) {
-  return `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-}
+const SUBSCRIPTION_PILL: Record<string, { label: string; icon: LucideIcon; className: string }> = {
+  ACTIVE: { label: "Active", icon: CircleCheck, className: "bg-success/10 text-success" },
+  TRIAL: { label: "Trial", icon: Hourglass, className: "bg-info/10 text-info" },
+  PAST_DUE: { label: "Payment due", icon: AlertCircle, className: "bg-warning/10 text-warning" },
+  PAUSED: { label: "Paused", icon: PauseCircle, className: "bg-muted text-muted-foreground" },
+  CANCELLED: { label: "Cancelled", icon: Ban, className: "bg-destructive/10 text-destructive" },
+};
 
 function BillingTab({ tenantId }: { tenantId: string }) {
   const qc = useQueryClient();
@@ -547,16 +660,16 @@ function BillingTab({ tenantId }: { tenantId: string }) {
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (error) throw error;
+      if (error) throw new Error("We couldn't load your subscription.");
       return data;
     },
   });
 
-  if (subQ.isLoading) return <Skeleton className="h-48 w-full rounded-2xl" />;
+  if (subQ.isLoading) return <SettingsSkeleton />;
   if (subQ.isError) {
     return (
       <SettingsLoadError
-        message={getErrorMessage(subQ.error, "Could not load your subscription.")}
+        message={getErrorMessage(subQ.error, "We couldn't load your subscription.")}
         isRetrying={subQ.isFetching}
         onRetry={() => void subQ.refetch()}
       />
@@ -566,86 +679,86 @@ function BillingTab({ tenantId }: { tenantId: string }) {
   const sub = subQ.data;
   if (!sub) {
     return (
-      <div className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
+      <p className="rounded-2xl border border-dashed border-border/80 bg-card p-6 text-sm text-muted-foreground">
         No subscription found for your organization.
-      </div>
+      </p>
     );
   }
 
-  const plan = sub.plans as { name: string; price_paise: number; billing_interval: string } | null;
+  const plan = sub.plans;
   const effectivePrice = sub.custom_price_paise ?? plan?.price_paise ?? null;
   const isTrial = sub.status === "TRIAL";
   const endDate = relevantEndDate(sub);
+  const pill = SUBSCRIPTION_PILL[sub.status] ?? {
+    label: sub.status,
+    icon: Clock,
+    className: "bg-muted text-muted-foreground",
+  };
+  const PillIcon = pill.icon;
 
   return (
-    <div className="rounded-2xl border border-border/80 bg-card p-6 sm:p-8 space-y-6 shadow-2xl">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-700 dark:text-amber-400 shrink-0 shadow-sm shadow-amber-500/10">
-            <CreditCard className="w-6 h-6" />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold tracking-tight text-foreground">
-              {plan?.name ?? "Subscription Plan"}
-            </h2>
-            <p className="text-sm text-muted-foreground font-medium">
-              {effectivePrice != null && plan
-                ? `${formatInr(effectivePrice)} / ${plan.billing_interval?.toLowerCase()}`
-                : "—"}
-            </p>
-          </div>
-        </div>
-        <Badge
-          variant={sub.status === "ACTIVE" ? "default" : "secondary"}
-          className="text-xs font-semibold px-3 py-1 rounded-full uppercase tracking-wider"
+    <Card className="rounded-2xl border-border/80 shadow-card-ambient">
+      <CardHeader className="flex flex-col gap-3 space-y-0 pb-3 sm:flex-row sm:items-center sm:justify-between">
+        <ModuleCardTitle
+          icon={CreditCard}
+          title={plan?.name ?? "Subscription plan"}
+          description={
+            effectivePrice != null && plan
+              ? `${formatInr(effectivePrice)} per ${plan.billing_interval?.toLowerCase() ?? "period"}`
+              : "Your Hostylia plan"
+          }
+        />
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 self-start whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium sm:self-auto",
+            pill.className,
+          )}
         >
-          {sub.status}
-        </Badge>
-      </div>
-
-      <div className="border-b border-border/60" />
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="flex items-center gap-3 rounded-xl border border-border/60 bg-background/50 p-4">
-          <div className="w-9 h-9 rounded-full bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-            <Calendar className="w-4 h-4" />
+          <PillIcon className="h-3.5 w-3.5" aria-hidden="true" />
+          {pill.label}
+        </span>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex items-center gap-3 rounded-xl border border-border/80 p-4">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <CalendarDays className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-xs text-muted-foreground">Started</p>
+              <p className="text-sm font-semibold text-foreground">
+                {sub.starts_at ? formatIstDate(sub.starts_at) : "—"}
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">Started Date</p>
-            <p className="text-sm font-semibold text-foreground">
-              {sub.starts_at ? formatIstDate(sub.starts_at) : "—"}
-            </p>
+          <div className="flex items-center gap-3 rounded-xl border border-border/80 p-4">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-xs text-muted-foreground">
+                {isTrial ? "Trial ends" : "Period ends"}
+              </p>
+              <p className="text-sm font-semibold text-foreground">
+                {endDate ? formatIstDate(endDate) : "—"}
+              </p>
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 rounded-xl border border-border/60 bg-background/50 p-4">
-          <div className="w-9 h-9 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
-            <ShieldCheck className="w-4 h-4" />
+        {sub.status === "ACTIVE" ? (
+          <div className="flex justify-end border-t border-border/60 pt-4">
+            <Button
+              variant="outline"
+              onClick={() => setCancelOpen(true)}
+              className="h-10 gap-2 rounded-xl border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              <XCircle className="h-4 w-4" aria-hidden="true" />
+              Cancel subscription
+            </Button>
           </div>
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">
-              {isTrial ? "Trial ends" : "Period ends"}
-            </p>
-            <p className="text-sm font-semibold text-foreground">
-              {endDate ? formatIstDate(endDate) : "—"}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {sub.status === "ACTIVE" && (
-        <div className="pt-2">
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={() => setCancelOpen(true)}
-            className="rounded-xl px-4 py-2 text-xs font-semibold gap-2"
-          >
-            <XCircle className="h-4 w-4" />
-            Cancel subscription
-          </Button>
-        </div>
-      )}
+        ) : null}
+      </CardContent>
 
       <CancelSubscriptionDialog
         open={cancelOpen}
@@ -658,7 +771,7 @@ function BillingTab({ tenantId }: { tenantId: string }) {
           qc.invalidateQueries({ queryKey: ["admin-dashboard-plan-expiry", tenantId] });
         }}
       />
-    </div>
+    </Card>
   );
 }
 
@@ -713,70 +826,78 @@ function CancelSubscriptionDialog({
       onCancelled();
       onClose();
     },
-    onError: (e) => setError(getErrorMessage(e, "Could not cancel subscription")),
+    onError: (e) => setError(getErrorMessage(e, "Could not cancel the subscription")),
   });
 
   return (
     <Dialog
       open={open}
       onOpenChange={(o) => {
-        if (!o) {
+        if (!o && !cancel.isPending) {
           reset();
           onClose();
         }
       }}
     >
-      <DialogContent className="sm:max-w-md bg-card border-border rounded-2xl">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-foreground">Cancel subscription</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
+          <DialogTitle className="flex items-center gap-2">
+            <XCircle className="h-5 w-5 text-destructive" aria-hidden="true" />
+            Cancel subscription
+          </DialogTitle>
+          <DialogDescription>
             We're sorry to see you go. Your feedback helps us improve Hostylia.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
           <div className="space-y-2">
-            <Label className="text-foreground">Why are you cancelling your subscription?</Label>
-            <Select value={reason} onValueChange={(v) => setReason(v as CancellationReason)}>
-              <SelectTrigger className="bg-background border-border text-foreground rounded-xl">
+            <Label htmlFor="cancel-reason">Why are you cancelling your subscription?</Label>
+            <Select
+              value={reason}
+              onValueChange={(v) => {
+                const r = cancellationReasonSchema.safeParse(v);
+                if (r.success) setReason(r.data);
+              }}
+            >
+              <SelectTrigger id="cancel-reason" className="rounded-xl">
                 <SelectValue placeholder="Select a reason" />
               </SelectTrigger>
-              <SelectContent className="bg-card border-border text-foreground">
-                {(Object.keys(CANCELLATION_REASON_LABELS) as CancellationReason[]).map((r) => (
+              <SelectContent>
+                {cancellationReasonSchema.options.map((r) => (
                   <SelectItem key={r} value={r}>
                     {CANCELLATION_REASON_LABELS[r]}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            {reason === "OTHER" && (
+            {reason === "OTHER" ? (
               <Input
+                aria-label="Your reason"
                 placeholder="Tell us more"
                 value={reasonOther}
                 onChange={(e) => setReasonOther(e.target.value)}
-                className="bg-background border-border text-foreground rounded-xl mt-2"
+                className="mt-2 rounded-xl"
               />
-            )}
+            ) : null}
           </div>
 
           <div className="space-y-2">
-            <Label className="text-foreground">
-              Would you like to continue using Hostylia in the future?
-            </Label>
+            <Label>Would you like to continue using Hostylia in the future?</Label>
             <RadioGroup
               value={continueInFuture}
-              onValueChange={(v) => setContinueInFuture(v as "yes" | "no")}
+              onValueChange={(v) => setContinueInFuture(v === "yes" ? "yes" : "no")}
               className="flex gap-4"
             >
               <div className="flex items-center gap-2">
                 <RadioGroupItem value="yes" id="continue-yes" />
-                <Label htmlFor="continue-yes" className="font-normal text-foreground">
+                <Label htmlFor="continue-yes" className="font-normal">
                   Yes
                 </Label>
               </div>
               <div className="flex items-center gap-2">
                 <RadioGroupItem value="no" id="continue-no" />
-                <Label htmlFor="continue-no" className="font-normal text-foreground">
+                <Label htmlFor="continue-no" className="font-normal">
                   No
                 </Label>
               </div>
@@ -784,42 +905,39 @@ function CancelSubscriptionDialog({
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="cancel-feedback" className="text-foreground">
-              Additional feedback (optional)
-            </Label>
+            <Label htmlFor="cancel-feedback">Additional feedback (optional)</Label>
             <Textarea
               id="cancel-feedback"
               value={feedback}
               onChange={(e) => setFeedback(e.target.value)}
               rows={3}
-              className="bg-background border-border text-foreground rounded-xl"
+              className="rounded-xl"
             />
           </div>
 
-          {error && <p className="text-xs text-destructive">{error}</p>}
+          {error ? <p className="text-xs font-medium text-destructive">{error}</p> : null}
         </div>
 
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter className="gap-2">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
+            disabled={cancel.isPending}
             onClick={() => {
               reset();
               onClose();
             }}
-            className="rounded-xl"
           >
-            Cancel
+            Keep my plan
           </Button>
           <Button
             type="button"
             variant="destructive"
             disabled={cancel.isPending}
             onClick={() => cancel.mutate()}
-            className="rounded-xl"
           >
             {cancel.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            Confirm Cancellation
+            Confirm cancellation
           </Button>
         </DialogFooter>
       </DialogContent>

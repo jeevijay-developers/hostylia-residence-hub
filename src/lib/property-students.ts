@@ -397,7 +397,9 @@ export function useStudentActivity(propertyId: string, limit = 5) {
           .is("deleted_at", null)
           .not("verified_at", "is", null)
           .order("verified_at", { ascending: false })
-          .limit(limit),
+          // A student has several KYC documents and events are one per student,
+          // so over-fetch (bounded) to still find `limit` distinct students.
+          .limit(Math.max(limit * 10, 50)),
       ]);
       if (added.error || allotted.error || notices.error || closed.error) {
         throw new Error("We couldn't load student activity. Please try again.");
@@ -454,7 +456,9 @@ export function useStudentActivity(propertyId: string, limit = 5) {
         const seen = new Set<string>();
         for (const d of docs) {
           const o = byId.get(d.owner_id);
-          // One "KYC approved" per student, at their latest verification.
+          // One "KYC approved" per student, at their latest verification,
+          // for at most `limit` students.
+          if (seen.size >= limit) break;
           if (!o || !d.verified_at || seen.has(o.id)) continue;
           seen.add(o.id);
           events.push({
@@ -487,6 +491,10 @@ export function invalidateStudentsTab(qc: QueryClient, propertyId: string) {
     ["move-out-notices"],
     ["allocation-beds"],
     ["rooms-beds"],
+    ["property-finance", propertyId],
+    ["student-invoices"],
+    ["student-allocations"],
+    ["allocation-eligible-students"],
   ];
   return Promise.all(keys.map((queryKey) => qc.invalidateQueries({ queryKey })));
 }

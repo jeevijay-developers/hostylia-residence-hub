@@ -11,8 +11,10 @@ export interface ResolvedRole {
 }
 
 async function fetchResolvedRole(): Promise<ResolvedRole> {
-  const { data: userData } = await supabase.auth.getUser();
-  const user = userData.user;
+  // The stored session, not getUser(): no Auth-server round-trip before the first screen. The
+  // role checks below are database reads, so RLS / the RPCs still decide what comes back.
+  const { data: sessionData } = await supabase.auth.getSession();
+  const user = sessionData.session?.user;
   if (!user) return { role: null, tenantId: null, userId: null };
 
   // Platform super admin — platform_role_assignments has no client-readable

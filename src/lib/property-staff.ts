@@ -263,7 +263,7 @@ export function phoneForInput(phone: string | null) {
 // ---------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------
-export const STAFF_PAGE = 8;
+export const STAFF_PAGE = 10;
 /** PostgREST's default max_rows — larger reads must page in chunks of this size. */
 const ATTENDANCE_PAGE = 1000;
 
@@ -287,6 +287,14 @@ export type StaffFilter = {
   status: StaffStatus | "ALL";
 };
 
+/** Columns the directory can be sorted by. */
+export type StaffSortKey = "name" | "role" | "joined";
+export interface StaffSort {
+  key: StaffSortKey;
+  dir: "asc" | "desc";
+}
+export const DEFAULT_STAFF_SORT: StaffSort = { key: "name", dir: "asc" };
+
 /** PostgREST's or() treats , ( ) as separators — keep them out of the search term. */
 const cleanTerm = (q: string) => q.replace(/[,()*%\\]/g, " ").trim();
 
@@ -306,14 +314,19 @@ export function effectiveStaffStatus(
 }
 
 /**
- * One page (8) of the roster, filtered and searched in the database.
+ * One page of the roster, filtered, searched and sorted in the database.
  * `leaveToday` = ids of staff with an On leave mark today, so the status filter
  * matches {@link effectiveStaffStatus}; `null` while still unknown (query waits).
  */
 export function useStaffDirectory(
   propertyId: string,
-  opts: StaffFilter & { page: number; leaveToday: readonly string[] | null },
+  opts: StaffFilter & {
+    page: number;
+    leaveToday: readonly string[] | null;
+    sort?: StaffSort;
+  },
 ) {
+  const sort = opts.sort ?? DEFAULT_STAFF_SORT;
   const leaveIds = opts.leaveToday ?? [];
   // Only the status filters that depend on today's leave need the ids in the key.
   const leaveKey = opts.status === "ACTIVE" || opts.status === "ON_LEAVE" ? leaveIds.join(",") : "";
@@ -327,6 +340,8 @@ export function useStaffDirectory(
       opts.status,
       leaveKey,
       opts.page,
+      sort.key,
+      sort.dir,
     ],
     enabled: opts.leaveToday !== null,
     placeholderData: keepPreviousData,
@@ -337,8 +352,16 @@ export function useStaffDirectory(
         .select(ROSTER_COLUMNS, { count: "exact" })
         .eq("property_id", propertyId)
         .is("deleted_at", null)
-        .order("full_name", { ascending: true })
         .range(from, from + STAFF_PAGE - 1);
+      const ascending = sort.dir === "asc";
+      // Staff with no joining date always sort last; the name keeps the order stable.
+      if (sort.key === "role") query = query.order("designation", { ascending });
+      else if (sort.key === "joined") {
+        query = query.order("joined_on", { ascending, nullsFirst: false });
+      }
+      query = query
+        .order("full_name", { ascending: sort.key === "name" ? ascending : true })
+        .order("id");
       if (opts.designation !== "ALL") query = query.eq("designation", opts.designation);
       const onLeaveIds = `(${leaveIds.join(",")})`;
       if (opts.status === "INACTIVE") {
@@ -537,32 +560,121 @@ export function useStaffLeaves(propertyId: string, today: string, enabled: boole
   });
 }
 
-/** This month's (1st → today) attendance counts per staff member, for the CSV report. */
-export async function fetchMonthAttendance(propertyId: string, today: string) {
-  const counts = new Map<string, { present: number; absent: number; leave: number }>();
-  // PostgREST caps every response at max_rows (1000), so page through the month
-  // in a stable order until a short page signals the end.
-  for (let from = 0; ; from += ATTENDANCE_PAGE) {
-    const { data, error } = await supabase
+export interface StaffAttendanceRow {
+  staff_id: string;
+  attendance_date: string;
+  status: StaffAttendanceStatus;
+  note: string | null;
+}
+
+/**
+ * Every attendance mark of the property between two dates (inclusive), optionally for one
+ * person. PostgREST caps each response at max_rows (1000), so this pages in a stable order
+ * until a short page signals the end.
+ */
+async function fetchAttendanceRows(
+  propertyId: string,
+  from: string,
+  to: string,
+  staffId?: string,
+): Promise<StaffAttendanceRow[]> {
+  const out: StaffAttendanceRow[] = [];
+  for (let offset = 0; ; offset += ATTENDANCE_PAGE) {
+    let query = supabase
       .from("property_staff_attendance")
-      .select("staff_id, status")
+      .select("staff_id, attendance_date, status, note")
       .eq("property_id", propertyId)
-      .gte("attendance_date", monthStart(today))
-      .lte("attendance_date", today)
+      .gte("attendance_date", from)
+      .lte("attendance_date", to)
+      .order("attendance_date", { ascending: true })
       .order("id", { ascending: true })
-      .range(from, from + ATTENDANCE_PAGE - 1);
-    if (error) throw writeError(error, "We couldn't load this month's attendance.");
+      .range(offset, offset + ATTENDANCE_PAGE - 1);
+    if (staffId) query = query.eq("staff_id", staffId);
+    const { data, error } = await query;
+    if (error) throw new Error("We couldn't load staff attendance. Please try again.");
     const rows = data ?? [];
     for (const r of rows) {
-      const c = counts.get(r.staff_id) ?? { present: 0, absent: 0, leave: 0 };
-      if (r.status === "PRESENT") c.present += 1;
-      else if (r.status === "ABSENT") c.absent += 1;
-      else if (r.status === "ON_LEAVE") c.leave += 1;
-      counts.set(r.staff_id, c);
+      const parsed = staffAttendanceMarkSchema.shape.status.safeParse(r.status);
+      if (parsed.success) out.push({ ...r, status: parsed.data });
     }
     if (rows.length < ATTENDANCE_PAGE) break;
   }
+  return out;
+}
+
+export interface StaffAttendanceCounts {
+  present: number;
+  absent: number;
+  leave: number;
+}
+
+/** Present / absent / on-leave days per staff member between two dates (inclusive). */
+export async function fetchAttendanceCounts(propertyId: string, from: string, to: string) {
+  const counts = new Map<string, StaffAttendanceCounts>();
+  for (const r of await fetchAttendanceRows(propertyId, from, to)) {
+    const c = counts.get(r.staff_id) ?? { present: 0, absent: 0, leave: 0 };
+    if (r.status === "PRESENT") c.present += 1;
+    else if (r.status === "ABSENT") c.absent += 1;
+    else c.leave += 1;
+    counts.set(r.staff_id, c);
+  }
   return counts;
+}
+
+/** This month's (1st → today) attendance counts per staff member, for the CSV report. */
+export function fetchMonthAttendance(propertyId: string, today: string) {
+  return fetchAttendanceCounts(propertyId, monthStart(today), today);
+}
+
+/** Last day of the month of `iso` ("2026-02-10" → "2026-02-28"). */
+export function monthEnd(iso: string) {
+  const [y, m] = iso.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${iso.slice(0, 7)}-${String(last).padStart(2, "0")}`;
+}
+
+/**
+ * Attendance counts per staff member for one calendar month ("YYYY-MM"), counted up to
+ * `today` (never into the future). Feeds the Attendance register.
+ */
+export function useStaffMonthAttendance(propertyId: string, month: string, today: string) {
+  const from = `${month}-01`;
+  const end = monthEnd(from);
+  const to = end < today ? end : today;
+  return useQuery({
+    queryKey: ["property-staff", propertyId, "month-attendance", month, to],
+    enabled: from <= today,
+    queryFn: () => fetchAttendanceCounts(propertyId, from, to),
+  });
+}
+
+/** One day's marks (any past day or today), by staff id — for marking / correcting attendance. */
+export function useStaffAttendanceForDate(propertyId: string, date: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["property-staff", propertyId, "attendance-day", date],
+    enabled: enabled && DATE_RE.test(date),
+    queryFn: async () => {
+      const marks = new Map<string, StaffAttendanceStatus>();
+      for (const r of await fetchAttendanceRows(propertyId, date, date)) {
+        marks.set(r.staff_id, r.status);
+      }
+      return marks;
+    },
+  });
+}
+
+/** One staff member's marks between two dates (their details panel). */
+export function useStaffMemberAttendance(
+  propertyId: string,
+  staffId: string | null,
+  from: string,
+  to: string,
+) {
+  return useQuery({
+    queryKey: ["property-staff", propertyId, "member-attendance", staffId, from, to],
+    enabled: !!staffId,
+    queryFn: () => fetchAttendanceRows(propertyId, from, to, staffId ?? undefined),
+  });
 }
 
 // ---------------------------------------------------------------------------

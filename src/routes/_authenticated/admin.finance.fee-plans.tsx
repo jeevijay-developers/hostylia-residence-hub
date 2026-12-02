@@ -1,8 +1,9 @@
-﻿import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { FeePlansPanel } from "@/components/finance/FeePlansPanel";
 import { usePropertyStore } from "@/stores/property-store";
 
 export const Route = createFileRoute("/_authenticated/admin/finance/fee-plans")({
+  head: () => ({ meta: [{ title: "Fee Templates — Hostylia" }] }),
   component: FeePlansPage,
 });
 
@@ -15,9 +16,5 @@ function FeePlansPage() {
       </p>
     );
 
-  return (
-    <div className="space-y-6">
-      <FeePlansPanel propertyId={propertyId} backFallbackTo="/admin/finance" />
-    </div>
-  );
+  return <FeePlansPanel key={propertyId} propertyId={propertyId} />;
 }

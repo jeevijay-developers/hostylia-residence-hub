@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { CalendarClock, Clock, Send } from "lucide-react";
+import { CalendarClock, Clock, Lock, Send } from "lucide-react";
 import { toast } from "sonner";
 
 import { CHANNEL_META } from "@/components/hostel/notices/notice-meta";
@@ -118,6 +118,7 @@ export function BroadcastChannelsCard({
   isError,
   onRetry,
   availabilityQ,
+  canEdit = true,
 }: {
   propertyId: string;
   defaults: NoticeChannelKey[] | undefined;
@@ -125,6 +126,8 @@ export function BroadcastChannelsCard({
   isError: boolean;
   onRetry: () => void;
   availabilityQ: ReturnType<typeof useNoticeChannelAvailability>;
+  /** false: shown read-only (setNoticeDefaultChannels is Hostel-Admin-only). */
+  canEdit?: boolean;
 }) {
   const qc = useQueryClient();
   const saveFn = useServerFn(setNoticeDefaultChannels);
@@ -149,6 +152,12 @@ export function BroadcastChannelsCard({
         <p className="text-xs text-muted-foreground">
           Pre-selected for every new notice. You can still change them per notice.
         </p>
+        {!canEdit ? (
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+            Only a Hostel Admin can change these defaults.
+          </p>
+        ) : null}
       </CardHeader>
       <CardContent>
         {isLoading ? (
@@ -190,7 +199,7 @@ export function BroadcastChannelsCard({
                   <Switch
                     id={id}
                     checked={checked}
-                    disabled={alwaysOn || !enabled || save.isPending}
+                    disabled={!canEdit || alwaysOn || !enabled || save.isPending}
                     onCheckedChange={(on) =>
                       save.mutate(
                         NOTICE_CHANNELS.filter((x) => (x === c ? on : defaults.includes(x))),

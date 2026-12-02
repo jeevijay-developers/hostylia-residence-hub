@@ -22,8 +22,16 @@ import { provisionStudentPortalAccount } from "@/lib/student.functions";
 import type { AdmitResult } from "@/lib/student-admit.server";
 
 type Client = SupabaseClient<Database>;
+type DbError = { message: string; code?: string };
 
-const OPEN_INVOICE_STATUSES = ["ISSUED", "PARTIALLY_PAID", "OVERDUE", "PARTIALLY_REFUNDED"];
+/** Invoices that still count as owed (dues total, open-invoices list). */
+const OWED_INVOICE_STATUSES = ["ISSUED", "PARTIALLY_PAID", "OVERDUE", "PARTIALLY_REFUNDED"];
+/** Mirrors record_manual_payment's status guard: only these accept an offline payment. */
+const PAYABLE_INVOICE_STATUSES: ReadonlySet<string> = new Set([
+  "ISSUED",
+  "PARTIALLY_PAID",
+  "OVERDUE",
+]);
 const MAX_OPEN_INVOICES = 20;
 
 function errorMessage(e: unknown, fallback: string): string {
@@ -96,7 +104,8 @@ export const admitStudent = createServerFn({ method: "POST" })
 
     let portalWarning: string | undefined;
     const email = (data.email ?? "").trim();
-    if (email) {
+    // A replay is the earlier admission: its request already sent the portal invite.
+    if (email && !result.replayed) {
       const portal = await provisionStudentPortalAccount(supabase, userId, {
         id: result.student_id,
         tenant_id: data.tenant_id,
@@ -126,29 +135,38 @@ async function savePrimaryGuardian(
   link: PrimaryGuardianLink | null,
   next: GuardianValues & { relationship: string },
 ): Promise<void> {
-  const { classifyStudentDbError } = await import("@/lib/student-admit.server");
+  const { classifyStudentDbError, GUARDIAN_WRITE_DENIED_MESSAGE } =
+    await import("@/lib/student-admit.server");
   const fail = (e: { message: string; code?: string }) => {
     throw new Error(classifyStudentDbError(e).message);
+  };
+  // An UPDATE filtered out by RLS returns no error and no rows: treat that as a refusal, never
+  // as success (otherwise the save and its audit claim a change that never happened).
+  const requireRows = (res: { data: { id: string }[] | null; error: DbError | null }) => {
+    if (res.error) fail(res.error);
+    if (!res.data?.length) throw new Error(GUARDIAN_WRITE_DENIED_MESSAGE);
   };
 
   if (link?.guardian) {
     const g = link.guardian;
     if (g.full_name !== next.full_name || g.phone !== next.phone || g.email !== next.email) {
-      const { data, error } = await supabase
-        .from("guardians")
-        .update({ full_name: next.full_name, phone: next.phone, email: next.email })
-        .eq("id", g.id)
-        .eq("tenant_id", tenantId)
-        .select("id");
-      if (error) fail(error);
-      if (!data?.length) throw new Error("You don't have permission to edit this guardian");
+      requireRows(
+        await supabase
+          .from("guardians")
+          .update({ full_name: next.full_name, phone: next.phone, email: next.email })
+          .eq("id", g.id)
+          .eq("tenant_id", tenantId)
+          .select("id"),
+      );
     }
     if (link.relationship !== next.relationship) {
-      const { error } = await supabase
-        .from("student_guardians")
-        .update({ relationship: next.relationship })
-        .eq("id", link.linkId);
-      if (error) fail(error);
+      requireRows(
+        await supabase
+          .from("student_guardians")
+          .update({ relationship: next.relationship })
+          .eq("id", link.linkId)
+          .select("id"),
+      );
     }
     return;
   }
@@ -169,11 +187,13 @@ async function savePrimaryGuardian(
     guardianId = found.id;
     // A shared guardian is never overwritten; only a missing email is filled in.
     if (!found.email && next.email) {
-      const { error } = await supabase
-        .from("guardians")
-        .update({ email: next.email })
-        .eq("id", found.id);
-      if (error) fail(error);
+      requireRows(
+        await supabase
+          .from("guardians")
+          .update({ email: next.email })
+          .eq("id", found.id)
+          .select("id"),
+      );
     }
   } else {
     const { data: created, error } = await supabase
@@ -204,15 +224,38 @@ async function savePrimaryGuardian(
     is_emergency_contact: true,
     unlinked_at: null,
   };
-  const { error: saveErr } = existingLink
-    ? await supabase.from("student_guardians").update(linkValues).eq("id", existingLink.id)
-    : await supabase.from("student_guardians").insert({
-        ...linkValues,
-        tenant_id: tenantId,
-        student_id: studentId,
-        guardian_id: guardianId,
-      });
-  if (saveErr) fail(saveErr);
+  requireRows(
+    existingLink
+      ? await supabase
+          .from("student_guardians")
+          .update(linkValues)
+          .eq("id", existingLink.id)
+          .select("id")
+      : await supabase
+          .from("student_guardians")
+          .insert({
+            ...linkValues,
+            tenant_id: tenantId,
+            student_id: studentId,
+            guardian_id: guardianId,
+          })
+          .select("id"),
+  );
+}
+
+/** True when saving `next` would write guardians / student_guardians at all. */
+function guardianWillChange(
+  link: PrimaryGuardianLink | null,
+  next: GuardianValues & { relationship: string },
+): boolean {
+  const g = link?.guardian;
+  if (!link || !g) return true; // a primary guardian gets linked
+  return (
+    g.full_name !== next.full_name ||
+    g.phone !== next.phone ||
+    g.email !== next.email ||
+    link.relationship !== next.relationship
+  );
 }
 
 export const updateStudentDetails = createServerFn({ method: "POST" })
@@ -250,14 +293,6 @@ export const updateStudentDetails = createServerFn({ method: "POST" })
       academic_year: data.academic_year?.trim() || null,
     };
 
-    const { data: updated, error: updErr } = await supabase
-      .from("students")
-      .update(after)
-      .eq("id", student.id)
-      .select("id");
-    if (updErr) throw new Error(admit.classifyStudentDbError(updErr).message);
-    if (!updated?.length) throw new Error("You don't have permission to edit this student");
-
     const guardianBefore = link?.guardian
       ? {
           full_name: link.guardian.full_name,
@@ -272,6 +307,37 @@ export const updateStudentDetails = createServerFn({ method: "POST" })
       email: data.guardian_email?.trim() || null,
       relationship: data.guardian_relationship.trim(),
     };
+    const guardianChanged = guardianWillChange(link, guardianAfter);
+    // students_edit alone can't write guardians (RLS: super admin / HOSTEL_ADMIN / WARDEN), so
+    // refuse up front instead of saving the student row and then failing on the guardian.
+    if (guardianChanged) {
+      await admit.assertCanWriteGuardians(supabase, userId, student.tenant_id);
+    }
+
+    const { data: updated, error: updErr } = await supabase
+      .from("students")
+      .update(after)
+      .eq("id", student.id)
+      .select("id");
+    if (updErr) throw new Error(admit.classifyStudentDbError(updErr).message);
+    if (!updated?.length) throw new Error("You don't have permission to edit this student");
+
+    // Audited as soon as it is committed, so a later guardian failure can't leave it unrecorded.
+    await admit.writeStudentAudit([
+      {
+        tenant_id: student.tenant_id,
+        property_id: student.property_id,
+        actor_user_id: userId,
+        action: "STUDENT_PROFILE_UPDATED",
+        entity_type: "students",
+        entity_id: student.id,
+        before_data: before,
+        after_data: after,
+      },
+    ]);
+
+    if (!guardianChanged) return { ok: true as const };
+
     try {
       await savePrimaryGuardian(supabase, student.tenant_id, student.id, link, guardianAfter);
     } catch (e) {
@@ -285,11 +351,11 @@ export const updateStudentDetails = createServerFn({ method: "POST" })
         tenant_id: student.tenant_id,
         property_id: student.property_id,
         actor_user_id: userId,
-        action: "STUDENT_PROFILE_UPDATED",
+        action: "STUDENT_GUARDIAN_UPDATED",
         entity_type: "students",
         entity_id: student.id,
-        before_data: { ...before, guardian: guardianBefore },
-        after_data: { ...after, guardian: guardianAfter },
+        before_data: { guardian: guardianBefore },
+        after_data: { guardian: guardianAfter },
       },
     ]);
     return { ok: true as const };
@@ -319,6 +385,8 @@ export const addStudentCharge = createServerFn({ method: "POST" })
       p_payment_mode: payment?.mode ?? null,
       p_payment_reference: payment?.reference?.trim() || null,
       p_cheque_date: payment?.cheque_date || null,
+      // Same id on a retry -> the DB returns the invoice (and payment) it already created.
+      p_request_id: data.request_id,
     });
     if (error) throw new Error(admit.classifyStudentDbError(error).message);
     const parsed = admit.chargeRpcResultSchema.safeParse(raw);
@@ -329,6 +397,18 @@ export const addStudentCharge = createServerFn({ method: "POST" })
       );
     }
     const result = parsed.data;
+    const replayed = await admit.isReplayedCharge(result.replayed, result.invoice_id);
+    if (replayed) {
+      // The earlier request already generated the receipt and wrote the audit trail.
+      return {
+        invoice_id: result.invoice_id,
+        invoice_number: result.invoice_number,
+        payment_id: result.payment_id,
+        payment_number: result.payment_number,
+        replayed: true as boolean,
+        receiptWarning: undefined as string | undefined,
+      };
+    }
 
     const receiptWarning = result.payment_id
       ? await admit.generateReceiptBestEffort(supabase, result.payment_id)
@@ -363,6 +443,7 @@ export const addStudentCharge = createServerFn({ method: "POST" })
       invoice_number: result.invoice_number,
       payment_id: result.payment_id,
       payment_number: result.payment_number,
+      replayed: false as boolean,
       receiptWarning,
     };
   });
@@ -424,7 +505,7 @@ export interface StudentEditSnapshot {
     start_date: string;
     requested_move_out_date: string | null;
   } | null;
-  /** Unpaid invoices, newest first (at most 20). */
+  /** Owed invoices (balance > 0), newest first (at most 20). */
   openInvoices: {
     id: string;
     invoice_number: string;
@@ -433,6 +514,13 @@ export interface StudentEditSnapshot {
     balance_paise: number;
     total_paise: number;
     notes: string | null;
+    /**
+     * record_manual_payment accepts a payment against it (ISSUED / PARTIALLY_PAID / OVERDUE).
+     * A PARTIALLY_REFUNDED balance is owed but has to be settled from Finance.
+     */
+    is_payable: boolean;
+    /** One-off / opening-dues invoice (no fee plan): paying it never activates a stay. */
+    is_one_off: boolean;
   }[];
   /** Total outstanding across ALL open invoices. */
   duesPaise: number;
@@ -476,9 +564,11 @@ export const getStudentForEdit = createServerFn({ method: "POST" })
         .maybeSingle(),
       supabase
         .from("invoices")
-        .select("id, invoice_number, due_date, status, balance_paise, total_paise, notes")
+        .select(
+          "id, invoice_number, due_date, status, balance_paise, total_paise, notes, fee_plan_id",
+        )
         .eq("student_id", s.id)
-        .in("status", OPEN_INVOICE_STATUSES)
+        .in("status", OWED_INVOICE_STATUSES)
         .gt("balance_paise", 0)
         .is("deleted_at", null)
         .order("issue_date", { ascending: false })
@@ -488,7 +578,7 @@ export const getStudentForEdit = createServerFn({ method: "POST" })
         .from("invoices")
         .select("balance_paise")
         .eq("student_id", s.id)
-        .in("status", OPEN_INVOICE_STATUSES)
+        .in("status", OWED_INVOICE_STATUSES)
         .gt("balance_paise", 0)
         .is("deleted_at", null),
     ]);
@@ -530,7 +620,11 @@ export const getStudentForEdit = createServerFn({ method: "POST" })
             requested_move_out_date: alloc.requested_move_out_date,
           }
         : null,
-      openInvoices: invoicesRes.data ?? [],
+      openInvoices: (invoicesRes.data ?? []).map(({ fee_plan_id, ...inv }) => ({
+        ...inv,
+        is_payable: PAYABLE_INVOICE_STATUSES.has(inv.status),
+        is_one_off: fee_plan_id === null,
+      })),
       duesPaise: (duesRes.data ?? []).reduce((sum, i) => sum + i.balance_paise, 0),
     };
   });

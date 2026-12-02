@@ -1,20 +1,29 @@
 import { useQuery } from "@tanstack/react-query";
-import { Download, FlaskConical, ReceiptText } from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Download,
+  FileDown,
+  FlaskConical,
+  Loader2,
+  ReceiptIndianRupee,
+  ReceiptText,
+} from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
-import {
-  formatInr,
-  INVOICE_STATUS_TONE,
-  PAYMENT_STATUS_LABEL,
-  PAYMENT_STATUS_TONE,
-  sumReceivedPaise,
-  type InvoiceStatus,
-  type PaymentStatus,
-} from "@/lib/finance";
-import { useReceiptDownload } from "@/components/finance/PaymentHistoryPanel";
+import { formatInr, sumReceivedPaise } from "@/lib/finance";
+import { fullDate, humanize } from "@/lib/property-finance";
+import { InvoiceStatusPill, PaymentStatusPill } from "@/components/finance/FinanceStatusPills";
+import { billingPeriodLabel } from "@/lib/invoice-display";
+import { useInvoicePdfDownload, useReceiptDownload } from "@/lib/finance-downloads";
+import { isInvoicePayable } from "@/lib/invoice-display";
 
 /**
  * Read-only invoice detail — shared by Accountant (and reusable by Admin
@@ -24,9 +33,12 @@ import { useReceiptDownload } from "@/components/finance/PaymentHistoryPanel";
 export function InvoiceDetailDialog({
   invoiceId,
   onOpenChange,
+  onRecordPayment,
 }: {
   invoiceId: string;
   onOpenChange: (open: boolean) => void;
+  /** Offered while the invoice still has a payable balance (caller may record payments). */
+  onRecordPayment?: () => void;
 }) {
   const invoiceQ = useQuery({
     queryKey: ["invoice-detail", invoiceId],
@@ -34,7 +46,7 @@ export function InvoiceDetailDialog({
       const { data, error } = await supabase
         .from("invoices")
         .select(
-          "id, invoice_number, issue_date, due_date, status, subtotal_paise, discount_paise, tax_paise, late_fee_paise, total_paise, paid_paise, refunded_paise, balance_paise, gst_invoice, seller_gstin_snapshot, buyer_gstin_snapshot, notes, students(full_name)",
+          "id, invoice_number, issue_date, due_date, billing_period_start, billing_period_end, status, subtotal_paise, discount_paise, tax_paise, late_fee_paise, total_paise, paid_paise, refunded_paise, balance_paise, gst_invoice, seller_gstin_snapshot, buyer_gstin_snapshot, notes, void_reason, students(full_name), fee_plans(name)",
         )
         .eq("id", invoiceId)
         .single();
@@ -58,18 +70,22 @@ export function InvoiceDetailDialog({
 
   const inv = invoiceQ.data;
   const { downloadingId, download } = useReceiptDownload();
+  const invoicePdf = useInvoicePdfDownload();
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <div className="flex items-center gap-3">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-neutral-accent/15 text-neutral-accent shadow-tone-glow">
-              <ReceiptText className="h-5 w-5" />
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+              <ReceiptText className="h-5 w-5" aria-hidden="true" />
             </span>
-            <DialogTitle className="font-mono text-base">
-              {inv?.invoice_number ?? "Invoice"}
-            </DialogTitle>
+            <div className="min-w-0">
+              <DialogTitle className="font-mono text-base">
+                {inv?.invoice_number ?? "Invoice"}
+              </DialogTitle>
+              <DialogDescription>Invoice details and payments received</DialogDescription>
+            </div>
           </div>
         </DialogHeader>
 
@@ -77,16 +93,21 @@ export function InvoiceDetailDialog({
 
         {inv && (
           <div className="space-y-4 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">{inv.students?.full_name ?? "—"}</span>
-              <Badge className={INVOICE_STATUS_TONE[inv.status as InvoiceStatus] ?? ""}>
-                {inv.status}
-              </Badge>
+            <div className="flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate font-medium text-foreground">
+                {inv.students?.full_name ?? "—"}
+              </span>
+              <InvoiceStatusPill status={inv.status} />
             </div>
 
-            <div className="grid grid-cols-2 gap-2 rounded-xl border border-border/80 bg-muted/20 p-3">
-              <Row label="Issue date" value={inv.issue_date} />
-              <Row label="Due date" value={inv.due_date} />
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-xl border border-border/80 bg-muted/20 p-3">
+              <Row
+                label="Billing period"
+                value={billingPeriodLabel(inv.billing_period_start, inv.billing_period_end)}
+              />
+              <Row label="Fee plan" value={inv.fee_plans?.name ?? "One-off charge"} />
+              <Row label="Issue date" value={fullDate(inv.issue_date)} />
+              <Row label="Due date" value={fullDate(inv.due_date)} />
               <Row label="Subtotal" value={formatInr(inv.subtotal_paise)} />
               <Row label="Discount" value={formatInr(inv.discount_paise)} />
               <Row label="Tax" value={formatInr(inv.tax_paise)} />
@@ -110,6 +131,11 @@ export function InvoiceDetailDialog({
             )}
 
             {inv.notes && <p className="text-xs text-muted-foreground">Notes: {inv.notes}</p>}
+            {inv.status === "VOID" && inv.void_reason && (
+              <p className="rounded-xl border border-border/80 bg-muted/30 p-2.5 text-xs text-muted-foreground">
+                Voided: {inv.void_reason}
+              </p>
+            )}
 
             <div className="space-y-2">
               <p className="text-xs font-semibold text-muted-foreground">Payment history</p>
@@ -124,8 +150,8 @@ export function InvoiceDetailDialog({
                     className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/10 p-2.5 text-xs"
                   >
                     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      {p.payment_number} · {p.mode}
-                      {p.paid_at && ` · ${new Date(p.paid_at).toLocaleDateString()}`}
+                      {p.payment_number} · {humanize(p.mode)}
+                      {p.paid_at && ` · ${fullDate(p.paid_at)}`}
                       {p.provider === "simulated" && (
                         <Badge variant="warning" className="gap-1 text-[10px]">
                           <FlaskConical className="h-3 w-3" /> SIMULATED
@@ -133,24 +159,25 @@ export function InvoiceDetailDialog({
                       )}
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
-                      <Badge
-                        className={PAYMENT_STATUS_TONE[p.status as PaymentStatus] ?? "bg-muted"}
-                      >
-                        {PAYMENT_STATUS_LABEL[p.status as PaymentStatus] ?? p.status}
-                      </Badge>
+                      <PaymentStatusPill status={p.status} />
                       <span className="font-semibold text-foreground">
                         {formatInr(p.amount_paise)}
                       </span>
-                      {p.status === "CAPTURED" && (
+                      {["CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"].includes(p.status) && (
                         <Button
                           size="icon"
                           variant="ghost"
                           className="h-6 w-6"
-                          title="Download receipt"
+                          title="Download receipt (PDF)"
+                          aria-label={`Download receipt ${p.payment_number}`}
                           disabled={downloadingId === p.id}
-                          onClick={() => download.mutate(p.id)}
+                          onClick={() => void download(p.id)}
                         >
-                          <Download className="h-3.5 w-3.5" />
+                          {downloadingId === p.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5" />
+                          )}
                         </Button>
                       )}
                     </span>
@@ -164,6 +191,27 @@ export function InvoiceDetailDialog({
                   </span>
                 </div>
               )}
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 border-t border-border/80 pt-4 sm:flex-row sm:justify-end">
+              <Button
+                variant="outline"
+                className="rounded-xl"
+                disabled={invoicePdf.downloadingId === inv.id}
+                onClick={() => void invoicePdf.download(inv.id)}
+              >
+                {invoicePdf.downloadingId === inv.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FileDown className="h-4 w-4" aria-hidden="true" />
+                )}
+                Download invoice (PDF)
+              </Button>
+              {onRecordPayment && isInvoicePayable(inv) ? (
+                <Button className="rounded-xl" onClick={onRecordPayment}>
+                  <ReceiptIndianRupee className="h-4 w-4" aria-hidden="true" /> Record payment
+                </Button>
+              ) : null}
             </div>
           </div>
         )}

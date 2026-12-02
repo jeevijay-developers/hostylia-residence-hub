@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
-  ChevronLeft,
-  ChevronRight,
+  Eye,
   LayoutGrid,
   List,
   Megaphone,
+  MoreHorizontal,
   MoreVertical,
   Pencil,
   Search,
@@ -17,17 +17,21 @@ import {
   AudienceCell,
   CategoryChip,
   CategoryIconTile,
+  NoticeExpiry,
+  NoticePriorityPill,
   NoticeStatusPill,
   NoticeWhen,
-  PriorityFlag,
 } from "@/components/hostel/notices/NoticeBadges";
+import { ModuleCardTitle } from "@/components/dashboard/ModuleHeader";
+import { PaginationBar } from "@/components/dashboard/PaginationBar";
+import { SortableHead, type SortDir } from "@/components/dashboard/SortableHead";
 import {
   AUDIENCE_LABEL,
   CATEGORY_META,
   type NoticeListFilters,
 } from "@/components/hostel/notices/notice-meta";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,7 +60,9 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { NOTICE_CATEGORIES, isNoticeCategory, type NoticeCategory } from "@/lib/notice-defaults";
 import { useNowTick } from "@/lib/notice-time";
+import type { NoticeRowAccess } from "@/lib/notices-access";
 import {
+  DEFAULT_NOTICE_SORT,
   NOTICE_AUDIENCES,
   NOTICE_FILTERS,
   NOTICE_PAGE,
@@ -68,6 +74,8 @@ import {
   type NoticeCounts,
   type NoticeFilter,
   type NoticePhase,
+  type NoticeSort,
+  type NoticeSortKey,
   type PropertyNotice,
 } from "@/lib/property-notices";
 import { cn } from "@/lib/utils";
@@ -90,6 +98,24 @@ export interface NoticeActions {
   onArchive: (n: PropertyNotice) => void;
   onRestore: (n: PropertyNotice) => void;
   onDelete: (n: PropertyNotice) => void;
+  /** Read-only view, offered when `access` says the notice can't be edited. */
+  onView?: (n: PropertyNotice) => void;
+  /** What the signed-in user may do with this notice. Omitted = everything (Hostel Admin). */
+  access?: (n: PropertyNotice) => NoticeRowAccess;
+}
+
+const FULL_ACCESS: NoticeRowAccess = {
+  canEdit: true,
+  canArchive: true,
+  canRestore: true,
+  canDelete: true,
+};
+
+/** Open a notice: its Edit dialog when it may be edited, otherwise the read-only view. */
+function openNotice(actions: NoticeActions, n: PropertyNotice) {
+  const access = actions.access?.(n) ?? FULL_ACCESS;
+  if (access.canEdit || !actions.onView) actions.onEdit(n);
+  else actions.onView(n);
 }
 
 /**
@@ -138,7 +164,7 @@ export function NoticesToolbar({
               className={cn(
                 "inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 on
-                  ? "border-primary bg-primary text-primary-foreground"
+                  ? "border-primary/40 bg-primary/10 text-primary"
                   : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
@@ -197,8 +223,8 @@ export function NoticesToolbar({
       >
         {(
           [
-            { v: "grid", icon: LayoutGrid, label: "Grid view" },
-            { v: "list", icon: List, label: "List view" },
+            { v: "list", icon: List, label: "Table view" },
+            { v: "grid", icon: LayoutGrid, label: "Card view" },
           ] as const
         ).map(({ v, icon: Icon, label }) => (
           <button
@@ -211,7 +237,7 @@ export function NoticesToolbar({
             className={cn(
               "grid h-7 w-8 place-items-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               value.view === v
-                ? "bg-primary text-primary-foreground"
+                ? "bg-primary/10 text-primary"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
@@ -224,30 +250,35 @@ export function NoticesToolbar({
 }
 
 /**
- * The property's notices for the toolbar's filters, as a list or grid, 8 per page from the database. Phones
- * always get the cards: a five-column table would only scroll sideways there.
+ * The property's notices for the toolbar's filters, 10 per page from the database: a sortable table
+ * (the default) or cards. Phones always get the cards: a wide table would only scroll sideways there.
+ * The table's columns are the New / Edit notice fields (title + message, category, priority,
+ * audience + channels, publish time, expiry) plus the status.
  */
 export function NoticesTableCard({
   propertyId,
   filters,
   actions,
+  toolbar,
 }: {
   propertyId: string;
   filters: NoticeListFilters;
   actions: NoticeActions;
+  /** Search and filter controls, shown under the card title. */
+  toolbar?: ReactNode;
 }) {
   const { filter, category, audience, view } = filters;
   const q = useDebouncedValue(filters.search.trim(), 300);
-  const pageKey = `${q}|${filter}|${category}|${audience}`;
+  const [sort, setSort] = useState<NoticeSort>(DEFAULT_NOTICE_SORT);
+  const pageKey = `${q}|${filter}|${category}|${audience}|${sort.key}|${sort.dir}`;
   const [paging, setPaging] = useState({ key: pageKey, page: 0 });
-  // Any filter change starts again at page 1 (also when it comes back to an earlier combination).
-  if (paging.key !== pageKey) setPaging({ key: pageKey, page: 0 });
+  // Any filter or sort change starts again at page 1 (derived, so no state update during render).
   const page = paging.key === pageKey ? paging.page : 0;
   const setPage = (n: number) => setPaging({ key: pageKey, page: n });
   const now = useNowTick(30_000);
   const isMobile = useIsMobile();
 
-  const listQ = useNoticeList(propertyId, { q, filter, category, audience, page });
+  const listQ = useNoticeList(propertyId, { q, filter, category, audience, page, sort });
   const rows = listQ.data?.rows ?? [];
   const total = listQ.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / NOTICE_PAGE));
@@ -260,18 +291,32 @@ export function NoticesTableCard({
   }, [pageOutOfRange, pageKey, lastPage]);
   const shownPage = Math.min(page, lastPage);
   const filtered = !!q || filter !== "ALL" || category !== "ALL" || audience !== null;
+  const sortProps = {
+    activeKey: sort.key,
+    dir: sort.dir,
+    onSort: (key: NoticeSortKey, dir: SortDir) => setSort({ key, dir }),
+  };
 
   return (
     <Card className="flex h-full min-w-0 flex-col rounded-2xl border-border/80 shadow-card-ambient">
-      <CardContent className="flex flex-1 flex-col p-3 sm:p-4">
+      <CardHeader className="space-y-3 pb-3">
+        <ModuleCardTitle
+          icon={Megaphone}
+          title="All notices"
+          count={listQ.data ? total : null}
+          description="Click a notice to edit it, or to view one that can no longer change"
+        />
+        {toolbar}
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col">
         {listQ.isLoading || pageOutOfRange ? (
-          <div className="space-y-2">
+          <div className="space-y-2" aria-busy="true" aria-label="Loading notices">
             {Array.from({ length: 5 }).map((_, i) => (
               <Skeleton key={i} className="h-14 w-full rounded-lg" />
             ))}
           </div>
         ) : listQ.isError ? (
-          <div className="py-10 text-center">
+          <div className="py-10 text-center" role="alert">
             <p className="text-sm text-muted-foreground">
               Couldn’t load notices right now. Please try again.
             </p>
@@ -300,10 +345,12 @@ export function NoticesTableCard({
                 <TableRow className="hover:bg-transparent">
                   <TableHead>Notice</TableHead>
                   <TableHead>Category</TableHead>
+                  <TableHead>Priority</TableHead>
                   <TableHead>Audience</TableHead>
-                  <TableHead>Published on</TableHead>
+                  <SortableHead label="Publishes" sortKey="publish" {...sortProps} />
+                  <SortableHead label="Expires" sortKey="expires" {...sortProps} />
                   <TableHead>Status</TableHead>
-                  <TableHead className="w-10">
+                  <TableHead className="w-[1%] text-right">
                     <span className="sr-only">Actions</span>
                   </TableHead>
                 </TableRow>
@@ -315,22 +362,21 @@ export function NoticesTableCard({
                     <TableRow key={n.id}>
                       {/* w-full + max-w-0: this column takes the spare width and its text truncates
                           inside it, so the other columns never get pushed out of the card. */}
-                      <TableCell className="w-full min-w-[240px] max-w-0">
+                      <TableCell className="w-full min-w-[220px] max-w-0">
                         <div className="flex items-center gap-3">
                           <CategoryIconTile category={n.category} />
                           <div className="min-w-0 flex-1">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => actions.onEdit(n)}
-                                className="min-w-0 truncate text-left font-medium text-foreground hover:text-primary focus-visible:outline-none focus-visible:underline"
-                                title={n.title}
-                              >
-                                {n.title}
-                              </button>
-                              <PriorityFlag priority={n.priority} />
-                            </div>
-                            <p className="truncate text-xs text-muted-foreground">{n.body}</p>
+                            <button
+                              type="button"
+                              onClick={() => openNotice(actions, n)}
+                              className="block max-w-full truncate text-left font-medium text-foreground hover:text-primary focus-visible:outline-none focus-visible:underline"
+                              title={n.title}
+                            >
+                              {n.title}
+                            </button>
+                            <p className="truncate text-xs text-muted-foreground" title={n.body}>
+                              {n.body}
+                            </p>
                           </div>
                         </div>
                       </TableCell>
@@ -338,16 +384,22 @@ export function NoticesTableCard({
                         <CategoryChip category={n.category} />
                       </TableCell>
                       <TableCell>
+                        <NoticePriorityPill priority={n.priority} />
+                      </TableCell>
+                      <TableCell>
                         <AudienceCell notice={n} />
                       </TableCell>
                       <TableCell>
-                        <NoticeWhen notice={n} phase={phase} />
+                        <NoticeWhen notice={n} phase={phase} showExpiry={false} />
+                      </TableCell>
+                      <TableCell>
+                        <NoticeExpiry notice={n} />
                       </TableCell>
                       <TableCell>
                         <NoticeStatusPill notice={n} phase={phase} />
                       </TableCell>
                       <TableCell>
-                        <NoticeRowMenu notice={n} phase={phase} actions={actions} />
+                        <NoticeRowActions notice={n} phase={phase} actions={actions} />
                       </TableCell>
                     </TableRow>
                   );
@@ -374,7 +426,7 @@ export function NoticesTableCard({
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
-                        onClick={() => actions.onEdit(n)}
+                        onClick={() => openNotice(actions, n)}
                         className="block max-w-full truncate text-left font-medium text-foreground hover:text-primary focus-visible:outline-none focus-visible:underline"
                       >
                         {n.title}
@@ -386,7 +438,7 @@ export function NoticesTableCard({
                   <div className="flex flex-wrap items-center gap-2">
                     <CategoryChip category={n.category} />
                     <NoticeStatusPill notice={n} phase={phase} />
-                    <PriorityFlag priority={n.priority} />
+                    <NoticePriorityPill priority={n.priority} />
                   </div>
                   {/* mt-auto: footers line up across a grid row. Phones stack audience over date; wider
                       cards keep the date on the right, also when it wraps under the audience. */}
@@ -401,36 +453,13 @@ export function NoticesTableCard({
         )}
 
         {total > NOTICE_PAGE ? (
-          <div className="mt-4 flex items-center justify-between gap-3 border-t border-border/60 pt-3 text-sm text-muted-foreground">
-            <span className="tabular-nums">
-              {shownPage * NOTICE_PAGE + 1}–{Math.min(total, (shownPage + 1) * NOTICE_PAGE)} of{" "}
-              {total.toLocaleString("en-IN")} notices
-            </span>
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-8 w-8 rounded-lg"
-                disabled={shownPage === 0}
-                onClick={() => setPage(shownPage - 1)}
-                aria-label="Previous notices"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <span className="px-1 tabular-nums">
-                {shownPage + 1} / {pages}
-              </span>
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-8 w-8 rounded-lg"
-                disabled={shownPage + 1 >= pages}
-                onClick={() => setPage(shownPage + 1)}
-                aria-label="Next notices"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
+          <div className="mt-auto border-t border-border/60 pt-2">
+            <PaginationBar
+              page={shownPage}
+              pageSize={NOTICE_PAGE}
+              total={total}
+              onPageChange={setPage}
+            />
           </div>
         ) : null}
       </CardContent>
@@ -438,7 +467,8 @@ export function NoticesTableCard({
   );
 }
 
-function NoticeRowMenu({
+/** Table-row actions: View, Edit (only while something can still change) and the rest in a menu. */
+function NoticeRowActions({
   notice,
   phase,
   actions,
@@ -447,39 +477,99 @@ function NoticeRowMenu({
   phase: NoticePhase;
   actions: NoticeActions;
 }) {
+  const access = actions.access?.(notice) ?? FULL_ACCESS;
+  return (
+    <div className="flex items-center justify-end gap-1.5">
+      {actions.onView ? (
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-8 w-8 rounded-lg"
+          onClick={() => actions.onView?.(notice)}
+          aria-label={`View ${notice.title}`}
+          title="View notice"
+        >
+          <Eye className="h-4 w-4" />
+        </Button>
+      ) : null}
+      {access.canEdit ? (
+        <Button
+          variant="outline"
+          size="icon"
+          className="h-8 w-8 rounded-lg"
+          onClick={() => actions.onEdit(notice)}
+          aria-label={`Edit ${notice.title}`}
+          title="Edit notice"
+        >
+          <Pencil className="h-4 w-4" />
+        </Button>
+      ) : null}
+      <NoticeRowMenu notice={notice} phase={phase} actions={actions} showOpen={false} />
+    </div>
+  );
+}
+
+function NoticeRowMenu({
+  notice,
+  phase,
+  actions,
+  showOpen = true,
+}: {
+  notice: PropertyNotice;
+  phase: NoticePhase;
+  actions: NoticeActions;
+  /** Include Edit / View in the menu (cards); table rows show them as buttons instead. */
+  showOpen?: boolean;
+}) {
+  const access = actions.access?.(notice) ?? FULL_ACCESS;
+  const { onView } = actions;
+  const canArchive = access.canArchive && phase !== "ARCHIVED";
+  const canRestore = access.canRestore && canRestoreNotice(notice, phase);
+  if (!showOpen && !canArchive && !canRestore && !access.canDelete) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          variant="ghost"
+          variant={showOpen ? "ghost" : "outline"}
           size="icon"
-          className="h-8 w-8 shrink-0 text-muted-foreground"
-          aria-label={`Actions for ${notice.title}`}
+          className={cn("h-8 w-8 shrink-0", showOpen ? "text-muted-foreground" : "rounded-lg")}
+          aria-label={`More actions for ${notice.title}`}
+          title="More actions"
         >
-          <MoreVertical className="h-4 w-4" />
+          {showOpen ? <MoreVertical className="h-4 w-4" /> : <MoreHorizontal className="h-4 w-4" />}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => actions.onEdit(notice)}>
-          <Pencil className="h-4 w-4" /> Edit
-        </DropdownMenuItem>
-        {phase !== "ARCHIVED" ? (
+        {!showOpen ? null : access.canEdit || !onView ? (
+          <DropdownMenuItem onClick={() => actions.onEdit(notice)}>
+            <Pencil className="h-4 w-4" /> Edit
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem onClick={() => onView(notice)}>
+            <Eye className="h-4 w-4" /> View
+          </DropdownMenuItem>
+        )}
+        {canArchive ? (
           <DropdownMenuItem onClick={() => actions.onArchive(notice)}>
             <Archive className="h-4 w-4" /> {phase === "SCHEDULED" ? "Archive (cancel)" : "Archive"}
           </DropdownMenuItem>
         ) : null}
-        {canRestoreNotice(notice, phase) ? (
+        {canRestore ? (
           <DropdownMenuItem onClick={() => actions.onRestore(notice)}>
             <ArchiveRestore className="h-4 w-4" /> Restore
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={() => actions.onDelete(notice)}
-          className="text-destructive focus:text-destructive"
-        >
-          <Trash2 className="h-4 w-4" /> Delete
-        </DropdownMenuItem>
+        {access.canDelete ? (
+          <>
+            {showOpen || canArchive || canRestore ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuItem
+              onClick={() => actions.onDelete(notice)}
+              className="text-destructive focus:text-destructive"
+            >
+              <Trash2 className="h-4 w-4" /> Delete
+            </DropdownMenuItem>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

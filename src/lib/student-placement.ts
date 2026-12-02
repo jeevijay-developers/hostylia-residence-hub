@@ -5,7 +5,7 @@ import { localDateInTimezone, usePropertyTimezone } from "@/lib/ops";
 
 /**
  * Lookups backing the "Assign a bed" step of the Add student dialog. Admin-side
- * direct RLS reads, same filters as AllocationBoard.
+ * direct RLS reads, same filters as AllocateBedDialog.
  */
 
 export const VACANT_BEDS_PAGE_SIZE = 20;
@@ -94,7 +94,8 @@ export interface FeePlanOption {
 /** Active fee plans of the property, by name. */
 export function usePropertyFeePlans(propertyId: string) {
   return useQuery({
-    queryKey: ["students-tab", propertyId, "fee-plans"],
+    // Under ["fee_plans", propertyId] so Finance's fee-plan mutations refresh it.
+    queryKey: ["fee_plans", propertyId, "students-tab-active-options"],
     enabled: !!propertyId,
     queryFn: async (): Promise<FeePlanOption[]> => {
       const { data, error } = await supabase
@@ -119,7 +120,8 @@ export interface FeePlanAmounts {
 
 export function useFeePlanAmounts(feePlanId: string | null) {
   return useQuery({
-    queryKey: ["students-tab", "fee-plan-amounts", feePlanId],
+    // Under ["fee_plans"] so Finance's fee-plan create/edit refreshes it.
+    queryKey: ["fee_plans", "component-amounts", feePlanId],
     enabled: !!feePlanId,
     queryFn: async (): Promise<FeePlanAmounts> => {
       if (!feePlanId) return { rentPaise: null, depositPaise: null };

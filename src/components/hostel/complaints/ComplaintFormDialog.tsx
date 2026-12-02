@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { Check, ChevronsUpDown, Loader2, Plus, RotateCcw, Save } from "lucide-react";
 import { toast } from "sonner";
 
-import { STATUS_META } from "@/components/hostel/complaints/complaint-display";
+import { STATUS_META, PRIORITY_META } from "@/components/hostel/complaints/complaint-display";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -852,7 +852,7 @@ export function ComplaintFormDialog({
               <SelectContent>
                 {complaintPriorityEnum.options.map((p) => (
                   <SelectItem key={p} value={p}>
-                    {p.charAt(0) + p.slice(1).toLowerCase()}
+                    {PRIORITY_META[p]?.label ?? p}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -931,6 +931,12 @@ export function ComplaintFormDialog({
             {wardens && wardens.assignable.length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 No wardens can take complaints at this property yet.
+              </p>
+            ) : assignedTo === null ? (
+              <p className="text-xs text-muted-foreground">
+                {isEdit
+                  ? "Nobody is working on it yet. Pick a warden to assign it."
+                  : "Left empty, it goes to the warden of the student's block (or the property's warden)."}
               </p>
             ) : null}
           </div>

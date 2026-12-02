@@ -4,11 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { BedDouble, CalendarPlus, DoorOpen, House, Users } from "lucide-react";
 
 import { DeltaPill } from "@/components/dashboard/admin/DashboardStatCard";
-import {
-  BlockwiseStudentsCard,
-  StudentDistributionCard,
-  StudentTrendCard,
-} from "@/components/hostel/overview/OverviewCharts";
+import { lazyChart } from "@/components/charts/lazy-chart";
 import { PropertyHero, PropertyTabs } from "@/components/hostel/overview/PropertyHero";
 import { PropertyStudentsCard } from "@/components/hostel/overview/PropertyStudentsCard";
 import { KpiTile, SharePill } from "@/components/hostel/overview/KpiTile";
@@ -16,6 +12,21 @@ import { QuickActionsCard } from "@/components/hostel/overview/QuickActionsCard"
 import { Button } from "@/components/ui/button";
 import { usePropertyOverviewStats } from "@/lib/property-overview";
 import { getPropertyStudentTrend, type StudentTrendRange } from "@/lib/property-overview.functions";
+
+// Charts load after the page renders (see lazyChart): the chart library stays out of this page's bundle.
+const StudentTrendCard = lazyChart(
+  () => import("@/components/hostel/overview/OverviewCharts").then((m) => m.StudentTrendCard),
+  340,
+);
+const BlockwiseStudentsCard = lazyChart(
+  () => import("@/components/hostel/overview/OverviewCharts").then((m) => m.BlockwiseStudentsCard),
+  320,
+);
+const StudentDistributionCard = lazyChart(
+  () =>
+    import("@/components/hostel/overview/OverviewCharts").then((m) => m.StudentDistributionCard),
+  320,
+);
 
 export interface OverviewProperty {
   id: string;

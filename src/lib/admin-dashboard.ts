@@ -343,7 +343,7 @@ export function usePendingKycCount() {
   });
 }
 
-/** Allocations in NOTICE_GIVEN — the same rows MoveOutNoticesPanel shows on the Students page. */
+/** Allocations in NOTICE_GIVEN: students who have given move-out notice. */
 export function useMoveOutNoticeCount(tenantId: string | null, propertyId: string | null) {
   return useQuery({
     queryKey: ["move-out-notices", tenantId, propertyId, "count"],

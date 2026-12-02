@@ -14,10 +14,16 @@ export interface DecideKycDocumentInput {
 /**
  * Approve or reject one KYC document through fn_decide_kyc_document (row lock,
  * PENDING guard, review history) — never a direct documents update. Callers
- * own the toasts. Caches refresh on success and on error, since a failure is
- * often "already reviewed" by someone else.
+ * own the toasts: pass them here (hook-level callbacks always run, and run
+ * before the cache refresh) rather than to `mutate()`, whose callbacks are
+ * dropped if the calling row unmounts when the refreshed queue no longer has
+ * it. Caches refresh on success and on error, since a failure is often
+ * "already reviewed" by someone else.
  */
-export function useDecideKycDocument() {
+export function useDecideKycDocument(opts?: {
+  onSuccess?: (vars: DecideKycDocumentInput) => void;
+  onError?: (err: unknown, vars: DecideKycDocumentInput) => void;
+}) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ documentId, decision, reason }: DecideKycDocumentInput) => {
@@ -33,6 +39,10 @@ export function useDecideKycDocument() {
       if (error) throw new Error(error.message);
       return data;
     },
+    onSuccess: (_data, vars) => opts?.onSuccess?.(vars),
+    onError: (err, vars) => opts?.onError?.(err, vars),
+    // Returning the Promise keeps isPending true until the queue refetch lands,
+    // so a decided row can't be clicked again.
     onSettled: (_data, _error, { ownerId }) => {
       const keys: unknown[][] = [
         ["kyc-pending-queue"],

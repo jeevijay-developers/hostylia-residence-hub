@@ -31,12 +31,25 @@
 --     reopen a resolved complaint" required fn_is_acting_as_student_only = true,
 --     so linked students were wrongly REFUSED their own in-window reopen. They
 --     are now allowed again; staff still need the admin override.
---   * fn_agreements_guard_self_update: a student may only sign a pending
---     agreement (acceptAgreementClickwrap writes status SIGNED + signature
---     columns only) — unaffected. Parents have no agreements UPDATE policy.
---   * fn_gate_passes_guard_self_update: a student may only cancel their own pass
---     (qr_token_hash re-issue is not a locked column) — unaffected. Parents have
---     no gate_passes UPDATE policy since 20261127090000.
+--   * fn_agreements_guard_self_update (20260717113225): BROKEN, redefined below.
+--     Its body compared NEW.agreement_number, effective_from, effective_to and
+--     voided_by — none of which exist on agreements — so the moment the guard
+--     is reached for a linked student, acceptAgreementClickwrap would fail with
+--     'record "new" has no field "agreement_number"'. It now compares only real
+--     columns; a student may still only move a pending agreement to SIGNED and
+--     write the signature columns (signed_at, signed_by_user_id,
+--     signature_method, signature_evidence). Parents have no agreements UPDATE
+--     policy.
+--   * fn_gate_passes_guard_self_update (20260717113225): BROKEN, redefined
+--     below. It compared NEW.expected_out_at, which does not exist (the column
+--     is out_at), so a linked student's cancel or QR re-issue
+--     (reissueGatePassQrToken writes qr_token_hash) would have failed. It now
+--     compares only real columns and also locks out_at, reason, destination,
+--     requires_parent_approval, decision_reason, qr_expires_at, created_by and
+--     deleted_at; qr_token_hash stays writable and status may only move to
+--     CANCELLED. Parents have no gate_passes UPDATE policy since 20261127090000.
+--   * fn_complaints_guard_self_update and fn_students_guard_self_update: every
+--     column they compare was re-checked against the live catalog and exists.
 --   * give_notice(): still works for students — its ACTIVE -> NOTICE_GIVEN write
 --     is allowed through the transaction-local hostylia.notice_flow flag, which
 --     until now was never actually exercised for linked students.
@@ -91,3 +104,91 @@ BEGIN
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION public.fn_students_guard_self_update() FROM PUBLIC, anon;
+
+-- Agreements: a student may only sign a pending agreement. Every column below
+-- exists on public.agreements (id, tenant_id, property_id, student_id,
+-- allocation_id, template_version, document_id, status, sent_at, signed_at,
+-- signed_by_user_id, signature_method, signature_evidence, voided_at,
+-- void_reason, created_by, created_at, updated_at, deleted_at). The signature
+-- columns and updated_at (set_updated_at) stay writable.
+CREATE OR REPLACE FUNCTION public.fn_agreements_guard_self_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public'
+AS $$
+BEGIN
+  IF public.fn_is_acting_as_student_only(NEW.tenant_id) THEN
+    IF NEW.tenant_id        IS DISTINCT FROM OLD.tenant_id
+    OR NEW.property_id      IS DISTINCT FROM OLD.property_id
+    OR NEW.student_id       IS DISTINCT FROM OLD.student_id
+    OR NEW.allocation_id    IS DISTINCT FROM OLD.allocation_id
+    OR NEW.template_version IS DISTINCT FROM OLD.template_version
+    OR NEW.document_id      IS DISTINCT FROM OLD.document_id
+    OR NEW.sent_at          IS DISTINCT FROM OLD.sent_at
+    OR NEW.voided_at        IS DISTINCT FROM OLD.voided_at
+    OR NEW.void_reason      IS DISTINCT FROM OLD.void_reason
+    OR NEW.created_by       IS DISTINCT FROM OLD.created_by
+    OR NEW.created_at       IS DISTINCT FROM OLD.created_at
+    OR NEW.deleted_at       IS DISTINCT FROM OLD.deleted_at
+    THEN
+      RAISE EXCEPTION 'Students may not modify staff-controlled agreement columns';
+    END IF;
+    -- PENDING_SIGNATURE is kept from the original guard; VIEWED is the other
+    -- pending value agreements_status_check allows.
+    IF NEW.status IS DISTINCT FROM OLD.status THEN
+      IF OLD.status NOT IN ('DRAFT', 'SENT', 'VIEWED', 'PENDING_SIGNATURE') OR NEW.status <> 'SIGNED' THEN
+        RAISE EXCEPTION 'Students may only sign a pending agreement (got % -> %)', OLD.status, NEW.status;
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.fn_agreements_guard_self_update() FROM PUBLIC, anon;
+
+-- Gate passes: a student may only cancel their own pass or re-issue its QR
+-- (qr_token_hash). Every column below exists on public.gate_passes (id,
+-- tenant_id, property_id, block_id, student_id, pass_number, reason,
+-- destination, out_at, expected_in_at, status, requires_parent_approval,
+-- warden_approved_by, warden_approved_at, parent_approved_by,
+-- parent_approved_at, decision_reason, qr_token_hash, qr_expires_at,
+-- actual_out_at, actual_in_at, created_by, created_at, updated_at, deleted_at).
+CREATE OR REPLACE FUNCTION public.fn_gate_passes_guard_self_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public'
+AS $$
+BEGIN
+  IF public.fn_is_acting_as_student_only(NEW.tenant_id) THEN
+    IF NEW.tenant_id                IS DISTINCT FROM OLD.tenant_id
+    OR NEW.property_id              IS DISTINCT FROM OLD.property_id
+    OR NEW.block_id                 IS DISTINCT FROM OLD.block_id
+    OR NEW.student_id               IS DISTINCT FROM OLD.student_id
+    OR NEW.pass_number              IS DISTINCT FROM OLD.pass_number
+    OR NEW.reason                   IS DISTINCT FROM OLD.reason
+    OR NEW.destination              IS DISTINCT FROM OLD.destination
+    OR NEW.out_at                   IS DISTINCT FROM OLD.out_at
+    OR NEW.expected_in_at           IS DISTINCT FROM OLD.expected_in_at
+    OR NEW.requires_parent_approval IS DISTINCT FROM OLD.requires_parent_approval
+    OR NEW.warden_approved_by       IS DISTINCT FROM OLD.warden_approved_by
+    OR NEW.warden_approved_at       IS DISTINCT FROM OLD.warden_approved_at
+    OR NEW.parent_approved_by       IS DISTINCT FROM OLD.parent_approved_by
+    OR NEW.parent_approved_at       IS DISTINCT FROM OLD.parent_approved_at
+    OR NEW.decision_reason          IS DISTINCT FROM OLD.decision_reason
+    OR NEW.qr_expires_at            IS DISTINCT FROM OLD.qr_expires_at
+    OR NEW.actual_out_at            IS DISTINCT FROM OLD.actual_out_at
+    OR NEW.actual_in_at             IS DISTINCT FROM OLD.actual_in_at
+    OR NEW.created_by               IS DISTINCT FROM OLD.created_by
+    OR NEW.created_at               IS DISTINCT FROM OLD.created_at
+    OR NEW.deleted_at               IS DISTINCT FROM OLD.deleted_at
+    THEN
+      RAISE EXCEPTION 'Students may not modify staff-controlled gate pass columns';
+    END IF;
+    IF NEW.status IS DISTINCT FROM OLD.status AND NEW.status <> 'CANCELLED' THEN
+      RAISE EXCEPTION 'Students may only cancel their own gate pass (got % -> %)', OLD.status, NEW.status;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.fn_gate_passes_guard_self_update() FROM PUBLIC, anon;

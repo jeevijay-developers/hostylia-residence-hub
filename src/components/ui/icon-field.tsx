@@ -4,8 +4,8 @@ import { Label } from "@/components/ui/label";
 
 /**
  * Icon-badge + label + control row — shared field layout for premium forms
- * (Design.md's neutral-accent icon treatment). Used by FeePlanForm,
- * PaymentEntryForm, and other multi-field forms.
+ * (Design.md's neutral-accent icon treatment). Used by the refund request forms
+ * and other multi-field forms.
  */
 export function IconFormField({
   icon: Icon,

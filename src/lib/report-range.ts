@@ -53,6 +53,17 @@ export function lastMonthRange(now: Date = new Date()): DateRange {
   return { from: ymd(py, pm, 1), to: ymd(py, pm, lastDayOf(py, pm)) };
 }
 
+/** The last 90 days including today (IST) — the window for Days Sales Outstanding. */
+export function last90DaysRange(now: Date = new Date()): DateRange {
+  const t = todayIst(now);
+  const [y, m, d] = t.split("-").map(Number);
+  const start = new Date(Date.UTC(y, m - 1, d - 89));
+  return {
+    from: ymd(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate()),
+    to: t,
+  };
+}
+
 /** Today only (IST). */
 export function todayRange(now: Date = new Date()): DateRange {
   const t = todayIst(now);

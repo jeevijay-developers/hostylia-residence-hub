@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
@@ -57,8 +57,22 @@ import {
   getStudentDeleteCheck,
   permanentlyDeleteStudent,
 } from "@/lib/student-archive.functions";
+import {
+  studentAllocationsLink,
+  studentDetailLink,
+  studentMoveOutLink,
+  type StudentsArea,
+  type StudentsPermissions,
+} from "@/lib/students-access";
 
-type DialogKind = "edit" | "payment" | "reject" | "notice" | "archive" | "purge";
+export type StudentRowDialogKind = "edit" | "payment" | "reject" | "notice" | "archive" | "purge";
+
+/** An open row dialog plus a snapshot of the row taken when it opened. */
+export interface StudentRowDialogState {
+  kind: StudentRowDialogKind;
+  row: StudentDirectoryRow;
+}
+
 type ReviewMove = "VERIFIED" | "APPLICANT";
 
 const REVIEW_TOAST: Record<string, string> = {
@@ -82,30 +96,49 @@ function ItemHint({ children }: { children: ReactNode }) {
  * The Actions menu on a Students directory row. It offers only the lifecycle
  * moves that are valid for the row's status; each one goes through its own
  * server function / RPC (never a raw students.status write), and the database
- * re-checks every rule.
+ * re-checks every rule. Items the caller's `permissions` don't allow are left
+ * out (UI only — the server still decides) and links go to the `area`'s
+ * routes. Items that need a dialog call `onOpenDialog`: the dialogs live in
+ * the directory card (see StudentRowDialog), so a refetch that moves this row
+ * off the page or out of the filter can't unmount an open one.
  */
 export function StudentRowActions({
   row,
-  tenantId,
   propertyId,
+  area,
+  permissions,
+  onOpenDialog,
 }: {
   row: StudentDirectoryRow;
-  tenantId: string;
   propertyId: string;
+  area: StudentsArea;
+  permissions: StudentsPermissions;
+  onOpenDialog: (kind: StudentRowDialogKind) => void;
 }) {
   const qc = useQueryClient();
-  const [dialog, setDialog] = useState<DialogKind | null>(null);
-  const closeDialog = (open: boolean) => {
-    if (!open) setDialog(null);
-  };
-  const refresh = () => invalidateStudentsTab(qc, propertyId);
 
   const isArchived = row.archivedAt !== null;
   const status = row.status;
   const isReviewable = status === "APPLICANT" || status === "VERIFIED";
   const isLiving = status === "ACTIVE" || status === "NOTICE_GIVEN";
-  const canGiveNotice = status === "ACTIVE" && row.stay?.allocationStatus === "ACTIVE";
+  const canReview = permissions.canChangeStatus;
+  const canMoveOut = permissions.canMoveOut;
+  const canGiveNotice =
+    canMoveOut && status === "ACTIVE" && row.stay?.allocationStatus === "ACTIVE";
   const blocker = archiveBlocker(row);
+  // The lifecycle block (status submenu and/or bed link) only applies to live rows in these states.
+  const isInLifecycle = !isArchived && (isReviewable || status === "REJECTED" || isLiving);
+  const hasStatusMenu =
+    isInLifecycle &&
+    ((canReview && (isReviewable || status === "REJECTED")) || (canMoveOut && isLiving));
+  // null where the area has no move-out wizard / allocation board (the Accountant's).
+  const moveOutLink = canMoveOut ? studentMoveOutLink(area, row.id) : null;
+  const bedLink = studentAllocationsLink(area, row.id);
+  const hasBedLink =
+    isInLifecycle &&
+    bedLink !== null &&
+    (row.hasOpenAllocation ? permissions.canChangeBed : isReviewable && permissions.canAllocate);
+  const hasKycLink = !isArchived && permissions.canReviewKyc;
 
   const reviewFn = useServerFn(setStudentReviewStatus);
   const review = useMutation({
@@ -114,45 +147,7 @@ export function StudentRowActions({
       toast.success(`${row.full_name} ${REVIEW_TOAST[`${status}>${next}`] ?? "updated"}`);
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't change the status"),
-    onSettled: refresh,
-  });
-
-  const archiveFn = useServerFn(archiveStudent);
-  const archive = useMutation({
-    mutationFn: () => archiveFn({ data: { student_id: row.id } }),
-    onSuccess: () => {
-      toast.success(`${row.full_name} archived — find them under the Archived filter`);
-      setDialog(null);
-    },
-    onError: (e) => {
-      toast.error(e instanceof Error ? e.message : "Couldn't archive this student");
-      setDialog(null);
-    },
-    onSettled: refresh,
-  });
-
-  // What a permanent delete would remove / what blocks it, checked fresh each time the dialog opens.
-  const checkFn = useServerFn(getStudentDeleteCheck);
-  const purgeCheck = useQuery({
-    queryKey: ["student-delete-check", row.id],
-    enabled: dialog === "purge",
-    staleTime: 0,
-    gcTime: 0,
-    queryFn: () => checkFn({ data: { student_id: row.id } }),
-  });
-  const purgeFn = useServerFn(permanentlyDeleteStudent);
-  const purge = useMutation({
-    mutationFn: () => purgeFn({ data: { student_id: row.id } }),
-    onSuccess: (res) => {
-      toast.success(`${row.full_name} permanently deleted`);
-      for (const w of res.warnings) toast.warning(w);
-      setDialog(null);
-      return refresh();
-    },
-    onError: (e) => {
-      toast.error(e instanceof Error ? e.message : "Couldn't delete this student");
-      return qc.invalidateQueries({ queryKey: ["student-delete-check", row.id] });
-    },
+    onSettled: () => invalidateStudentsTab(qc, propertyId),
   });
 
   const copyPhone = async (phone: string) => {
@@ -164,70 +159,69 @@ export function StudentRowActions({
     }
   };
 
-  const check = purgeCheck.data;
   const isBusy = review.isPending;
 
   return (
-    <>
-      {/* Non-modal so a dialog opened from an item gets focus cleanly once the menu closes. */}
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 rounded-full"
-            aria-label={`Actions for ${row.full_name}`}
-            disabled={isBusy}
-          >
-            {isBusy ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <MoreVertical className="h-4 w-4" aria-hidden="true" />
-            )}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
-          <DropdownMenuGroup>
-            <DropdownMenuItem asChild>
-              <Link to="/admin/students/$id" params={{ id: row.id }}>
-                <Eye className="h-4 w-4" aria-hidden="true" /> View profile
-              </Link>
+    // Non-modal so a dialog opened from an item gets focus cleanly once the menu closes.
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 rounded-full"
+          aria-label={`Actions for ${row.full_name}`}
+          disabled={isBusy}
+        >
+          {isBusy ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <MoreVertical className="h-4 w-4" aria-hidden="true" />
+          )}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuGroup>
+          <DropdownMenuItem asChild>
+            <Link {...studentDetailLink(area, row.id)}>
+              <Eye className="h-4 w-4" aria-hidden="true" /> View profile
+            </Link>
+          </DropdownMenuItem>
+          {!isArchived && permissions.canEdit ? (
+            <DropdownMenuItem onSelect={() => onOpenDialog("edit")}>
+              <Pencil className="h-4 w-4" aria-hidden="true" /> Edit details
             </DropdownMenuItem>
-            {!isArchived ? (
-              <DropdownMenuItem onSelect={() => setDialog("edit")}>
-                <Pencil className="h-4 w-4" aria-hidden="true" /> Edit details
-              </DropdownMenuItem>
-            ) : null}
-            {!isArchived && row.dues.kind === "DUE" ? (
-              <DropdownMenuItem onSelect={() => setDialog("payment")}>
-                <IndianRupee className="h-4 w-4" aria-hidden="true" /> Record payment
-              </DropdownMenuItem>
-            ) : null}
-          </DropdownMenuGroup>
+          ) : null}
+          {!isArchived && permissions.canRecordPayment && row.dues.kind === "DUE" ? (
+            <DropdownMenuItem onSelect={() => onOpenDialog("payment")}>
+              <IndianRupee className="h-4 w-4" aria-hidden="true" /> Record payment
+            </DropdownMenuItem>
+          ) : null}
+        </DropdownMenuGroup>
 
-          {!isArchived && (isReviewable || status === "REJECTED" || isLiving) ? (
-            <>
-              <DropdownMenuSeparator />
+        {hasStatusMenu || hasBedLink ? (
+          <>
+            <DropdownMenuSeparator />
+            {hasStatusMenu ? (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>
                   <RefreshCw className="h-4 w-4" aria-hidden="true" /> Change status
                 </DropdownMenuSubTrigger>
                 <DropdownMenuPortal>
                   <DropdownMenuSubContent className="w-64">
-                    {status === "APPLICANT" ? (
+                    {canReview && status === "APPLICANT" ? (
                       <DropdownMenuItem onSelect={() => review.mutate("VERIFIED")}>
                         <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Mark verified
                       </DropdownMenuItem>
                     ) : null}
-                    {status === "VERIFIED" ? (
+                    {canReview && status === "VERIFIED" ? (
                       <DropdownMenuItem onSelect={() => review.mutate("APPLICANT")}>
                         <Undo2 className="h-4 w-4" aria-hidden="true" /> Back to applicant
                       </DropdownMenuItem>
                     ) : null}
-                    {isReviewable ? (
+                    {canReview && isReviewable ? (
                       <DropdownMenuItem
                         disabled={row.hasOpenAllocation}
-                        onSelect={() => setDialog("reject")}
+                        onSelect={() => onOpenDialog("reject")}
                         className="items-start text-destructive focus:text-destructive"
                       >
                         <CircleX className="mt-0.5 h-4 w-4" aria-hidden="true" />
@@ -239,19 +233,19 @@ export function StudentRowActions({
                         </span>
                       </DropdownMenuItem>
                     ) : null}
-                    {status === "REJECTED" ? (
+                    {canReview && status === "REJECTED" ? (
                       <DropdownMenuItem onSelect={() => review.mutate("APPLICANT")}>
                         <RotateCcw className="h-4 w-4" aria-hidden="true" /> Restore to applicant
                       </DropdownMenuItem>
                     ) : null}
                     {canGiveNotice ? (
-                      <DropdownMenuItem onSelect={() => setDialog("notice")}>
+                      <DropdownMenuItem onSelect={() => onOpenDialog("notice")}>
                         <Bell className="h-4 w-4" aria-hidden="true" /> Record move-out notice
                       </DropdownMenuItem>
                     ) : null}
-                    {isLiving ? (
+                    {moveOutLink && isLiving ? (
                       <DropdownMenuItem asChild>
-                        <Link to="/admin/students/$id/move-out" params={{ id: row.id }}>
+                        <Link {...moveOutLink}>
                           <DoorOpen className="h-4 w-4" aria-hidden="true" /> Start move-out
                         </Link>
                       </DropdownMenuItem>
@@ -259,215 +253,333 @@ export function StudentRowActions({
                   </DropdownMenuSubContent>
                 </DropdownMenuPortal>
               </DropdownMenuSub>
-              {row.hasOpenAllocation || isReviewable ? (
-                <DropdownMenuItem asChild>
-                  <Link to="/admin/allocations" search={{ student: row.id }}>
-                    {row.hasOpenAllocation ? (
-                      <>
-                        <ArrowRightLeft className="h-4 w-4" aria-hidden="true" /> Change bed
-                      </>
-                    ) : (
-                      <>
-                        <BedDouble className="h-4 w-4" aria-hidden="true" /> Assign bed
-                      </>
-                    )}
-                  </Link>
-                </DropdownMenuItem>
-              ) : null}
-            </>
-          ) : null}
+            ) : null}
+            {hasBedLink && bedLink ? (
+              <DropdownMenuItem asChild>
+                <Link {...bedLink}>
+                  {row.hasOpenAllocation ? (
+                    <>
+                      <ArrowRightLeft className="h-4 w-4" aria-hidden="true" /> Change bed
+                    </>
+                  ) : (
+                    <>
+                      <BedDouble className="h-4 w-4" aria-hidden="true" /> Assign bed
+                    </>
+                  )}
+                </Link>
+              </DropdownMenuItem>
+            ) : null}
+          </>
+        ) : null}
 
-          {!isArchived || row.phone ? <DropdownMenuSeparator /> : null}
-          {!isArchived ? (
-            <DropdownMenuItem asChild>
-              <Link to="/admin/students/$id" params={{ id: row.id }}>
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Review KYC
-              </Link>
-            </DropdownMenuItem>
-          ) : null}
-          {row.phone ? (
-            <DropdownMenuItem
-              onSelect={() => {
-                if (row.phone) void copyPhone(row.phone);
-              }}
-            >
-              <Copy className="h-4 w-4" aria-hidden="true" /> Copy phone
-            </DropdownMenuItem>
-          ) : null}
+        {hasKycLink || row.phone ? <DropdownMenuSeparator /> : null}
+        {hasKycLink ? (
+          <DropdownMenuItem asChild>
+            <Link {...studentDetailLink(area, row.id)}>
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Review KYC
+            </Link>
+          </DropdownMenuItem>
+        ) : null}
+        {row.phone ? (
+          <DropdownMenuItem
+            onSelect={() => {
+              if (row.phone) void copyPhone(row.phone);
+            }}
+          >
+            <Copy className="h-4 w-4" aria-hidden="true" /> Copy phone
+          </DropdownMenuItem>
+        ) : null}
 
-          <DropdownMenuSeparator />
-          {isArchived ? (
-            <DropdownMenuItem
-              onSelect={() => setDialog("purge")}
-              className="text-destructive focus:text-destructive"
-            >
-              <Trash2 className="h-4 w-4" aria-hidden="true" /> Permanently delete
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem
-              disabled={blocker !== null}
-              onSelect={() => setDialog("archive")}
-              className="items-start"
-            >
-              <Archive className="mt-0.5 h-4 w-4" aria-hidden="true" />
-              <span>
-                Archive
-                {blocker ? <ItemHint>{blocker}</ItemHint> : null}
-              </span>
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        {/* Archive / permanent delete are Hostel-Admin-only (fn_archive_student). */}
+        {permissions.canArchive ? <DropdownMenuSeparator /> : null}
+        {!permissions.canArchive ? null : isArchived ? (
+          <DropdownMenuItem
+            onSelect={() => onOpenDialog("purge")}
+            className="text-destructive focus:text-destructive"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" /> Permanently delete
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem
+            disabled={blocker !== null}
+            onSelect={() => onOpenDialog("archive")}
+            className="items-start"
+          >
+            <Archive className="mt-0.5 h-4 w-4" aria-hidden="true" />
+            <span>
+              Archive
+              {blocker ? <ItemHint>{blocker}</ItemHint> : null}
+            </span>
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
-      {/* Dialogs mount only while open, so closed rows run none of their queries. */}
-      {dialog === "edit" ? (
+/**
+ * The one open row dialog, rendered by the directory card (outside the table)
+ * from a snapshot of the row taken when it opened. It stays mounted while the
+ * directory refetches, even when the row leaves the page or the filter.
+ * Mount it only while a dialog is open, so closed rows run none of its queries.
+ */
+export function StudentRowDialog({
+  dialog,
+  tenantId,
+  propertyId,
+  permissions,
+  onClose,
+}: {
+  dialog: StudentRowDialogState;
+  tenantId: string;
+  propertyId: string;
+  permissions: StudentsPermissions;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const { kind, row } = dialog;
+  const onOpenChange = (open: boolean) => {
+    if (!open) onClose();
+  };
+  const refresh = () => invalidateStudentsTab(qc, propertyId);
+
+  switch (kind) {
+    case "edit":
+      return (
         <StudentFormDialog
           open
-          onOpenChange={closeDialog}
+          onOpenChange={onOpenChange}
           mode="edit"
           tenantId={tenantId}
           propertyId={propertyId}
           studentId={row.id}
+          permissions={permissions}
           onDone={refresh}
         />
-      ) : null}
-      {dialog === "payment" ? (
+      );
+    case "payment":
+      return (
         <RecordPaymentDialog
           open
-          onOpenChange={closeDialog}
+          onOpenChange={onOpenChange}
           studentId={row.id}
           studentName={row.full_name}
           onDone={refresh}
         />
-      ) : null}
-      {dialog === "reject" ? (
+      );
+    case "reject":
+      return (
         <RejectStudentDialog
           open
-          onOpenChange={closeDialog}
+          onOpenChange={onOpenChange}
           studentId={row.id}
           studentName={row.full_name}
           onDone={refresh}
         />
-      ) : null}
-      {dialog === "notice" && row.stay ? (
+      );
+    case "notice":
+      return row.stay ? (
         <StaffGiveNoticeDialog
           open
-          onOpenChange={closeDialog}
+          onOpenChange={onOpenChange}
           allocationId={row.stay.allocationId}
           studentName={row.full_name}
           onDone={refresh}
         />
-      ) : null}
+      ) : null;
+    case "archive":
+      return <ArchiveStudentAlert row={row} propertyId={propertyId} onClose={onClose} />;
+    case "purge":
+      return <PurgeStudentAlert row={row} propertyId={propertyId} onClose={onClose} />;
+  }
+}
 
-      <AlertDialog open={dialog === "archive"} onOpenChange={closeDialog}>
-        <AlertDialogContent className="rounded-2xl">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Archive {row.full_name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              They leave the Students directory. Nothing is deleted — all of their records and
-              history are kept, and you can find them under the Archived filter.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2 sm:gap-0">
-            <AlertDialogCancel className="rounded-xl">Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                archive.mutate();
-              }}
-              disabled={archive.isPending}
-              className="rounded-xl"
-            >
-              {archive.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : null}
-              Archive
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+function ArchiveStudentAlert({
+  row,
+  propertyId,
+  onClose,
+}: {
+  row: StudentDirectoryRow;
+  propertyId: string;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const archiveFn = useServerFn(archiveStudent);
+  const archive = useMutation({
+    mutationFn: () => archiveFn({ data: { student_id: row.id } }),
+    onSuccess: () => {
+      toast.success(`${row.full_name} archived — find them under the Archived filter`);
+      onClose();
+    },
+    onError: (e) => {
+      toast.error(e instanceof Error ? e.message : "Couldn't archive this student");
+      onClose();
+    },
+    onSettled: () => invalidateStudentsTab(qc, propertyId),
+  });
 
-      <AlertDialog open={dialog === "purge"} onOpenChange={closeDialog}>
-        <AlertDialogContent className="rounded-2xl">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Permanently delete {row.full_name}?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-3 text-sm text-muted-foreground" aria-live="polite">
-                {purgeCheck.isLoading ? (
-                  <p className="flex items-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Checking what
-                    depends on this student…
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !archive.isPending) onClose();
+      }}
+    >
+      <AlertDialogContent className="rounded-2xl">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Archive {row.full_name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            They leave the Students directory. Nothing is deleted — all of their records and history
+            are kept, and you can find them under the Archived filter.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className="gap-2 sm:gap-0">
+          <AlertDialogCancel className="rounded-xl" disabled={archive.isPending}>
+            Cancel
+          </AlertDialogCancel>
+          <AlertDialogAction
+            onClick={(e) => {
+              e.preventDefault();
+              archive.mutate();
+            }}
+            disabled={archive.isPending}
+            className="rounded-xl"
+          >
+            {archive.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : null}
+            Archive
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function PurgeStudentAlert({
+  row,
+  propertyId,
+  onClose,
+}: {
+  row: StudentDirectoryRow;
+  propertyId: string;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+
+  // What a permanent delete would remove / what blocks it, checked fresh each time the dialog opens.
+  const checkFn = useServerFn(getStudentDeleteCheck);
+  const purgeCheck = useQuery({
+    queryKey: ["student-delete-check", row.id],
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: () => checkFn({ data: { student_id: row.id } }),
+  });
+  const purgeFn = useServerFn(permanentlyDeleteStudent);
+  const purge = useMutation({
+    mutationFn: () => purgeFn({ data: { student_id: row.id } }),
+    onSuccess: (res) => {
+      toast.success(`${row.full_name} permanently deleted`);
+      for (const w of res.warnings) toast.warning(w);
+      onClose();
+      return invalidateStudentsTab(qc, propertyId);
+    },
+    onError: (e) => {
+      toast.error(e instanceof Error ? e.message : "Couldn't delete this student");
+      return qc.invalidateQueries({ queryKey: ["student-delete-check", row.id] });
+    },
+  });
+
+  const check = purgeCheck.data;
+
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !purge.isPending) onClose();
+      }}
+    >
+      <AlertDialogContent className="rounded-2xl">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Permanently delete {row.full_name}?</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="space-y-3 text-sm text-muted-foreground" aria-live="polite">
+              {purgeCheck.isLoading ? (
+                <p className="flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Checking what
+                  depends on this student…
+                </p>
+              ) : purgeCheck.isError ? (
+                <p className="text-destructive">
+                  {purgeCheck.error instanceof Error
+                    ? purgeCheck.error.message
+                    : "Couldn't check this student's records."}
+                </p>
+              ) : check && check.blockers.length > 0 ? (
+                <>
+                  <p className="font-medium text-destructive">
+                    This student can't be permanently deleted — they still have protected records:
                   </p>
-                ) : purgeCheck.isError ? (
-                  <p className="text-destructive">
-                    {purgeCheck.error instanceof Error
-                      ? purgeCheck.error.message
-                      : "Couldn't check this student's records."}
+                  <ul className="list-disc space-y-0.5 pl-5">
+                    {check.blockers.map((b) => (
+                      <li key={b.key}>
+                        {b.label}: {b.count}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>
+                    Financial, attendance and stay history is never erased. Leave this student
+                    archived — their records stay intact.
                   </p>
-                ) : check && check.blockers.length > 0 ? (
-                  <>
-                    <p className="font-medium text-destructive">
-                      This student can't be permanently deleted — they still have protected records:
-                    </p>
-                    <ul className="list-disc space-y-0.5 pl-5">
-                      {check.blockers.map((b) => (
-                        <li key={b.key}>
-                          {b.label}: {b.count}
-                        </li>
-                      ))}
-                    </ul>
-                    <p>
-                      Financial, attendance and stay history is never erased. Leave this student
-                      archived — their records stay intact.
-                    </p>
-                  </>
-                ) : check ? (
-                  <>
-                    <p className="font-medium text-destructive">
-                      This cannot be undone. The student record will be erased for good.
-                    </p>
-                    <ul className="list-disc space-y-0.5 pl-5">
-                      <li>
-                        {check.documents} KYC / document file{check.documents === 1 ? "" : "s"} will
-                        be deleted
-                      </li>
-                      <li>
-                        {check.guardian_links} guardian link
-                        {check.guardian_links === 1 ? "" : "s"} will be removed (guardian records
-                        themselves are kept)
-                      </li>
-                      <li>
-                        {check.has_login
-                          ? check.delete_auth_user
-                            ? "Their student login will be deleted"
-                            : "Their login account is shared with other records and will be kept"
-                          : "No login account is linked"}
-                      </li>
-                      <li>An audit entry of this deletion is kept</li>
-                    </ul>
-                  </>
-                ) : null}
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2 sm:gap-0">
-            <AlertDialogCancel className="rounded-xl">Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                purge.mutate();
-              }}
-              disabled={purge.isPending || !check || check.blockers.length > 0 || !check.archived}
-              className="rounded-xl bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {purge.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                </>
+              ) : check ? (
+                <>
+                  <p className="font-medium text-destructive">
+                    This cannot be undone. The student record will be erased for good.
+                  </p>
+                  <ul className="list-disc space-y-0.5 pl-5">
+                    <li>
+                      {check.documents} KYC / document file{check.documents === 1 ? "" : "s"} will
+                      be deleted
+                    </li>
+                    <li>
+                      {check.guardian_links} guardian link
+                      {check.guardian_links === 1 ? "" : "s"} will be removed (guardian records
+                      themselves are kept)
+                    </li>
+                    <li>
+                      {check.has_login
+                        ? check.delete_auth_user
+                          ? "Their student login will be deleted"
+                          : "Their login account is shared with other records and will be kept"
+                        : "No login account is linked"}
+                    </li>
+                    <li>An audit entry of this deletion is kept</li>
+                  </ul>
+                </>
               ) : null}
-              Delete permanently
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className="gap-2 sm:gap-0">
+          <AlertDialogCancel className="rounded-xl" disabled={purge.isPending}>
+            Cancel
+          </AlertDialogCancel>
+          <AlertDialogAction
+            onClick={(e) => {
+              e.preventDefault();
+              purge.mutate();
+            }}
+            disabled={purge.isPending || !check || check.blockers.length > 0 || !check.archived}
+            className="rounded-xl bg-destructive text-destructive-foreground hover:bg-destructive/90"
+          >
+            {purge.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : null}
+            Delete permanently
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

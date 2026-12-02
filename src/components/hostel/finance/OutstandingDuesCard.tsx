@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatInr } from "@/lib/finance";
+import { financeAgingLink, type FinanceArea } from "@/lib/finance-access";
 import {
   DUES_PAGE,
   avatarTone,
@@ -23,7 +24,11 @@ import {
   initials,
   usePropertyDuesList,
 } from "@/lib/property-finance";
+import { studentDetailLink } from "@/lib/students-access";
 import { cn } from "@/lib/utils";
+
+const ROW_CLASS =
+  "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]";
 
 function DueWhen({ dueDate }: { dueDate: string }) {
   const days = daysFromToday(dueDate);
@@ -46,9 +51,18 @@ function DueWhen({ dueDate }: { dueDate: string }) {
 
 /**
  * Open invoices with a balance, oldest due date first, paged in the database.
- * Each row opens the resident, whose page shows their invoices and payments.
+ * Each row opens the resident (when the caller may open profiles), whose page
+ * shows their invoices and payments.
  */
-export function OutstandingDuesCard({ propertyId }: { propertyId: string }) {
+export function OutstandingDuesCard({
+  propertyId,
+  area,
+  canOpenStudents,
+}: {
+  propertyId: string;
+  area: FinanceArea;
+  canOpenStudents: boolean;
+}) {
   const [page, setPage] = useState(0);
   const q = usePropertyDuesList(propertyId, page);
   const rows = q.data?.rows ?? [];
@@ -68,8 +82,12 @@ export function OutstandingDuesCard({ propertyId }: { propertyId: string }) {
           Outstanding dues
         </CardTitle>
         <Link
-          to="/admin/reports"
-          title="DSO & aging report: every unpaid invoice of this property, most overdue first"
+          {...financeAgingLink(area)}
+          title={
+            area === "admin"
+              ? "DSO & aging report: every unpaid invoice of this property, most overdue first"
+              : "Revenue & collections: the aging summary for this property"
+          }
           className="inline-flex items-center gap-1 rounded text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           Aging report <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -105,14 +123,9 @@ export function OutstandingDuesCard({ propertyId }: { propertyId: string }) {
           </div>
         ) : (
           <ul className={cn("divide-y divide-border/60", q.isFetching && "opacity-70")}>
-            {rows.map((r) => (
-              <li key={r.invoiceId}>
-                <Link
-                  to="/admin/students/$id"
-                  params={{ id: r.studentId }}
-                  className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2.5 text-sm transition-colors hover:text-primary sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
-                  title={`Invoice ${r.invoiceNumber}`}
-                >
+            {rows.map((r) => {
+              const body = (
+                <>
                   <span
                     className={cn(
                       "row-span-2 grid h-9 w-9 place-items-center rounded-full text-xs font-semibold sm:row-span-1",
@@ -143,9 +156,26 @@ export function OutstandingDuesCard({ propertyId }: { propertyId: string }) {
                     </span>
                     <DueWhen dueDate={r.dueDate} />
                   </span>
-                </Link>
-              </li>
-            ))}
+                </>
+              );
+              return (
+                <li key={r.invoiceId}>
+                  {canOpenStudents ? (
+                    <Link
+                      {...studentDetailLink(area, r.studentId)}
+                      className={cn(ROW_CLASS, "transition-colors hover:text-primary")}
+                      title={`Invoice ${r.invoiceNumber}`}
+                    >
+                      {body}
+                    </Link>
+                  ) : (
+                    <div className={ROW_CLASS} title={`Invoice ${r.invoiceNumber}`}>
+                      {body}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
 

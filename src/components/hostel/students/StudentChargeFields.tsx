@@ -280,12 +280,15 @@ export function StudentChargeFields({
   errors = {},
   idPrefix = "charge",
   disabled,
+  canRecordPayment = true,
 }: {
   value: StudentChargeValue;
   onChange: (value: StudentChargeValue) => void;
   errors?: StudentChargeErrors;
   idPrefix?: string;
   disabled?: boolean;
+  /** Offer "Payment received now" (fn_add_student_charge re-checks can_create_payments). */
+  canRecordPayment?: boolean;
 }) {
   const patch = (next: Partial<StudentChargeValue>) => onChange({ ...value, ...next });
   const paidNowId = `${idPrefix}-paid-now`;
@@ -350,29 +353,31 @@ export function StudentChargeFields({
         </StudentField>
       </div>
 
-      <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/30 px-3 py-3">
-        <div className="min-w-0">
-          <Label htmlFor={paidNowId}>Payment received now</Label>
-          <p id={`${paidNowId}-hint`} className="mt-1 text-xs text-muted-foreground">
-            Records an offline payment against this charge and issues a receipt.
-          </p>
+      {canRecordPayment ? (
+        <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/30 px-3 py-3">
+          <div className="min-w-0">
+            <Label htmlFor={paidNowId}>Payment received now</Label>
+            <p id={`${paidNowId}-hint`} className="mt-1 text-xs text-muted-foreground">
+              Records an offline payment against this charge and issues a receipt.
+            </p>
+          </div>
+          <Switch
+            id={paidNowId}
+            aria-describedby={`${paidNowId}-hint`}
+            disabled={disabled}
+            checked={value.paidNow}
+            onCheckedChange={(paidNow) =>
+              patch({
+                paidNow,
+                // Most offline collections are the full amount; seed it once.
+                paidRupees: paidNow && !value.paidRupees ? value.amountRupees : value.paidRupees,
+              })
+            }
+          />
         </div>
-        <Switch
-          id={paidNowId}
-          aria-describedby={`${paidNowId}-hint`}
-          disabled={disabled}
-          checked={value.paidNow}
-          onCheckedChange={(paidNow) =>
-            patch({
-              paidNow,
-              // Most offline collections are the full amount; seed it once.
-              paidRupees: paidNow && !value.paidRupees ? value.amountRupees : value.paidRupees,
-            })
-          }
-        />
-      </div>
+      ) : null}
 
-      {value.paidNow && (
+      {canRecordPayment && value.paidNow && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <StudentField
             id={`${idPrefix}-paid`}

@@ -12,7 +12,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { Cell, Pie, PieChart, ResponsiveContainer } from "recharts";
+import { SvgDonut } from "@/components/charts/SvgCharts";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -82,27 +82,7 @@ export function StaffByRoleCard({
         ) : (
           <div className="flex flex-col items-center gap-5 sm:flex-row">
             <div className="relative h-[150px] w-[150px] shrink-0">
-              <ResponsiveContainer>
-                <PieChart>
-                  <Pie
-                    data={ring}
-                    dataKey="value"
-                    nameKey="key"
-                    innerRadius="72%"
-                    outerRadius="100%"
-                    startAngle={90}
-                    endAngle={-270}
-                    paddingAngle={ring.length > 1 ? 2 : 0}
-                    stroke="var(--card)"
-                    strokeWidth={2}
-                    isAnimationActive={false}
-                  >
-                    {ring.map((s) => (
-                      <Cell key={s.key} fill={s.fill} />
-                    ))}
-                  </Pie>
-                </PieChart>
-              </ResponsiveContainer>
+              <SvgDonut segments={ring} className="h-full w-full" />
               <div className="pointer-events-none absolute inset-0 grid place-items-center text-center">
                 <div>
                   <p className="font-display text-2xl font-semibold text-foreground tabular-nums">
@@ -198,7 +178,7 @@ export function StaffQuickActionsCard({
             <TileBody icon={UserCog}>Manage roles</TileBody>
           </Link>
           <button type="button" className={tileClass} onClick={onLeaveRequests}>
-            <TileBody icon={CalendarClock}>Leave requests</TileBody>
+            <TileBody icon={CalendarClock}>Record leave</TileBody>
           </button>
           <button
             type="button"

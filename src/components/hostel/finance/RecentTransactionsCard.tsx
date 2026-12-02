@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatInr } from "@/lib/finance";
+import type { FinanceArea, FinancePermissions } from "@/lib/finance-access";
 import {
   avatarTone,
   fullDate,
@@ -44,6 +45,7 @@ import {
   usePropertyTransactions,
   type FinanceTransaction,
 } from "@/lib/property-finance";
+import { studentDetailLink } from "@/lib/students-access";
 import { cn } from "@/lib/utils";
 
 type Pill = { label: string; icon: LucideIcon; className: string };
@@ -96,14 +98,64 @@ function StatusPill({ tx }: { tx: FinanceTransaction }) {
   );
 }
 
+/** The resident's avatar + name, linking to their profile when the caller may open it. */
+function ResidentCell({
+  tx,
+  area,
+  canOpen,
+}: {
+  tx: FinanceTransaction;
+  area: FinanceArea;
+  canOpen: boolean;
+}) {
+  const body = (
+    <>
+      <span
+        className={cn(
+          "grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold",
+          avatarTone(tx.studentId),
+        )}
+        aria-hidden="true"
+      >
+        {initials(tx.name)}
+      </span>
+      <span className="max-w-[150px] truncate">{tx.name}</span>
+    </>
+  );
+  if (!canOpen) {
+    return <span className="flex items-center gap-2.5 font-medium text-foreground">{body}</span>;
+  }
+  return (
+    <Link
+      {...studentDetailLink(area, tx.studentId)}
+      className="flex items-center gap-2.5 font-medium text-foreground hover:text-primary"
+    >
+      {body}
+    </Link>
+  );
+}
+
 /**
  * The property's latest payments and refund requests, merged newest first.
- * "View all" opens the full, paged payment history and refund history.
+ * "View all" opens the full, paged payment history and refund history. Only
+ * the kinds the caller may read are loaded and offered.
  */
-export function RecentTransactionsCard({ propertyId }: { propertyId: string }) {
-  const q = usePropertyTransactions(propertyId);
+export function RecentTransactionsCard({
+  propertyId,
+  area,
+  permissions,
+}: {
+  propertyId: string;
+  area: FinanceArea;
+  permissions: FinancePermissions;
+}) {
+  const showPayments = permissions.canViewPayments;
+  const showRefunds = permissions.canViewRefunds;
+  const q = usePropertyTransactions(propertyId, { payments: showPayments, refunds: showRefunds });
   const rows = q.data ?? [];
   const [allOpen, setAllOpen] = useState(false);
+  const kindsLabel =
+    showPayments && showRefunds ? "Payments and refunds" : showPayments ? "Payments" : "Refunds";
 
   return (
     <Card className="flex h-full flex-col rounded-2xl border-border/80 shadow-card-ambient">
@@ -143,7 +195,7 @@ export function RecentTransactionsCard({ propertyId }: { propertyId: string }) {
             </span>
             <p className="mt-3 text-sm font-medium text-foreground">No transactions yet</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Payments and refunds for this property will appear here.
+              {kindsLabel} for this property will appear here.
             </p>
           </div>
         ) : (
@@ -169,22 +221,7 @@ export function RecentTransactionsCard({ propertyId }: { propertyId: string }) {
                       {t.number}
                     </TableCell>
                     <TableCell>
-                      <Link
-                        to="/admin/students/$id"
-                        params={{ id: t.studentId }}
-                        className="flex items-center gap-2.5 font-medium text-foreground hover:text-primary"
-                      >
-                        <span
-                          className={cn(
-                            "grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold",
-                            avatarTone(t.studentId),
-                          )}
-                          aria-hidden="true"
-                        >
-                          {initials(t.name)}
-                        </span>
-                        <span className="max-w-[150px] truncate">{t.name}</span>
-                      </Link>
+                      <ResidentCell tx={t} area={area} canOpen={permissions.canOpenStudents} />
                     </TableCell>
                     <TableCell>
                       <span className="block max-w-[160px] truncate text-foreground" title={t.type}>
@@ -208,14 +245,15 @@ export function RecentTransactionsCard({ propertyId }: { propertyId: string }) {
                       <StatusPill tx={t} />
                     </TableCell>
                     <TableCell>
-                      <Link
-                        to="/admin/students/$id"
-                        params={{ id: t.studentId }}
-                        aria-label={`Open ${t.name}`}
-                        className="grid h-8 w-8 place-items-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </Link>
+                      {permissions.canOpenStudents ? (
+                        <Link
+                          {...studentDetailLink(area, t.studentId)}
+                          aria-label={`Open ${t.name}`}
+                          className="grid h-8 w-8 place-items-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </Link>
+                      ) : null}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -230,10 +268,21 @@ export function RecentTransactionsCard({ propertyId }: { propertyId: string }) {
           <DialogHeader>
             <DialogTitle>All transactions</DialogTitle>
             <DialogDescription>
-              Every payment and refund request for this property.
+              {showPayments && showRefunds
+                ? "Every payment and refund request for this property."
+                : showPayments
+                  ? "Every payment for this property."
+                  : "Every refund request for this property."}
             </DialogDescription>
           </DialogHeader>
-          {allOpen ? (
+          {allOpen && !(showPayments && showRefunds) ? (
+            showPayments ? (
+              <PaymentHistoryPanel propertyId={propertyId} />
+            ) : (
+              <RefundHistoryPanel propertyId={propertyId} />
+            )
+          ) : null}
+          {allOpen && showPayments && showRefunds ? (
             <Tabs defaultValue="payments" className="min-w-0">
               <TabsList>
                 <TabsTrigger value="payments">Payments</TabsTrigger>

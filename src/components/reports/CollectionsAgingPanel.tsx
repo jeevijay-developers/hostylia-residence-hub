@@ -1,15 +1,33 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, FileText, Percent, Undo2, Wallet } from "lucide-react";
+import {
+  AlertTriangle,
+  CalendarClock,
+  CircleCheck,
+  FileText,
+  Hourglass,
+  ListChecks,
+  Percent,
+  Undo2,
+  Wallet,
+  Coins,
+} from "lucide-react";
 
+import { InvoiceStatusPill, ResidentAvatar } from "@/components/finance/FinanceStatusPills";
+import { PaginationBar } from "@/components/dashboard/PaginationBar";
+import { FinanceKpiTile } from "@/components/hostel/finance/FinanceKpiTile";
+import { DsoChart } from "@/components/reports/charts";
 import { DateRangeFilter } from "@/components/reports/DateRangeFilter";
 import { ExportButton } from "@/components/reports/ExportButton";
-import { Kpi } from "@/components/reports/panels";
+import { ReportCard } from "@/components/reports/ReportSection";
 import { ReportTable, type Column } from "@/components/reports/ReportTable";
-import { DsoChart } from "@/components/reports/charts";
-import { PaginationBar } from "@/components/dashboard/PaginationBar";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { CsvColumn } from "@/lib/csv";
+import { formatInr, formatInrCompact } from "@/lib/finance";
+import { fullDate } from "@/lib/property-finance";
+import { currentMonthRange, formatRange, type DateRange } from "@/lib/report-range";
 import {
   exportAgingInvoices,
   getAgingBuckets,
@@ -17,13 +35,12 @@ import {
   listAgingInvoices,
   type AgingInvoice,
 } from "@/lib/reports.functions";
-import { formatInr } from "@/lib/finance";
-import { currentMonthRange, formatRange, type DateRange } from "@/lib/report-range";
-import type { CsvColumn } from "@/lib/csv";
+import { cn } from "@/lib/utils";
 
 const AGING_PAGE_SIZE = 25;
 
 interface AgingRow extends Record<string, unknown> {
+  id: string;
   invoice_number: string;
   student_name: string | null;
   due_date: string;
@@ -33,20 +50,60 @@ interface AgingRow extends Record<string, unknown> {
   status: string;
 }
 
-// The aging list keeps its server order (most days overdue first), so its columns are not client-sortable.
+const BUCKET_META: Record<string, { label: string; icon: typeof CircleCheck; className: string }> =
+  {
+    current: { label: "Not yet due", icon: CircleCheck, className: "bg-success/10 text-success" },
+    "0-30": { label: "1–30 days", icon: Hourglass, className: "bg-info/10 text-info" },
+    "31-60": { label: "31–60 days", icon: Hourglass, className: "bg-warning/10 text-warning" },
+    "60+": {
+      label: "60+ days",
+      icon: AlertTriangle,
+      className: "bg-destructive/10 text-destructive",
+    },
+  };
+
+function BucketPill({ bucket }: { bucket: string }) {
+  const meta = BUCKET_META[bucket] ?? {
+    label: bucket,
+    icon: Hourglass,
+    className: "bg-muted text-muted-foreground",
+  };
+  const Icon = meta.icon;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium",
+        meta.className,
+      )}
+    >
+      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+      {meta.label}
+    </span>
+  );
+}
+
+// The aging list keeps its server order (most days overdue first), so its columns are not sortable.
 const agingCols: Column<AgingRow>[] = [
-  { key: "invoice_number", header: "Invoice #" },
-  { key: "student_name", header: "Student", render: (r) => r.student_name ?? "—" },
-  { key: "due_date", header: "Due" },
+  {
+    key: "invoice_number",
+    header: "Invoice",
+    render: (r) => <span className="font-mono text-xs font-medium">{r.invoice_number}</span>,
+  },
+  {
+    key: "student_name",
+    header: "Resident",
+    render: (r) => <ResidentAvatar id={r.id} name={r.student_name ?? "Unknown resident"} />,
+  },
+  { key: "due_date", header: "Due", render: (r) => fullDate(r.due_date) },
   { key: "days_overdue", header: "Days overdue", align: "right" },
-  { key: "aging_bucket", header: "Bucket" },
+  { key: "aging_bucket", header: "Bucket", render: (r) => <BucketPill bucket={r.aging_bucket} /> },
   {
     key: "balance_paise",
     header: "Outstanding",
     align: "right",
-    render: (r) => formatInr(r.balance_paise),
+    render: (r) => <span className="font-semibold">{formatInr(r.balance_paise)}</span>,
   },
-  { key: "status", header: "Status" },
+  { key: "status", header: "Status", render: (r) => <InvoiceStatusPill status={r.status} /> },
 ];
 
 const agingCsv: CsvColumn<AgingRow>[] = [
@@ -55,7 +112,11 @@ const agingCsv: CsvColumn<AgingRow>[] = [
   { key: "due_date", label: "Due" },
   { key: "days_overdue", label: "Days overdue" },
   { key: "aging_bucket", label: "Bucket" },
-  { key: "balance_paise", label: "Outstanding (INR)", format: (v) => (Number(v) / 100).toFixed(2) },
+  {
+    key: "balance_paise",
+    label: "Outstanding (INR)",
+    format: (v) => (Number(v) / 100).toFixed(2),
+  },
   { key: "status", label: "Status" },
 ];
 
@@ -65,20 +126,23 @@ function pct(value: number): string {
 }
 
 /**
- * Admin Reports > DSO & aging. The KPIs describe ONE cohort: the invoices issued in the selected period (by issue
- * date, IST; default the current month; also Previous month or a custom range). Total billed, Payments received
- * (CAPTURED), Refunded amount (COMPLETED) and the Collection rate all refer to those same invoices, whenever
- * the payments / refunds happened. Pending payments and the Overdue invoices card use the same cohort. The aging
- * buckets and the unpaid-invoice list below are the existing all-time view (not limited to the period).
+ * Reports > Collections & aging. The KPIs describe ONE cohort: the invoices issued in the selected
+ * period (by issue date, IST; default the current month). Billed, received (CAPTURED), refunded
+ * (COMPLETED), the collection rate, pending and overdue all refer to those invoices, whenever the
+ * payments / refunds happened. The aging chart and the unpaid-invoice list are all-time (every
+ * unpaid invoice of the property), since "days overdue" describes today. Everything is aggregated
+ * in the database with the caller's own rights, so no invoice is dropped by a row limit.
  */
 export function CollectionsAgingPanel({
   propertyId,
   showExport = true,
+  onOpenOverdue,
 }: {
   propertyId: string;
   showExport?: boolean;
+  /** Opens the overdue invoices for the chosen period (a page this caller may open). */
+  onOpenOverdue?: (range: DateRange) => void;
 }) {
-  const navigate = useNavigate();
   const collectionFn = useServerFn(getCollectionReport);
   const bucketsFn = useServerFn(getAgingBuckets);
   const listFn = useServerFn(listAgingInvoices);
@@ -104,165 +168,164 @@ export function CollectionsAgingPanel({
   });
 
   const c = collectionQ.data;
-  const rows = (listQ.data?.rows ?? []) as unknown as AgingRow[];
+  const rows: AgingRow[] = (listQ.data?.rows ?? []).map((r) => ({ ...r }));
   const total = listQ.data?.total ?? 0;
-  const period = `Invoices issued ${formatRange(range)} (IST)`;
-
-  const openOverdue = () =>
-    navigate({
-      to: "/admin/finance/invoices",
-      search: { scope: "overdue", from: range.from, to: range.to },
-    });
+  const kpi = {
+    isLoading: collectionQ.isLoading,
+    isError: collectionQ.isError,
+    onRetry: () => collectionQ.refetch(),
+  };
+  const money = (paise: number | undefined) => ({
+    value: formatInrCompact(paise ?? 0),
+    valueTitle: formatInr(paise ?? 0),
+  });
 
   return (
-    <section className="space-y-4 sm:space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-xl font-bold text-foreground sm:text-2xl">
-          DSO &amp; aging
-        </h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <DateRangeFilter value={range} onChange={setRange} />
-          {showExport && (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-muted-foreground">
+          Figures for invoices issued{" "}
+          <span className="font-medium text-foreground">{formatRange(range)}</span> (IST)
+        </p>
+        <DateRangeFilter value={range} onChange={setRange} />
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+        <FinanceKpiTile
+          {...kpi}
+          {...money(c?.billed_paise)}
+          icon={FileText}
+          label="Total billed"
+          caption={
+            c
+              ? `${n(c.eligible_invoice_count)} invoice${c.eligible_invoice_count === 1 ? "" : "s"} issued in this period`
+              : "Invoices issued in this period"
+          }
+        />
+        <FinanceKpiTile
+          {...kpi}
+          {...money(c?.received_paise)}
+          icon={Wallet}
+          label="Payments received"
+          caption="Successful payments on these invoices"
+        />
+        <FinanceKpiTile
+          {...kpi}
+          {...money(c?.refunded_paise)}
+          icon={Undo2}
+          label="Refunded"
+          caption="Completed refunds on these invoices"
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={Percent}
+          label="Collection rate"
+          value={pct(c?.collection_rate_pct ?? 0)}
+          caption={
+            c && c.billed_paise > 0
+              ? `${formatInrCompact(c.collected_paise)} collected of ${formatInrCompact(c.billed_paise)} billed (net of refunds)`
+              : "No billed invoices in this period"
+          }
+        />
+        <FinanceKpiTile
+          {...kpi}
+          {...money(c?.pending_paise)}
+          icon={Coins}
+          label="Pending payments"
+          caption="Billed in this period, not yet collected"
+        />
+        <FinanceKpiTile
+          {...kpi}
+          icon={AlertTriangle}
+          label="Overdue invoices"
+          value={n(c?.overdue_count ?? 0)}
+          caption={
+            c && c.due_unpaid_count > 0
+              ? `${formatInrCompact(c.overdue_balance_paise)} overdue · ${pct(c.overdue_pct)} of ${n(c.due_unpaid_count)} unpaid${onOpenOverdue ? " · open list" : ""}`
+              : "No unpaid invoices in this period"
+          }
+          onClick={
+            onOpenOverdue && c && c.overdue_count > 0 ? () => onOpenOverdue(range) : undefined
+          }
+          actionLabel={
+            c
+              ? `View ${c.overdue_count} overdue invoice${c.overdue_count === 1 ? "" : "s"}`
+              : undefined
+          }
+        />
+      </div>
+
+      <ReportCard
+        icon={CalendarClock}
+        title="Aging buckets"
+        description="Every unpaid balance by days overdue — not limited to the period above"
+      >
+        {bucketsQ.isLoading ? (
+          <Skeleton className="h-64 w-full rounded-xl" />
+        ) : bucketsQ.isError || !bucketsQ.data ? (
+          <div className="grid h-40 place-items-center text-center" role="alert">
+            <div>
+              <p className="text-sm text-muted-foreground">Couldn’t load the aging buckets.</p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3"
+                onClick={() => bucketsQ.refetch()}
+              >
+                Try again
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <DsoChart aging={bucketsQ.data.aging_paise} />
+        )}
+      </ReportCard>
+
+      <ReportCard
+        icon={ListChecks}
+        title="Unpaid invoices"
+        description="Every invoice with a balance, most days overdue first"
+        actions={
+          showExport ? (
             <ExportButton
               filename="aging-report"
-              title="DSO & aging"
+              title="Unpaid invoices by age"
               rows={rows}
               columns={agingCsv}
+              className="h-10 rounded-xl"
               loadRows={async () =>
-                (await exportFn({ data: { property_id: propertyId } })) as unknown as AgingRow[]
+                (await exportFn({ data: { property_id: propertyId } })).map((r) => ({ ...r }))
               }
             />
-          )}
-        </div>
-      </div>
-
-      <p className="text-sm font-medium text-foreground" data-testid="report-period">
-        {period}
-      </p>
-
-      {collectionQ.isError && (
-        <p className="rounded-2xl border border-dashed border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-          {collectionQ.error instanceof Error
-            ? collectionQ.error.message
-            : "Could not load the report."}
-        </p>
-      )}
-
-      {c && (
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-6">
-          <Kpi
-            icon={FileText}
-            label="Total billed"
-            value={formatInr(c.billed_paise)}
-            tone="info"
-            className="col-span-2 lg:col-span-2"
-            detail={
-              <p>
-                {c.eligible_invoice_count} invoice{c.eligible_invoice_count === 1 ? "" : "s"} issued
-                in this period
-              </p>
-            }
-          />
-          <Kpi
-            icon={Wallet}
-            label="Payments received"
-            value={formatInr(c.received_paise)}
-            tone="success"
-            className="lg:col-span-2"
-            detail={<p>Successful payments on these invoices</p>}
-          />
-          <Kpi
-            icon={Undo2}
-            label="Refunded amount"
-            value={formatInr(c.refunded_paise)}
-            tone="warning"
-            className="lg:col-span-2"
-            detail={<p>Completed refunds on these invoices</p>}
-          />
-          <Kpi
-            icon={Percent}
-            label="Collection rate"
-            value={pct(c.collection_rate_pct)}
-            tone="success"
-            className="col-span-2 lg:col-span-2"
-            detail={
-              c.billed_paise === 0 ? (
-                <p>No billed invoices in this period</p>
-              ) : (
-                <>
-                  <p>
-                    {formatInr(c.collected_paise)} collected of {formatInr(c.billed_paise)} billed
-                  </p>
-                  <p>
-                    ({formatInr(c.received_paise)} received − {formatInr(c.refunded_paise)}{" "}
-                    refunded)
-                  </p>
-                </>
-              )
-            }
-          />
-          <Kpi
-            icon={Wallet}
-            label="Pending payments"
-            value={formatInr(c.pending_paise)}
-            tone="warning"
-            className="col-span-2 lg:col-span-2"
-          />
-          <Kpi
-            icon={AlertTriangle}
-            label="Overdue invoices"
-            value={String(c.overdue_count)}
-            tone="warning"
-            className="col-span-2 lg:col-span-2"
-            onClick={openOverdue}
-            ariaLabel={`View ${c.overdue_count} overdue invoice${c.overdue_count === 1 ? "" : "s"}`}
-            detail={
-              c.due_unpaid_count === 0 ? (
-                <p>No unpaid invoices in this period</p>
-              ) : (
-                <>
-                  <p>
-                    {pct(c.overdue_pct)} of {c.due_unpaid_count} unpaid invoice
-                    {c.due_unpaid_count === 1 ? "" : "s"}
-                  </p>
-                  <p>{formatInr(c.overdue_balance_paise)} overdue · click to view the list</p>
-                </>
-              )
-            }
-          />
-        </div>
-      )}
-
-      {bucketsQ.data && (
-        <div className="rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient sm:p-6">
-          <h3 className="text-sm font-semibold text-foreground">DSO aging buckets (₹)</h3>
-          <p className="mb-4 text-xs text-muted-foreground">
-            All unpaid invoices of this property, whatever their issue date (not limited to the
-            period above).
-          </p>
-          <DsoChart aging={bucketsQ.data.aging_paise} />
-        </div>
-      )}
-
-      <div className="space-y-2">
+          ) : null
+        }
+      >
         <ReportTable
+          bare
+          isServerPaged
           rows={rows}
           columns={agingCols}
-          pageSize={AGING_PAGE_SIZE}
           isLoading={listQ.isLoading}
-          empty="No overdue invoices. 🎉"
+          isError={listQ.isError}
+          onRetry={() => listQ.refetch()}
+          rowKey={(r) => r.id}
+          empty="No unpaid invoices — everything billed has been paid."
         />
-        {total > 0 && (
-          <PaginationBar
-            page={page}
-            pageSize={AGING_PAGE_SIZE}
-            total={total}
-            onPageChange={setPage}
-          />
-        )}
-      </div>
-    </section>
+        {total > AGING_PAGE_SIZE ? (
+          <div className="mt-2 border-t border-border/60 pt-2">
+            <PaginationBar
+              page={page}
+              pageSize={AGING_PAGE_SIZE}
+              total={total}
+              onPageChange={setPage}
+            />
+          </div>
+        ) : null}
+      </ReportCard>
+    </div>
   );
 }
+
+const n = (v: number) => v.toLocaleString("en-IN");
 
 export type { AgingInvoice };

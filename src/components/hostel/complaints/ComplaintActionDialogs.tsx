@@ -54,25 +54,33 @@ import {
   wardensForBlock,
   type PropertyComplaint,
 } from "@/lib/property-complaints";
-import { saveAdminComplaint } from "@/lib/property-complaints.functions";
+import type { ComplaintsArea } from "@/lib/complaints-access";
+import { saveAdminComplaint, setStaffComplaintStatus } from "@/lib/property-complaints.functions";
 import { cn, getErrorMessage } from "@/lib/utils";
 import { reopenOverrideReasonError, resolutionSummaryError } from "@/schemas/complaint";
 
-/** One status change: Assign (pick a warden), Start working, Resolve (summary), Reopen override. */
+/**
+ * One status change: Assign (pick a warden), Start working, Resolve (summary), Reopen override.
+ * In the Warden and Accountant areas Start working / Resolve go through setStaffComplaintStatus (the
+ * caller's own RLS scope); the Admin writes stay on saveAdminComplaint.
+ */
 export function ComplaintStatusDialog({
   complaint,
   target,
   wardens,
+  area,
   onClose,
   onDone,
 }: {
   complaint: PropertyComplaint;
   target: StatusTarget;
   wardens: WardenData | undefined;
+  area: ComplaintsArea;
   onClose: () => void;
   onDone: () => void;
 }) {
   const saveFn = useServerFn(saveAdminComplaint);
+  const staffStatusFn = useServerFn(setStaffComplaintStatus);
   const [warden, setWarden] = useState(complaint.assigned_to ?? "");
   const [text, setText] = useState("");
   const [touched, setTouched] = useState(false);
@@ -98,6 +106,15 @@ export function ComplaintStatusDialog({
       if (target === "REOPENED") {
         await reopenComplaintWithOverride(complaint.id, text);
         toast.success("Complaint reopened (override recorded)");
+      } else if (area !== "admin" && (target === "IN_PROGRESS" || target === "RESOLVED")) {
+        await staffStatusFn({
+          data: {
+            complaint_id: complaint.id,
+            status: target,
+            ...(target === "RESOLVED" ? { resolution_summary: text } : {}),
+          },
+        });
+        toast.success(target === "RESOLVED" ? "Marked resolved" : "Work started");
       } else {
         await saveFn({
           data: {

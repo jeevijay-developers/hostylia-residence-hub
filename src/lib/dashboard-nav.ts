@@ -182,6 +182,9 @@ export const SIDEBAR_NAV: Partial<Record<NonNullable<AppRole>, NavItem[]>> = {
     // underlying keys by default (see FINANCE_KEYS in warden-permissions.ts).
     { label: "Finance", to: "/warden/finance", icon: Wallet, module: "finance_any" },
     { label: "Notices", to: "/warden/notices", icon: BellRing, module: "notices" },
+    // Read-only view of the property's staff roster (RLS: warden_can_read_property). No module
+    // key: every Warden can see who works at their property, like Students.
+    { label: "Staff", to: "/warden/staff", icon: UserCog },
     { label: "Reports", to: "/warden/reports", icon: FileBarChart, module: "reports_view" },
   ],
   STUDENT: [
@@ -286,6 +289,7 @@ export const MORE_NAV: Partial<Record<NonNullable<AppRole>, NavItem[]>> = {
       icon: CalendarCheck,
       module: "allocations_create",
     },
+    { label: "Staff", to: "/warden/staff", icon: UserCog },
     { label: "Reports", to: "/warden/reports", icon: FileBarChart, module: "reports_view" },
   ],
   STUDENT: [

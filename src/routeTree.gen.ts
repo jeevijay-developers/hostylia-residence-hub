@@ -104,6 +104,7 @@ import { Route as AuthenticatedWardenRefundsRouteImport } from './routes/_authen
 import { Route as AuthenticatedWardenReportsRouteImport } from './routes/_authenticated/warden.reports'
 import { Route as AuthenticatedWardenRevenueRouteImport } from './routes/_authenticated/warden.revenue'
 import { Route as AuthenticatedWardenRoomsBedsRouteImport } from './routes/_authenticated/warden.rooms-beds'
+import { Route as AuthenticatedWardenStaffRouteImport } from './routes/_authenticated/warden.staff'
 import { Route as AuthenticatedWardenStudentsRouteImport } from './routes/_authenticated/warden.students'
 import { Route as AuthenticatedAccountantProfileIndexRouteImport } from './routes/_authenticated/accountant.profile.index'
 import { Route as AuthenticatedAccountantProfileChangePasswordRouteImport } from './routes/_authenticated/accountant.profile.change-password'
@@ -122,10 +123,12 @@ import { Route as AuthenticatedAdminPropertiesIndexRouteImport } from './routes/
 import { Route as AuthenticatedAdminPropertiesNewRouteImport } from './routes/_authenticated/admin.properties.new'
 import { Route as AuthenticatedAdminStudentsIndexRouteImport } from './routes/_authenticated/admin.students.index'
 import { Route as AuthenticatedAdminStudentsIdRouteImport } from './routes/_authenticated/admin.students.$id'
+import { Route as AuthenticatedAdminSupportIndexRouteImport } from './routes/_authenticated/admin.support.index'
 import { Route as AuthenticatedAdminSupportIdRouteImport } from './routes/_authenticated/admin.support.$id'
 import { Route as AuthenticatedParentProfileIndexRouteImport } from './routes/_authenticated/parent.profile.index'
 import { Route as AuthenticatedParentProfileChangePasswordRouteImport } from './routes/_authenticated/parent.profile.change-password'
 import { Route as AuthenticatedParentProfileEditRouteImport } from './routes/_authenticated/parent.profile.edit'
+import { Route as AuthenticatedSuperAdminTenantsIndexRouteImport } from './routes/_authenticated/super-admin.tenants.index'
 import { Route as AuthenticatedSuperAdminTenantsNewRouteImport } from './routes/_authenticated/super-admin.tenants.new'
 import { Route as AuthenticatedWardenMoveOutIdRouteImport } from './routes/_authenticated/warden.move-out.$id'
 import { Route as AuthenticatedWardenProfileIndexRouteImport } from './routes/_authenticated/warden.profile.index'
@@ -682,6 +685,12 @@ const AuthenticatedWardenRoomsBedsRoute =
     path: '/rooms-beds',
     getParentRoute: () => AuthenticatedWardenRoute,
   } as any)
+const AuthenticatedWardenStaffRoute =
+  AuthenticatedWardenStaffRouteImport.update({
+    id: '/staff',
+    path: '/staff',
+    getParentRoute: () => AuthenticatedWardenRoute,
+  } as any)
 const AuthenticatedWardenStudentsRoute =
   AuthenticatedWardenStudentsRouteImport.update({
     id: '/students',
@@ -790,6 +799,12 @@ const AuthenticatedAdminStudentsIdRoute =
     path: '/$id',
     getParentRoute: () => AuthenticatedAdminStudentsRoute,
   } as any)
+const AuthenticatedAdminSupportIndexRoute =
+  AuthenticatedAdminSupportIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedAdminSupportRoute,
+  } as any)
 const AuthenticatedAdminSupportIdRoute =
   AuthenticatedAdminSupportIdRouteImport.update({
     id: '/$id',
@@ -813,6 +828,12 @@ const AuthenticatedParentProfileEditRoute =
     id: '/profile/edit',
     path: '/profile/edit',
     getParentRoute: () => AuthenticatedParentRoute,
+  } as any)
+const AuthenticatedSuperAdminTenantsIndexRoute =
+  AuthenticatedSuperAdminTenantsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedSuperAdminTenantsRoute,
   } as any)
 const AuthenticatedSuperAdminTenantsNewRoute =
   AuthenticatedSuperAdminTenantsNewRouteImport.update({
@@ -1036,6 +1057,7 @@ export interface FileRoutesByFullPath {
   '/warden/reports': typeof AuthenticatedWardenReportsRoute
   '/warden/revenue': typeof AuthenticatedWardenRevenueRoute
   '/warden/rooms-beds': typeof AuthenticatedWardenRoomsBedsRoute
+  '/warden/staff': typeof AuthenticatedWardenStaffRoute
   '/warden/students': typeof AuthenticatedWardenStudentsRouteWithChildren
   '/accountant/profile/change-password': typeof AuthenticatedAccountantProfileChangePasswordRoute
   '/accountant/profile/edit': typeof AuthenticatedAccountantProfileEditRoute
@@ -1062,7 +1084,9 @@ export interface FileRoutesByFullPath {
   '/admin/profile/': typeof AuthenticatedAdminProfileIndexRoute
   '/admin/properties/': typeof AuthenticatedAdminPropertiesIndexRoute
   '/admin/students/': typeof AuthenticatedAdminStudentsIndexRoute
+  '/admin/support/': typeof AuthenticatedAdminSupportIndexRoute
   '/parent/profile/': typeof AuthenticatedParentProfileIndexRoute
+  '/super-admin/tenants/': typeof AuthenticatedSuperAdminTenantsIndexRoute
   '/warden/profile/': typeof AuthenticatedWardenProfileIndexRoute
   '/warden/students/': typeof AuthenticatedWardenStudentsIndexRoute
   '/admin/properties/$slug/attendance': typeof AuthenticatedAdminPropertiesSlugAttendanceRoute
@@ -1132,7 +1156,6 @@ export interface FileRoutesByTo {
   '/admin/reports': typeof AuthenticatedAdminReportsRoute
   '/admin/settings': typeof AuthenticatedAdminSettingsRoute
   '/admin/staff': typeof AuthenticatedAdminStaffRoute
-  '/admin/support': typeof AuthenticatedAdminSupportRouteWithChildren
   '/parent/attendance': typeof AuthenticatedParentAttendanceRoute
   '/parent/complaints': typeof AuthenticatedParentComplaintsRoute
   '/parent/gate-pass': typeof AuthenticatedParentGatePassRoute
@@ -1154,7 +1177,6 @@ export interface FileRoutesByTo {
   '/super-admin/impersonation': typeof AuthenticatedSuperAdminImpersonationRoute
   '/super-admin/plans': typeof AuthenticatedSuperAdminPlansRoute
   '/super-admin/support-tickets': typeof AuthenticatedSuperAdminSupportTicketsRoute
-  '/super-admin/tenants': typeof AuthenticatedSuperAdminTenantsRouteWithChildren
   '/warden/activity': typeof AuthenticatedWardenActivityRoute
   '/warden/allocations': typeof AuthenticatedWardenAllocationsRoute
   '/warden/attendance': typeof AuthenticatedWardenAttendanceRoute
@@ -1171,6 +1193,7 @@ export interface FileRoutesByTo {
   '/warden/reports': typeof AuthenticatedWardenReportsRoute
   '/warden/revenue': typeof AuthenticatedWardenRevenueRoute
   '/warden/rooms-beds': typeof AuthenticatedWardenRoomsBedsRoute
+  '/warden/staff': typeof AuthenticatedWardenStaffRoute
   '/accountant/profile/change-password': typeof AuthenticatedAccountantProfileChangePasswordRoute
   '/accountant/profile/edit': typeof AuthenticatedAccountantProfileEditRoute
   '/accountant/students/$id': typeof AuthenticatedAccountantStudentsIdRoute
@@ -1195,7 +1218,9 @@ export interface FileRoutesByTo {
   '/admin/profile': typeof AuthenticatedAdminProfileIndexRoute
   '/admin/properties': typeof AuthenticatedAdminPropertiesIndexRoute
   '/admin/students': typeof AuthenticatedAdminStudentsIndexRoute
+  '/admin/support': typeof AuthenticatedAdminSupportIndexRoute
   '/parent/profile': typeof AuthenticatedParentProfileIndexRoute
+  '/super-admin/tenants': typeof AuthenticatedSuperAdminTenantsIndexRoute
   '/warden/profile': typeof AuthenticatedWardenProfileIndexRoute
   '/warden/students': typeof AuthenticatedWardenStudentsIndexRoute
   '/admin/properties/$slug/attendance': typeof AuthenticatedAdminPropertiesSlugAttendanceRoute
@@ -1310,6 +1335,7 @@ export interface FileRoutesById {
   '/_authenticated/warden/reports': typeof AuthenticatedWardenReportsRoute
   '/_authenticated/warden/revenue': typeof AuthenticatedWardenRevenueRoute
   '/_authenticated/warden/rooms-beds': typeof AuthenticatedWardenRoomsBedsRoute
+  '/_authenticated/warden/staff': typeof AuthenticatedWardenStaffRoute
   '/_authenticated/warden/students': typeof AuthenticatedWardenStudentsRouteWithChildren
   '/_authenticated/accountant/profile/change-password': typeof AuthenticatedAccountantProfileChangePasswordRoute
   '/_authenticated/accountant/profile/edit': typeof AuthenticatedAccountantProfileEditRoute
@@ -1336,7 +1362,9 @@ export interface FileRoutesById {
   '/_authenticated/admin/profile/': typeof AuthenticatedAdminProfileIndexRoute
   '/_authenticated/admin/properties/': typeof AuthenticatedAdminPropertiesIndexRoute
   '/_authenticated/admin/students/': typeof AuthenticatedAdminStudentsIndexRoute
+  '/_authenticated/admin/support/': typeof AuthenticatedAdminSupportIndexRoute
   '/_authenticated/parent/profile/': typeof AuthenticatedParentProfileIndexRoute
+  '/_authenticated/super-admin/tenants/': typeof AuthenticatedSuperAdminTenantsIndexRoute
   '/_authenticated/warden/profile/': typeof AuthenticatedWardenProfileIndexRoute
   '/_authenticated/warden/students/': typeof AuthenticatedWardenStudentsIndexRoute
   '/_authenticated/admin/properties/$slug/attendance': typeof AuthenticatedAdminPropertiesSlugAttendanceRoute
@@ -1451,6 +1479,7 @@ export interface FileRouteTypes {
     | '/warden/reports'
     | '/warden/revenue'
     | '/warden/rooms-beds'
+    | '/warden/staff'
     | '/warden/students'
     | '/accountant/profile/change-password'
     | '/accountant/profile/edit'
@@ -1477,7 +1506,9 @@ export interface FileRouteTypes {
     | '/admin/profile/'
     | '/admin/properties/'
     | '/admin/students/'
+    | '/admin/support/'
     | '/parent/profile/'
+    | '/super-admin/tenants/'
     | '/warden/profile/'
     | '/warden/students/'
     | '/admin/properties/$slug/attendance'
@@ -1547,7 +1578,6 @@ export interface FileRouteTypes {
     | '/admin/reports'
     | '/admin/settings'
     | '/admin/staff'
-    | '/admin/support'
     | '/parent/attendance'
     | '/parent/complaints'
     | '/parent/gate-pass'
@@ -1569,7 +1599,6 @@ export interface FileRouteTypes {
     | '/super-admin/impersonation'
     | '/super-admin/plans'
     | '/super-admin/support-tickets'
-    | '/super-admin/tenants'
     | '/warden/activity'
     | '/warden/allocations'
     | '/warden/attendance'
@@ -1586,6 +1615,7 @@ export interface FileRouteTypes {
     | '/warden/reports'
     | '/warden/revenue'
     | '/warden/rooms-beds'
+    | '/warden/staff'
     | '/accountant/profile/change-password'
     | '/accountant/profile/edit'
     | '/accountant/students/$id'
@@ -1610,7 +1640,9 @@ export interface FileRouteTypes {
     | '/admin/profile'
     | '/admin/properties'
     | '/admin/students'
+    | '/admin/support'
     | '/parent/profile'
+    | '/super-admin/tenants'
     | '/warden/profile'
     | '/warden/students'
     | '/admin/properties/$slug/attendance'
@@ -1724,6 +1756,7 @@ export interface FileRouteTypes {
     | '/_authenticated/warden/reports'
     | '/_authenticated/warden/revenue'
     | '/_authenticated/warden/rooms-beds'
+    | '/_authenticated/warden/staff'
     | '/_authenticated/warden/students'
     | '/_authenticated/accountant/profile/change-password'
     | '/_authenticated/accountant/profile/edit'
@@ -1750,7 +1783,9 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/profile/'
     | '/_authenticated/admin/properties/'
     | '/_authenticated/admin/students/'
+    | '/_authenticated/admin/support/'
     | '/_authenticated/parent/profile/'
+    | '/_authenticated/super-admin/tenants/'
     | '/_authenticated/warden/profile/'
     | '/_authenticated/warden/students/'
     | '/_authenticated/admin/properties/$slug/attendance'
@@ -2465,6 +2500,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedWardenRoomsBedsRouteImport
       parentRoute: typeof AuthenticatedWardenRoute
     }
+    '/_authenticated/warden/staff': {
+      id: '/_authenticated/warden/staff'
+      path: '/staff'
+      fullPath: '/warden/staff'
+      preLoaderRoute: typeof AuthenticatedWardenStaffRouteImport
+      parentRoute: typeof AuthenticatedWardenRoute
+    }
     '/_authenticated/warden/students': {
       id: '/_authenticated/warden/students'
       path: '/students'
@@ -2591,6 +2633,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminStudentsIdRouteImport
       parentRoute: typeof AuthenticatedAdminStudentsRoute
     }
+    '/_authenticated/admin/support/': {
+      id: '/_authenticated/admin/support/'
+      path: '/'
+      fullPath: '/admin/support/'
+      preLoaderRoute: typeof AuthenticatedAdminSupportIndexRouteImport
+      parentRoute: typeof AuthenticatedAdminSupportRoute
+    }
     '/_authenticated/admin/support/$id': {
       id: '/_authenticated/admin/support/$id'
       path: '/$id'
@@ -2618,6 +2667,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/parent/profile/edit'
       preLoaderRoute: typeof AuthenticatedParentProfileEditRouteImport
       parentRoute: typeof AuthenticatedParentRoute
+    }
+    '/_authenticated/super-admin/tenants/': {
+      id: '/_authenticated/super-admin/tenants/'
+      path: '/'
+      fullPath: '/super-admin/tenants/'
+      preLoaderRoute: typeof AuthenticatedSuperAdminTenantsIndexRouteImport
+      parentRoute: typeof AuthenticatedSuperAdminTenantsRoute
     }
     '/_authenticated/super-admin/tenants/new': {
       id: '/_authenticated/super-admin/tenants/new'
@@ -2954,11 +3010,13 @@ const AuthenticatedAdminStudentsRouteWithChildren =
 
 interface AuthenticatedAdminSupportRouteChildren {
   AuthenticatedAdminSupportIdRoute: typeof AuthenticatedAdminSupportIdRoute
+  AuthenticatedAdminSupportIndexRoute: typeof AuthenticatedAdminSupportIndexRoute
 }
 
 const AuthenticatedAdminSupportRouteChildren: AuthenticatedAdminSupportRouteChildren =
   {
     AuthenticatedAdminSupportIdRoute: AuthenticatedAdminSupportIdRoute,
+    AuthenticatedAdminSupportIndexRoute: AuthenticatedAdminSupportIndexRoute,
   }
 
 const AuthenticatedAdminSupportRouteWithChildren =
@@ -3064,12 +3122,15 @@ const AuthenticatedStudentRouteWithChildren =
 
 interface AuthenticatedSuperAdminTenantsRouteChildren {
   AuthenticatedSuperAdminTenantsNewRoute: typeof AuthenticatedSuperAdminTenantsNewRoute
+  AuthenticatedSuperAdminTenantsIndexRoute: typeof AuthenticatedSuperAdminTenantsIndexRoute
 }
 
 const AuthenticatedSuperAdminTenantsRouteChildren: AuthenticatedSuperAdminTenantsRouteChildren =
   {
     AuthenticatedSuperAdminTenantsNewRoute:
       AuthenticatedSuperAdminTenantsNewRoute,
+    AuthenticatedSuperAdminTenantsIndexRoute:
+      AuthenticatedSuperAdminTenantsIndexRoute,
   }
 
 const AuthenticatedSuperAdminTenantsRouteWithChildren =
@@ -3142,6 +3203,7 @@ interface AuthenticatedWardenRouteChildren {
   AuthenticatedWardenReportsRoute: typeof AuthenticatedWardenReportsRoute
   AuthenticatedWardenRevenueRoute: typeof AuthenticatedWardenRevenueRoute
   AuthenticatedWardenRoomsBedsRoute: typeof AuthenticatedWardenRoomsBedsRoute
+  AuthenticatedWardenStaffRoute: typeof AuthenticatedWardenStaffRoute
   AuthenticatedWardenStudentsRoute: typeof AuthenticatedWardenStudentsRouteWithChildren
   AuthenticatedWardenMoveOutIdRoute: typeof AuthenticatedWardenMoveOutIdRoute
   AuthenticatedWardenProfileChangePasswordRoute: typeof AuthenticatedWardenProfileChangePasswordRoute
@@ -3166,6 +3228,7 @@ const AuthenticatedWardenRouteChildren: AuthenticatedWardenRouteChildren = {
   AuthenticatedWardenReportsRoute: AuthenticatedWardenReportsRoute,
   AuthenticatedWardenRevenueRoute: AuthenticatedWardenRevenueRoute,
   AuthenticatedWardenRoomsBedsRoute: AuthenticatedWardenRoomsBedsRoute,
+  AuthenticatedWardenStaffRoute: AuthenticatedWardenStaffRoute,
   AuthenticatedWardenStudentsRoute:
     AuthenticatedWardenStudentsRouteWithChildren,
   AuthenticatedWardenMoveOutIdRoute: AuthenticatedWardenMoveOutIdRoute,

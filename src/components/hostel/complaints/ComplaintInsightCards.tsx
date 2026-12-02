@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Cell, Pie, PieChart, ResponsiveContainer } from "recharts";
+import { SvgDonut } from "@/components/charts/SvgCharts";
 
 import {
   ComplaintPriorityPill,
@@ -39,7 +39,14 @@ export function ComplaintInsightsCard({
   isLoading?: boolean;
   isError?: boolean;
 }) {
-  const g = stats?.groups ?? { OPEN: 0, ASSIGNED: 0, IN_PROGRESS: 0, RESOLVED: 0, CLOSED: 0 };
+  const g = stats?.groups ?? {
+    OPEN: 0,
+    ASSIGNED: 0,
+    IN_PROGRESS: 0,
+    RESOLVED: 0,
+    CLOSED: 0,
+    CANCELLED: 0,
+  };
   const slices = [
     { key: "open", label: "Open", value: g.OPEN, fill: "var(--info)", dot: "bg-info" },
     {
@@ -70,6 +77,18 @@ export function ComplaintInsightsCard({
       fill: "var(--muted-foreground)",
       dot: "bg-muted-foreground",
     },
+    // Only listed when there are any, so the legend stays short.
+    ...(g.CANCELLED > 0
+      ? [
+          {
+            key: "cancelled",
+            label: "Cancelled",
+            value: g.CANCELLED,
+            fill: "var(--chart-cat-3)",
+            dot: "bg-chart-cat-3",
+          },
+        ]
+      : []),
   ];
   const total = slices.reduce((s, x) => s + x.value, 0);
   const ring =
@@ -95,27 +114,7 @@ export function ComplaintInsightsCard({
         ) : (
           <div className="flex flex-col items-center gap-5 sm:flex-row">
             <div className="relative h-[140px] w-[140px] shrink-0">
-              <ResponsiveContainer>
-                <PieChart>
-                  <Pie
-                    data={ring}
-                    dataKey="value"
-                    nameKey="key"
-                    innerRadius="72%"
-                    outerRadius="100%"
-                    startAngle={90}
-                    endAngle={-270}
-                    paddingAngle={ring.length > 1 ? 2 : 0}
-                    stroke="var(--card)"
-                    strokeWidth={2}
-                    isAnimationActive={false}
-                  >
-                    {ring.map((s) => (
-                      <Cell key={s.key} fill={s.fill} />
-                    ))}
-                  </Pie>
-                </PieChart>
-              </ResponsiveContainer>
+              <SvgDonut segments={ring} className="h-full w-full" />
               <div className="pointer-events-none absolute inset-0 grid place-items-center text-center">
                 <div>
                   <p className="font-display text-2xl font-semibold text-foreground tabular-nums">
@@ -295,17 +294,20 @@ function Tile({
   );
 }
 
+/** New complaint / Assign warden / Export — each tile only when its handler is given. */
 export function ComplaintQuickActionsCard({
   onNew,
   onAssign,
   onExport,
   isExporting,
 }: {
-  onNew: () => void;
-  onAssign: () => void;
-  onExport: () => void;
+  onNew?: () => void;
+  onAssign?: () => void;
+  onExport?: () => void;
   isExporting: boolean;
 }) {
+  const tiles = [onNew, onAssign, onExport].filter(Boolean).length;
+  if (tiles === 0) return null;
   return (
     <Card className="rounded-2xl border-border/80 shadow-card-ambient">
       <CardHeader className="pb-3">
@@ -315,21 +317,32 @@ export function ComplaintQuickActionsCard({
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <div className="grid grid-cols-3 gap-2.5">
-          <Tile icon={Plus} onClick={onNew}>
-            New complaint
-          </Tile>
-          <Tile icon={UserPlus} onClick={onAssign}>
-            Assign warden
-          </Tile>
-          <Tile
-            icon={isExporting ? Loader2 : Download}
-            onClick={onExport}
-            disabled={isExporting}
-            title="Download the current filtered list as CSV"
-          >
-            Export
-          </Tile>
+        <div
+          className={cn(
+            "grid gap-2.5",
+            tiles === 3 ? "grid-cols-3" : tiles === 2 ? "grid-cols-2" : "grid-cols-1",
+          )}
+        >
+          {onNew ? (
+            <Tile icon={Plus} onClick={onNew}>
+              New complaint
+            </Tile>
+          ) : null}
+          {onAssign ? (
+            <Tile icon={UserPlus} onClick={onAssign}>
+              Assign warden
+            </Tile>
+          ) : null}
+          {onExport ? (
+            <Tile
+              icon={isExporting ? Loader2 : Download}
+              onClick={onExport}
+              disabled={isExporting}
+              title="Download the current filtered list as CSV"
+            >
+              Export
+            </Tile>
+          ) : null}
         </div>
       </CardContent>
     </Card>

@@ -299,10 +299,12 @@ export function useComplaintComments(complaintId: string | null) {
  */
 export function useCanOverrideReopen(
   complaint: Pick<ComplaintRow, "tenant_id" | "property_id" | "status">,
+  /** false skips the check (e.g. a Warden, who can never hold the override). */
+  enabled = true,
 ) {
   return useQuery({
     queryKey: ["complaint-reopen-override-permission", complaint.tenant_id, complaint.property_id],
-    enabled: complaint.status === "RESOLVED" || complaint.status === "CLOSED",
+    enabled: enabled && (complaint.status === "RESOLVED" || complaint.status === "CLOSED"),
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const { data, error } = await supabase.rpc("can_override_reopen_complaint", {

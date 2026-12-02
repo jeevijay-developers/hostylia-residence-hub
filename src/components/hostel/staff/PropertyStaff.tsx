@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CalendarCheck, CalendarClock, Plus, UserRoundCheck, Users } from "lucide-react";
+import { CalendarCheck, CalendarClock, UserRoundCheck, Users } from "lucide-react";
 import { toast } from "sonner";
 
-import { KpiTile } from "@/components/hostel/overview/KpiTile";
+import { FinanceKpiTile } from "@/components/hostel/finance/FinanceKpiTile";
 import { PropertyHero, PropertyTabs } from "@/components/hostel/overview/PropertyHero";
 import type { OverviewProperty } from "@/components/hostel/overview/PropertyOverview";
 import {
@@ -39,6 +39,8 @@ import {
   type StaffKpis,
   type StaffStatus,
 } from "@/lib/property-staff";
+import { StaffAttendanceRegister } from "./StaffAttendanceRegister";
+import { StaffDetailsSheet } from "./StaffDetailsSheet";
 import { StaffDirectoryCard } from "./StaffDirectoryCard";
 import { StaffFormDialog, type StaffFormMode } from "./StaffFormDialog";
 import { AssignShiftDialog, LeaveRequestsDialog, MarkAttendanceDialog } from "./StaffOpsDialogs";
@@ -56,9 +58,10 @@ type OpenDialog = "assign" | "attendance" | "leave" | null;
 /**
  * A property's Staff tab: the staff roster (job designations — Warden,
  * Accountant, Caretaker, Security, Housekeeping, Mess Manager, Maintenance —
- * not app roles), staff KPIs, role split, shifts, daily attendance, leave and a
- * CSV report. App logins for Wardens / Accountants stay in Staff & permissions;
- * a roster row can link to one.
+ * not app roles), staff KPIs, role split, shifts, attendance (today or any
+ * earlier day), leave, a per-person details panel with an attendance calendar,
+ * a monthly attendance register and a CSV report. App logins for Wardens /
+ * Accountants stay in Staff (permissions); a roster row can link to one.
  */
 export function PropertyStaff({ property }: { property: OverviewProperty }) {
   const qc = useQueryClient();
@@ -101,6 +104,9 @@ export function PropertyStaff({ property }: { property: OverviewProperty }) {
   }, [staff]);
 
   const kpiLoading = summaryQ.isLoading;
+  // A failed summary shows "—" with Try again on every tile, never a made-up 0.
+  const kpi = { isLoading: kpiLoading, isError: summaryFailed, onRetry: () => summaryQ.refetch() };
+  const n = (v: number) => v.toLocaleString("en-IN");
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["property-staff", property.id] });
@@ -110,6 +116,9 @@ export function PropertyStaff({ property }: { property: OverviewProperty }) {
   const [form, setForm] = useState<{ key: number; mode: StaffFormMode } | null>(null);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [removing, setRemoving] = useState<RosterStaff | null>(null);
+  // The details panel follows the loaded roster, so it shows fresh data after any change.
+  const [viewingId, setViewingId] = useState<string | null>(null);
+  const viewing = viewingId ? (staff.find((s) => s.id === viewingId) ?? null) : null;
 
   /** Actions that need the loaded roster; explain instead of failing silently. */
   const withRoster = (fn: () => void) => () => {
@@ -144,6 +153,7 @@ export function PropertyStaff({ property }: { property: OverviewProperty }) {
     onSuccess: (_, s) => {
       toast.success(`${s.full_name} removed from staff`);
       setRemoving(null);
+      if (viewingId === s.id) setViewingId(null);
       refresh();
     },
     onError: (e: Error) => toast.error(e.message),
@@ -221,43 +231,35 @@ export function PropertyStaff({ property }: { property: OverviewProperty }) {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
-        <KpiTile
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+        <FinanceKpiTile
+          {...kpi}
           icon={Users}
           label="Total staff"
-          value={summaryFailed ? null : kpis.total}
-          isLoading={kpiLoading}
-          caption={summaryFailed ? "Couldn’t load" : "On this property's roster"}
+          value={n(kpis.total)}
+          caption="On this property's roster"
         />
-        <KpiTile
+        <FinanceKpiTile
+          {...kpi}
           icon={UserRoundCheck}
           label="Active"
-          value={summaryFailed ? null : kpis.active}
-          isLoading={kpiLoading}
-          caption={summaryFailed ? "Couldn’t load" : "Working, not on leave"}
+          value={n(kpis.active)}
+          caption="Working, not on leave"
         />
-        <KpiTile
+        <FinanceKpiTile
+          {...kpi}
           icon={CalendarCheck}
           label="On duty today"
-          value={summaryFailed ? null : kpis.onDutyToday}
-          isLoading={kpiLoading}
-          caption={summaryFailed ? "Couldn’t load" : "Marked present today"}
+          value={n(kpis.onDutyToday)}
+          caption="Marked present today"
         />
-        <KpiTile
+        <FinanceKpiTile
+          {...kpi}
           icon={CalendarClock}
           label="On leave"
-          value={summaryFailed ? null : kpis.onLeave}
-          isLoading={kpiLoading}
-          caption={summaryFailed ? "Couldn’t load" : "On leave today"}
+          value={n(kpis.onLeave)}
+          caption="On leave today"
         />
-        <Button
-          size="lg"
-          className="h-14 rounded-2xl px-6 text-base font-semibold shadow-card-ambient sm:col-span-2 xl:col-span-1 xl:h-auto"
-          onClick={onAddStaff}
-        >
-          <Plus className="h-5 w-5" />
-          Add staff
-        </Button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_420px]">
@@ -269,11 +271,15 @@ export function PropertyStaff({ property }: { property: OverviewProperty }) {
           loginsError={loginsQ.isError}
           onRetryLogins={() => loginsQ.refetch()}
           blockNames={blockNames}
+          onAddStaff={onAddStaff}
           actions={{
-            onEdit: (s) => openForm({ kind: "edit", staff: s }),
-            onStatus: (s, status) => statusMut.mutate({ s, status }),
-            onRemove: (s) => setRemoving(s),
-            onAddFromLogin: (l) => withRoster(() => openForm({ kind: "create", fromLogin: l }))(),
+            onView: (s) => setViewingId(s.id),
+            manage: {
+              onEdit: (s) => openForm({ kind: "edit", staff: s }),
+              onStatus: (s, status) => statusMut.mutate({ s, status }),
+              onRemove: (s) => setRemoving(s),
+              onAddFromLogin: (l) => withRoster(() => openForm({ kind: "create", fromLogin: l }))(),
+            },
           }}
         />
         {/* Quick actions first (the user's call): they're the most used, so they sit at the top. */}
@@ -289,6 +295,36 @@ export function PropertyStaff({ property }: { property: OverviewProperty }) {
           <StaffByRoleCard counts={roleCounts} isLoading={kpiLoading} isError={summaryFailed} />
         </div>
       </div>
+
+      <StaffAttendanceRegister
+        propertyId={property.id}
+        staff={staff}
+        today={today}
+        isRosterLoading={kpiLoading}
+      />
+
+      {viewing ? (
+        <StaffDetailsSheet
+          key={viewing.id}
+          staff={viewing}
+          propertyId={property.id}
+          today={today}
+          todayMark={summary?.today.get(viewing.id)}
+          blockName={viewing.block_id ? (blockNames.get(viewing.block_id) ?? null) : null}
+          onClose={() => setViewingId(null)}
+          manage={{
+            onEdit: () => {
+              setViewingId(null);
+              openForm({ kind: "edit", staff: viewing });
+            },
+            onStatus: (status) => statusMut.mutate({ s: viewing, status }),
+            onRemove: () => {
+              setViewingId(null);
+              setRemoving(viewing);
+            },
+          }}
+        />
+      ) : null}
 
       {form ? (
         <StaffFormDialog

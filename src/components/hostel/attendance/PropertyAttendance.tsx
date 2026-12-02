@@ -1,10 +1,7 @@
 import { useState } from "react";
 import { CalendarDays, Clock, UserCheck, UserX } from "lucide-react";
 
-import {
-  AttendanceStatusCard,
-  AttendanceTrendCard,
-} from "@/components/hostel/attendance/AttendanceCharts";
+import { lazyChart } from "@/components/charts/lazy-chart";
 import { AttendanceQuickActions } from "@/components/hostel/attendance/AttendanceQuickActions";
 import { TodayAttendanceCard } from "@/components/hostel/attendance/TodayAttendanceCard";
 import { TodayAttendanceTile } from "@/components/hostel/attendance/TodayAttendanceTile";
@@ -17,6 +14,18 @@ import {
   type TrendRange,
 } from "@/lib/property-attendance";
 import { usePropertyOverviewStats } from "@/lib/property-overview";
+
+// Charts load after the page renders (see lazyChart): the chart library stays out of this page's bundle.
+const AttendanceTrendCard = lazyChart(
+  () =>
+    import("@/components/hostel/attendance/AttendanceCharts").then((m) => m.AttendanceTrendCard),
+  340,
+);
+const AttendanceStatusCard = lazyChart(
+  () =>
+    import("@/components/hostel/attendance/AttendanceCharts").then((m) => m.AttendanceStatusCard),
+  340,
+);
 
 /**
  * A property's Attendance tab: today's attendance KPIs, the daily attendance

@@ -11,19 +11,28 @@
 --                                 RLS-undercount fixes payments and gate passes got).
 --   3. fn_add_student_charge    one-off ISSUED "Opening dues" invoice, optionally
 --                                 paid offline via record_manual_payment.
+--                                 Idempotent on p_request_id (invoices.client_request_id).
 --   4. fn_admit_student         register + optional VERIFIED + optional bed
 --                                 (PENDING_AGREEMENT allocation + SENT agreement)
---                                 + optional opening dues/payment.
+--                                 + optional opening dues/payment. Idempotent on
+--                                 the charge's p_request_id.
 --   5. fn_set_student_review_status  APPLICANT <-> VERIFIED, -> REJECTED, REJECTED -> APPLICANT.
 --   6. fn_staff_give_notice     staff records a notice the student gave in person.
 --   7. Index for the property KYC approvals queue.
+--   8. record_manual_payment    only a fee-plan invoice (fee_plan_id NOT NULL)
+--                                 activates a PENDING_PAYMENT stay; paying an
+--                                 opening-dues / one-off invoice never does.
+--                                 (The Razorpay webhook applies the same rule.)
 --
 -- fn_add_student_charge / fn_admit_student are SECURITY INVOKER: the caller's own
 -- RLS applies to every insert (students: can_create_students, invoices:
 -- can_create_invoices, allocations / agreements: the allocation policies), with
 -- explicit checks up front only to turn a bare RLS violation into a clear message.
+-- The two reads that must not be hidden by the caller's RLS (the student's open
+-- allocation and the idempotency replay) go through small SECURITY DEFINER
+-- helpers that re-check can_create_invoices themselves.
 -- ACTIVE is never set here: it still happens only when the student signs the
--- agreement and the first invoice is paid (activate_allocation).
+-- agreement and the first (fee-plan) invoice is paid (activate_allocation).
 
 -- ---------------------------------------------------------------------------
 -- 1. fn_register_student: + p_guardian_email (latest body: 20261106090000)
@@ -102,12 +111,123 @@ END $$;
 REVOKE ALL ON FUNCTION public.fn_invoice_number() FROM PUBLIC, anon;
 
 -- ---------------------------------------------------------------------------
+-- 3a. Idempotency key for opening-dues charges (and so for admissions)
+-- ---------------------------------------------------------------------------
+-- The client generates one uuid per charge draft and resends it on every retry
+-- (a lost response after the commit must not bill or record cash twice). The
+-- invoice carries it; the partial unique index is the final arbiter when two
+-- retries race.
+ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS client_request_id uuid;
+COMMENT ON COLUMN public.invoices.client_request_id IS
+  'Client-generated idempotency key of the request that created this invoice (fn_add_student_charge / fn_admit_student). Unique per tenant.';
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_invoices_tenant_client_request
+  ON public.invoices (tenant_id, client_request_id)
+  WHERE client_request_id IS NOT NULL;
+
+-- Result of the request that already used p_request_id in this tenant, or NULL.
+-- SECURITY DEFINER so the caller's invoice / payment / allocation read policies
+-- can't hide the original (e.g. staff with invoices_create but not
+-- allocations_view); can_create_invoices is re-checked so nobody else learns
+-- anything about the invoice. VOLATILE so a call right after a unique_violation
+-- takes a fresh snapshot and sees the row the racing retry just committed.
+CREATE OR REPLACE FUNCTION public.fn_student_charge_replay(p_tenant_id uuid, p_request_id uuid)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_invoice_id uuid;
+  v_invoice_number text;
+  v_student_id uuid;
+  v_property_id uuid;
+  v_alloc_id uuid;
+  v_admission text;
+  v_agreement_id uuid;
+  v_payment_id uuid;
+  v_payment_number text;
+BEGIN
+  IF v_uid IS NULL OR p_tenant_id IS NULL OR p_request_id IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT i.id, i.invoice_number, i.student_id, i.property_id, i.allocation_id, s.admission_number, a.agreement_id
+    INTO v_invoice_id, v_invoice_number, v_student_id, v_property_id, v_alloc_id, v_admission, v_agreement_id
+    FROM public.invoices i
+    LEFT JOIN public.students s ON s.id = i.student_id
+    LEFT JOIN public.allocations a ON a.id = i.allocation_id
+   WHERE i.tenant_id = p_tenant_id AND i.client_request_id = p_request_id;
+  IF v_invoice_id IS NULL OR NOT public.can_create_invoices(v_uid, p_tenant_id, v_property_id) THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT p.id, p.payment_number INTO v_payment_id, v_payment_number
+    FROM public.payments p
+   WHERE p.invoice_id = v_invoice_id AND p.notes = 'Recorded with opening dues'
+   ORDER BY p.created_at, p.id
+   LIMIT 1;
+
+  RETURN jsonb_build_object(
+    'student_id', v_student_id,
+    'property_id', v_property_id,
+    'admission_number', v_admission,
+    'allocation_id', v_alloc_id,
+    'agreement_id', v_agreement_id,
+    'invoice_id', v_invoice_id,
+    'invoice_number', v_invoice_number,
+    'payment_id', v_payment_id,
+    'payment_number', v_payment_number,
+    'replayed', true
+  );
+END $$;
+REVOKE ALL ON FUNCTION public.fn_student_charge_replay(uuid, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.fn_student_charge_replay(uuid, uuid) TO authenticated;
+
+-- The student's open allocation, read past the caller's RLS: a caller who may
+-- add charges but not view allocations must still get the invoice tied to the
+-- stay (move-out settlement deducts allocation invoices from the deposit).
+-- Same "Student not found" as fn_add_student_charge for anyone who couldn't
+-- add the charge anyway, so it leaks no allocation state.
+CREATE OR REPLACE FUNCTION public.fn_student_open_allocation_id(p_student_id uuid)
+RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_tenant uuid;
+  v_property uuid;
+  v_alloc_id uuid;
+BEGIN
+  SELECT s.tenant_id, s.property_id INTO v_tenant, v_property
+    FROM public.students s
+   WHERE s.id = p_student_id AND s.deleted_at IS NULL;
+  IF v_uid IS NULL OR v_tenant IS NULL OR NOT public.can_create_invoices(v_uid, v_tenant, v_property) THEN
+    RAISE EXCEPTION 'Student not found' USING ERRCODE = 'P0002';
+  END IF;
+
+  SELECT a.id INTO v_alloc_id
+    FROM public.allocations a
+   WHERE a.student_id = p_student_id AND a.deleted_at IS NULL
+     AND a.status IN ('PENDING_AGREEMENT', 'PENDING_PAYMENT', 'ACTIVE', 'NOTICE_GIVEN', 'MOVE_OUT_INSPECTION')
+   ORDER BY a.created_at DESC
+   LIMIT 1;
+  RETURN v_alloc_id;
+END $$;
+REVOKE ALL ON FUNCTION public.fn_student_open_allocation_id(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.fn_student_open_allocation_id(uuid) TO authenticated;
+
+-- ---------------------------------------------------------------------------
 -- 3. fn_add_student_charge: one-off opening-dues invoice (+ optional payment)
 -- ---------------------------------------------------------------------------
 -- Rent and deposit are NOT billed here (they bill automatically after the
 -- agreement is signed); this is for admission fee / back-dues / other one-offs.
 -- The invoice is tied to the student's open allocation (if any) so move-out
 -- settlement deducts it from the deposit like any other allocation invoice.
+-- A paid charge is fine even while the stay is PENDING_PAYMENT: the invoice has
+-- no fee plan, so record_manual_payment (section 8) does not activate the stay.
+--
+-- p_request_id: replaying a request id already used in the tenant returns the
+-- ORIGINAL invoice / payment (with replayed = true) and writes nothing; reusing
+-- it for a different student raises unique_violation.
+-- Dropped first: the trailing p_request_id changes the signature, and the old
+-- 8-arg version must not linger as an overload.
+DROP FUNCTION IF EXISTS public.fn_add_student_charge(uuid, bigint, date, text, bigint, text, text, date);
+
 CREATE OR REPLACE FUNCTION public.fn_add_student_charge(
   p_student_id uuid,
   p_amount_paise bigint,
@@ -116,7 +236,8 @@ CREATE OR REPLACE FUNCTION public.fn_add_student_charge(
   p_payment_amount_paise bigint DEFAULT NULL,
   p_payment_mode text DEFAULT NULL,
   p_payment_reference text DEFAULT NULL,
-  p_cheque_date date DEFAULT NULL
+  p_cheque_date date DEFAULT NULL,
+  p_request_id uuid DEFAULT NULL
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = public AS $$
 DECLARE
   v_uid uuid := auth.uid();
@@ -129,6 +250,8 @@ DECLARE
   v_invoice_id uuid;
   v_invoice_number text;
   v_pay public.payments;
+  v_replay jsonb;
+  v_constraint text;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'Not authenticated' USING ERRCODE = '42501';
@@ -172,41 +295,65 @@ BEGIN
     RAISE EXCEPTION 'You do not have permission to add charges for this student' USING ERRCODE = '42501';
   END IF;
 
-  IF v_pay_amount IS NOT NULL THEN
-    IF NOT public.can_create_payments(v_uid, v_student.tenant_id, v_student.property_id) THEN
-      RAISE EXCEPTION 'You do not have permission to record payments for this student' USING ERRCODE = '42501';
-    END IF;
-    -- record_manual_payment activates the student's PENDING_PAYMENT allocation on
-    -- ANY payment (crediting the full deposit). That must only happen through the
-    -- first invoice, never as a side effect of an opening-dues payment. Same
-    -- predicate as record_manual_payment's lookup (no deleted_at filter).
-    IF EXISTS (
-      SELECT 1 FROM public.allocations a
-      WHERE a.student_id = p_student_id AND a.status = 'PENDING_PAYMENT'
-    ) THEN
-      RAISE EXCEPTION 'Record the payment against the student''s first invoice from Finance before adding a paid charge'
-        USING ERRCODE = '55000';
+  -- Retry of a request that already committed: hand back the original result.
+  IF p_request_id IS NOT NULL THEN
+    v_replay := public.fn_student_charge_replay(v_student.tenant_id, p_request_id);
+    IF v_replay IS NOT NULL THEN
+      IF (v_replay ->> 'student_id')::uuid IS DISTINCT FROM v_student.id THEN
+        RAISE EXCEPTION 'This charge request was already used for another student' USING ERRCODE = '23505';
+      END IF;
+      RETURN jsonb_build_object(
+        'invoice_id', v_replay -> 'invoice_id',
+        'invoice_number', v_replay -> 'invoice_number',
+        'payment_id', v_replay -> 'payment_id',
+        'payment_number', v_replay -> 'payment_number',
+        'student_id', v_replay -> 'student_id',
+        'replayed', true
+      );
     END IF;
   END IF;
 
-  SELECT a.id INTO v_alloc_id
-    FROM public.allocations a
-   WHERE a.student_id = p_student_id AND a.deleted_at IS NULL
-     AND a.status IN ('PENDING_AGREEMENT', 'PENDING_PAYMENT', 'ACTIVE', 'NOTICE_GIVEN', 'MOVE_OUT_INSPECTION')
-   ORDER BY a.created_at DESC
-   LIMIT 1;
+  IF v_pay_amount IS NOT NULL
+     AND NOT public.can_create_payments(v_uid, v_student.tenant_id, v_student.property_id) THEN
+    RAISE EXCEPTION 'You do not have permission to record payments for this student' USING ERRCODE = '42501';
+  END IF;
 
-  INSERT INTO public.invoices (
-    tenant_id, property_id, student_id, allocation_id, fee_plan_id,
-    billing_period_start, billing_period_end, invoice_number, issue_date, due_date, status,
-    subtotal_paise, discount_paise, tax_paise, late_fee_paise, total_paise,
-    paid_paise, refunded_paise, balance_paise, notes, issued_at, created_by
-  ) VALUES (
-    v_student.tenant_id, v_student.property_id, v_student.id, v_alloc_id, NULL,
-    NULL, NULL, '', current_date, p_due_date, 'ISSUED',
-    p_amount_paise, 0, 0, 0, p_amount_paise,
-    0, 0, p_amount_paise, 'Opening dues' || coalesce(': ' || v_note, ''), now(), v_uid
-  ) RETURNING id, invoice_number INTO v_invoice_id, v_invoice_number;
+  v_alloc_id := public.fn_student_open_allocation_id(v_student.id);
+
+  BEGIN
+    INSERT INTO public.invoices (
+      tenant_id, property_id, student_id, allocation_id, fee_plan_id,
+      billing_period_start, billing_period_end, invoice_number, issue_date, due_date, status,
+      subtotal_paise, discount_paise, tax_paise, late_fee_paise, total_paise,
+      paid_paise, refunded_paise, balance_paise, notes, issued_at, created_by, client_request_id
+    ) VALUES (
+      v_student.tenant_id, v_student.property_id, v_student.id, v_alloc_id, NULL,
+      NULL, NULL, '', current_date, p_due_date, 'ISSUED',
+      p_amount_paise, 0, 0, 0, p_amount_paise,
+      0, 0, p_amount_paise, 'Opening dues' || coalesce(': ' || v_note, ''), now(), v_uid, p_request_id
+    ) RETURNING id, invoice_number INTO v_invoice_id, v_invoice_number;
+  EXCEPTION WHEN unique_violation THEN
+    -- A concurrent retry with the same request id committed first.
+    GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;
+    IF v_constraint IS DISTINCT FROM 'uniq_invoices_tenant_client_request' THEN
+      RAISE;
+    END IF;
+    v_replay := public.fn_student_charge_replay(v_student.tenant_id, p_request_id);
+    IF v_replay IS NULL THEN
+      RAISE;
+    END IF;
+    IF (v_replay ->> 'student_id')::uuid IS DISTINCT FROM v_student.id THEN
+      RAISE EXCEPTION 'This charge request was already used for another student' USING ERRCODE = '23505';
+    END IF;
+    RETURN jsonb_build_object(
+      'invoice_id', v_replay -> 'invoice_id',
+      'invoice_number', v_replay -> 'invoice_number',
+      'payment_id', v_replay -> 'payment_id',
+      'payment_number', v_replay -> 'payment_number',
+      'student_id', v_replay -> 'student_id',
+      'replayed', true
+    );
+  END;
 
   IF v_pay_amount IS NOT NULL THEN
     SELECT * INTO v_pay FROM public.record_manual_payment(
@@ -220,11 +367,13 @@ BEGIN
     'invoice_id', v_invoice_id,
     'invoice_number', v_invoice_number,
     'payment_id', v_pay.id,
-    'payment_number', v_pay.payment_number
+    'payment_number', v_pay.payment_number,
+    'student_id', v_student.id,
+    'replayed', false
   );
 END $$;
-REVOKE ALL ON FUNCTION public.fn_add_student_charge(uuid, bigint, date, text, bigint, text, text, date) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.fn_add_student_charge(uuid, bigint, date, text, bigint, text, text, date) TO authenticated;
+REVOKE ALL ON FUNCTION public.fn_add_student_charge(uuid, bigint, date, text, bigint, text, text, date, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.fn_add_student_charge(uuid, bigint, date, text, bigint, text, text, date, uuid) TO authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 4. fn_admit_student: the whole "Add student" modal / import row in one txn
@@ -234,6 +383,20 @@ GRANT EXECUTE ON FUNCTION public.fn_add_student_charge(uuid, bigint, date, text,
 -- 30-day notice, SENT click-consent agreement. beds.status is never written
 -- here — trg_allocations_flip_bed owns it. uidx_allocations_active_bed is the
 -- final arbiter when two admissions race for the same bed.
+--
+-- p_request_id is the opening-dues charge's idempotency key. If an invoice with
+-- it already exists in the tenant, the ORIGINAL admission (that invoice's
+-- student / allocation / agreement / invoice / payment, replayed = true) is
+-- returned and nothing is written — checked before the bed / admission ID
+-- checks, which the original admission itself would now fail. A retry racing
+-- the original is caught by the unique index (or the bed index, 55000) and
+-- resolved the same way after this transaction's writes are rolled back.
+-- Dropped first: the trailing p_request_id changes the signature.
+DROP FUNCTION IF EXISTS public.fn_admit_student(
+  uuid, uuid, text, text, text, text, date, text, text, text, text, boolean,
+  text, text, text, text, text, uuid, uuid, date, bigint, bigint, bigint, date, text, bigint, text, text, date
+);
+
 CREATE OR REPLACE FUNCTION public.fn_admit_student(
   p_tenant_id uuid,
   p_property_id uuid,
@@ -263,10 +426,12 @@ CREATE OR REPLACE FUNCTION public.fn_admit_student(
   p_payment_amount_paise bigint DEFAULT NULL,
   p_payment_mode text DEFAULT NULL,
   p_payment_reference text DEFAULT NULL,
-  p_cheque_date date DEFAULT NULL
+  p_cheque_date date DEFAULT NULL,
+  p_request_id uuid DEFAULT NULL
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = public AS $$
 DECLARE
   v_uid uuid := auth.uid();
+  v_replay jsonb;
   v_admission text := btrim(coalesce(p_admission_number, ''));
   v_status text := upper(btrim(coalesce(p_initial_status, 'APPLICANT')));
   v_dues bigint := coalesce(p_opening_dues_paise, 0);
@@ -296,6 +461,27 @@ BEGIN
     WHERE p.id = p_property_id AND p.tenant_id = p_tenant_id AND p.deleted_at IS NULL
   ) THEN
     RAISE EXCEPTION 'Property not found' USING ERRCODE = 'P0002';
+  END IF;
+
+  -- Retry of an admission that already committed: hand back the original.
+  IF p_request_id IS NOT NULL THEN
+    v_replay := public.fn_student_charge_replay(p_tenant_id, p_request_id);
+    IF v_replay IS NOT NULL THEN
+      IF (v_replay ->> 'property_id')::uuid IS DISTINCT FROM p_property_id THEN
+        RAISE EXCEPTION 'This request was already used for another property' USING ERRCODE = '23505';
+      END IF;
+      RETURN jsonb_build_object(
+        'student_id', v_replay -> 'student_id',
+        'admission_number', v_replay -> 'admission_number',
+        'allocation_id', v_replay -> 'allocation_id',
+        'agreement_id', v_replay -> 'agreement_id',
+        'invoice_id', v_replay -> 'invoice_id',
+        'invoice_number', v_replay -> 'invoice_number',
+        'payment_id', v_replay -> 'payment_id',
+        'payment_number', v_replay -> 'payment_number',
+        'replayed', true
+      );
+    END IF;
   END IF;
 
   IF v_admission = '' THEN
@@ -360,85 +546,112 @@ BEGIN
     END IF;
   END IF;
 
-  v_reg := public.fn_register_student(
-    p_tenant_id => p_tenant_id,
-    p_property_id => p_property_id,
-    p_admission_number => v_admission,
-    p_full_name => btrim(p_full_name),
-    p_phone => p_phone,
-    p_email => p_email,
-    p_date_of_birth => p_date_of_birth,
-    p_gender => p_gender,
-    p_academic_institute => p_academic_institute,
-    p_course_name => p_course_name,
-    p_academic_year => p_academic_year,
-    p_is_minor => coalesce(p_is_minor, false),
-    p_metadata => NULL,
-    p_guardian_name => p_guardian_name,
-    p_guardian_phone => p_guardian_phone,
-    p_guardian_relationship => NULLIF(btrim(coalesce(p_guardian_relationship, '')), ''),
-    p_guardian_is_emergency => true,
-    p_guardian_email => p_guardian_email
-  );
-  v_student_id := (v_reg ->> 'id')::uuid;
-
-  IF v_status = 'VERIFIED' THEN
-    UPDATE public.students
-       SET status = 'VERIFIED',
-           metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('review', jsonb_build_object(
-             'status', 'VERIFIED', 'reason', NULL, 'at', now(), 'by', v_uid))
-     WHERE id = v_student_id;
-    GET DIAGNOSTICS v_rows = ROW_COUNT;
-    -- RLS silently filters an UPDATE the caller may not make (create-only staff).
-    IF v_rows = 0 THEN
-      RAISE EXCEPTION 'You do not have permission to mark students as verified' USING ERRCODE = '42501';
-    END IF;
-  END IF;
-
-  IF p_bed_id IS NOT NULL THEN
-    BEGIN
-      INSERT INTO public.allocations (
-        tenant_id, property_id, student_id, bed_id, room_id, floor_id, block_id, fee_plan_id,
-        status, start_date, rent_snapshot_paise, deposit_snapshot_paise,
-        billing_cycle_day, notice_period_days, created_by
-      ) VALUES (
-        p_tenant_id, p_property_id, v_student_id, v_bed.id, v_bed.room_id, v_bed.floor_id, v_bed.block_id, p_fee_plan_id,
-        'PENDING_AGREEMENT', v_start, v_rent, v_deposit,
-        1, 30, v_uid
-      ) RETURNING id INTO v_alloc_id;
-    EXCEPTION WHEN unique_violation THEN
-      GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;
-      IF v_constraint = 'uidx_allocations_active_bed' THEN
-        RAISE EXCEPTION 'Bed % in room % is not vacant', v_bed.code, v_bed.room_number USING ERRCODE = '55000';
-      END IF;
-      RAISE;
-    END;
-
-    INSERT INTO public.agreements (
-      tenant_id, property_id, student_id, allocation_id, template_version, status, sent_at, signature_method, created_by
-    ) VALUES (
-      p_tenant_id, p_property_id, v_student_id, v_alloc_id, 'v1', 'SENT', now(), 'CLICK_CONSENT', v_uid
-    ) RETURNING id INTO v_agreement_id;
-
-    UPDATE public.allocations SET agreement_id = v_agreement_id WHERE id = v_alloc_id;
-    GET DIAGNOSTICS v_rows = ROW_COUNT;
-    IF v_rows = 0 THEN
-      RAISE EXCEPTION 'You do not have permission to allocate beds in this property' USING ERRCODE = '42501';
-    END IF;
-  END IF;
-
-  IF v_dues > 0 THEN
-    v_charge := public.fn_add_student_charge(
-      p_student_id => v_student_id,
-      p_amount_paise => v_dues,
-      p_due_date => coalesce(p_dues_due_date, current_date),
-      p_note => p_dues_note,
-      p_payment_amount_paise => p_payment_amount_paise,
-      p_payment_mode => p_payment_mode,
-      p_payment_reference => p_payment_reference,
-      p_cheque_date => p_cheque_date
+  -- Every write below runs in one sub-block, so a retry that loses the race to
+  -- the original admission rolls all of it back before the original is returned.
+  BEGIN
+    v_reg := public.fn_register_student(
+      p_tenant_id => p_tenant_id,
+      p_property_id => p_property_id,
+      p_admission_number => v_admission,
+      p_full_name => btrim(p_full_name),
+      p_phone => p_phone,
+      p_email => p_email,
+      p_date_of_birth => p_date_of_birth,
+      p_gender => p_gender,
+      p_academic_institute => p_academic_institute,
+      p_course_name => p_course_name,
+      p_academic_year => p_academic_year,
+      p_is_minor => coalesce(p_is_minor, false),
+      p_metadata => NULL,
+      p_guardian_name => p_guardian_name,
+      p_guardian_phone => p_guardian_phone,
+      p_guardian_relationship => NULLIF(btrim(coalesce(p_guardian_relationship, '')), ''),
+      p_guardian_is_emergency => true,
+      p_guardian_email => p_guardian_email
     );
-  END IF;
+    v_student_id := (v_reg ->> 'id')::uuid;
+
+    IF v_status = 'VERIFIED' THEN
+      UPDATE public.students
+         SET status = 'VERIFIED',
+             metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('review', jsonb_build_object(
+               'status', 'VERIFIED', 'reason', NULL, 'at', now(), 'by', v_uid))
+       WHERE id = v_student_id;
+      GET DIAGNOSTICS v_rows = ROW_COUNT;
+      -- RLS silently filters an UPDATE the caller may not make (create-only staff).
+      IF v_rows = 0 THEN
+        RAISE EXCEPTION 'You do not have permission to mark students as verified' USING ERRCODE = '42501';
+      END IF;
+    END IF;
+
+    IF p_bed_id IS NOT NULL THEN
+      BEGIN
+        INSERT INTO public.allocations (
+          tenant_id, property_id, student_id, bed_id, room_id, floor_id, block_id, fee_plan_id,
+          status, start_date, rent_snapshot_paise, deposit_snapshot_paise,
+          billing_cycle_day, notice_period_days, created_by
+        ) VALUES (
+          p_tenant_id, p_property_id, v_student_id, v_bed.id, v_bed.room_id, v_bed.floor_id, v_bed.block_id, p_fee_plan_id,
+          'PENDING_AGREEMENT', v_start, v_rent, v_deposit,
+          1, 30, v_uid
+        ) RETURNING id INTO v_alloc_id;
+      EXCEPTION WHEN unique_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;
+        IF v_constraint = 'uidx_allocations_active_bed' THEN
+          RAISE EXCEPTION 'Bed % in room % is not vacant', v_bed.code, v_bed.room_number USING ERRCODE = '55000';
+        END IF;
+        RAISE;
+      END;
+
+      INSERT INTO public.agreements (
+        tenant_id, property_id, student_id, allocation_id, template_version, status, sent_at, signature_method, created_by
+      ) VALUES (
+        p_tenant_id, p_property_id, v_student_id, v_alloc_id, 'v1', 'SENT', now(), 'CLICK_CONSENT', v_uid
+      ) RETURNING id INTO v_agreement_id;
+
+      UPDATE public.allocations SET agreement_id = v_agreement_id WHERE id = v_alloc_id;
+      GET DIAGNOSTICS v_rows = ROW_COUNT;
+      IF v_rows = 0 THEN
+        RAISE EXCEPTION 'You do not have permission to allocate beds in this property' USING ERRCODE = '42501';
+      END IF;
+    END IF;
+
+    IF v_dues > 0 THEN
+      -- A request id that fn_add_student_charge finds on ANOTHER student (the
+      -- original admission, committed meanwhile) raises unique_violation, which
+      -- the handler below turns into the original result.
+      v_charge := public.fn_add_student_charge(
+        p_student_id => v_student_id,
+        p_amount_paise => v_dues,
+        p_due_date => coalesce(p_dues_due_date, current_date),
+        p_note => p_dues_note,
+        p_payment_amount_paise => p_payment_amount_paise,
+        p_payment_mode => p_payment_mode,
+        p_payment_reference => p_payment_reference,
+        p_cheque_date => p_cheque_date,
+        p_request_id => p_request_id
+      );
+    END IF;
+  EXCEPTION WHEN unique_violation OR object_not_in_prerequisite_state THEN
+    IF p_request_id IS NULL THEN
+      RAISE;
+    END IF;
+    v_replay := public.fn_student_charge_replay(p_tenant_id, p_request_id);
+    IF v_replay IS NULL OR (v_replay ->> 'property_id')::uuid IS DISTINCT FROM p_property_id THEN
+      RAISE;
+    END IF;
+    RETURN jsonb_build_object(
+      'student_id', v_replay -> 'student_id',
+      'admission_number', v_replay -> 'admission_number',
+      'allocation_id', v_replay -> 'allocation_id',
+      'agreement_id', v_replay -> 'agreement_id',
+      'invoice_id', v_replay -> 'invoice_id',
+      'invoice_number', v_replay -> 'invoice_number',
+      'payment_id', v_replay -> 'payment_id',
+      'payment_number', v_replay -> 'payment_number',
+      'replayed', true
+    );
+  END;
 
   RETURN jsonb_build_object(
     'student_id', v_student_id,
@@ -448,16 +661,17 @@ BEGIN
     'invoice_id', v_charge -> 'invoice_id',
     'invoice_number', v_charge -> 'invoice_number',
     'payment_id', v_charge -> 'payment_id',
-    'payment_number', v_charge -> 'payment_number'
+    'payment_number', v_charge -> 'payment_number',
+    'replayed', false
   );
 END $$;
 REVOKE ALL ON FUNCTION public.fn_admit_student(
   uuid, uuid, text, text, text, text, date, text, text, text, text, boolean,
-  text, text, text, text, text, uuid, uuid, date, bigint, bigint, bigint, date, text, bigint, text, text, date
+  text, text, text, text, text, uuid, uuid, date, bigint, bigint, bigint, date, text, bigint, text, text, date, uuid
 ) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.fn_admit_student(
   uuid, uuid, text, text, text, text, date, text, text, text, text, boolean,
-  text, text, text, text, text, uuid, uuid, date, bigint, bigint, bigint, date, text, bigint, text, text, date
+  text, text, text, text, text, uuid, uuid, date, bigint, bigint, bigint, date, text, bigint, text, text, date, uuid
 ) TO authenticated;
 
 -- ---------------------------------------------------------------------------
@@ -655,3 +869,76 @@ GRANT EXECUTE ON FUNCTION public.fn_staff_give_notice(uuid, date, text, text) TO
 CREATE INDEX IF NOT EXISTS idx_documents_property_kyc_pending
   ON public.documents (property_id, created_at)
   WHERE owner_type = 'STUDENT' AND verification_status = 'PENDING' AND deleted_at IS NULL;
+
+-- ---------------------------------------------------------------------------
+-- 8. record_manual_payment: only a fee-plan invoice activates the stay
+-- ---------------------------------------------------------------------------
+-- Body, signature and grants are 20260820111136's, unchanged except for the
+-- activation: it used to activate the student's PENDING_PAYMENT allocation on a
+-- payment against ANY invoice, so paying an opening-dues / one-off invoice
+-- (fee_plan_id NULL) flipped the stay ACTIVE and credited the full deposit
+-- although neither the first invoice nor the deposit had been paid. Now only a
+-- fee-plan invoice (the move-in / rent invoices) activates. The Razorpay
+-- webhook (supabase/functions/razorpay-webhook) applies the same rule.
+CREATE OR REPLACE FUNCTION public.record_manual_payment(
+  p_invoice_id uuid,
+  p_mode text,
+  p_amount_paise bigint,
+  p_offline_reference text DEFAULT NULL,
+  p_cheque_date date DEFAULT NULL,
+  p_notes text DEFAULT NULL
+) RETURNS public.payments
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_inv public.invoices;
+  v_uid uuid := auth.uid();
+  v_pay public.payments;
+  v_alloc_id uuid;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Not authenticated';
+  END IF;
+  IF p_amount_paise <= 0 THEN
+    RAISE EXCEPTION 'Amount must be greater than 0';
+  END IF;
+
+  SELECT * INTO v_inv FROM public.invoices WHERE id = p_invoice_id FOR UPDATE;
+  IF v_inv IS NULL THEN
+    RAISE EXCEPTION 'Invoice not found';
+  END IF;
+  IF NOT public.can_create_payments(v_uid, v_inv.tenant_id, v_inv.property_id) THEN
+    RAISE EXCEPTION 'Only finance staff may record payments';
+  END IF;
+  IF v_inv.status NOT IN ('ISSUED', 'PARTIALLY_PAID', 'OVERDUE') THEN
+    RAISE EXCEPTION 'Cannot record a payment against a % invoice', lower(v_inv.status);
+  END IF;
+  IF p_amount_paise > v_inv.balance_paise THEN
+    RAISE EXCEPTION 'Amount exceeds outstanding balance (% INR)', (v_inv.balance_paise / 100.0);
+  END IF;
+
+  INSERT INTO public.payments (
+    tenant_id, property_id, student_id, invoice_id, payment_number, mode,
+    amount_paise, status, paid_at, recorded_by, offline_reference, cheque_date, notes
+  ) VALUES (
+    v_inv.tenant_id, v_inv.property_id, v_inv.student_id, p_invoice_id, '', p_mode,
+    p_amount_paise, 'CAPTURED', now(), v_uid, p_offline_reference, p_cheque_date, p_notes
+  ) RETURNING * INTO v_pay;
+
+  -- Opening dues / one-off invoices (fee_plan_id NULL) never activate a stay.
+  IF v_inv.fee_plan_id IS NOT NULL THEN
+    SELECT id INTO v_alloc_id
+      FROM public.allocations
+      WHERE student_id = v_inv.student_id AND status = 'PENDING_PAYMENT'
+      ORDER BY created_at DESC
+      LIMIT 1;
+    IF v_alloc_id IS NOT NULL THEN
+      PERFORM public.activate_allocation(v_alloc_id);
+    END IF;
+  END IF;
+
+  RETURN v_pay;
+END $$;
+
+REVOKE ALL ON FUNCTION public.record_manual_payment(uuid, text, bigint, text, date, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.record_manual_payment(uuid, text, bigint, text, date, text) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.record_manual_payment(uuid, text, bigint, text, date, text) FROM anon;

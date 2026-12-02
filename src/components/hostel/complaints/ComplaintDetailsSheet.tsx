@@ -1,4 +1,5 @@
-import { CalendarClock, EyeOff, Pencil, UserCheck, UserRound } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { CalendarClock, EyeOff, Pencil, Star, UserCheck, UserRound } from "lucide-react";
 
 import { ComplaintCommentThread } from "@/components/complaints/ComplaintCommentThread";
 import { ComplaintTimeline } from "@/components/complaints/ComplaintTimeline";
@@ -23,18 +24,26 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useResolvedByLabel } from "@/lib/complaint";
+import {
+  complaintLocation,
+  complaintStudentLink,
+  type ComplaintsArea,
+  type ComplaintsPermissions,
+} from "@/lib/complaints-access";
 import { formatRaised, useRoomBeds, type PropertyComplaint } from "@/lib/property-complaints";
 
 /**
- * A complaint's details for the property Complaints tab: everything on the row plus the
- * description, resolution, timeline and conversation, with Edit and the allowed status moves.
- * (The Warden's ComplaintDetailsDialog has no slot for an Edit action, so the timeline and
- * conversation components are reused here instead.)
+ * A complaint's details for the Complaints workspace: everything on the row plus the
+ * description, resolution, the student's rating, timeline and conversation, with Edit and the
+ * status moves the signed-in staff member may make (timeline and conversation are the shared
+ * ComplaintTimeline / ComplaintCommentThread components).
  */
 export function ComplaintDetailsSheet({
   complaint,
   userId,
   wardenName,
+  area,
+  permissions,
   onClose,
   onEdit,
   onStatus,
@@ -42,13 +51,17 @@ export function ComplaintDetailsSheet({
   complaint: PropertyComplaint;
   userId: string | null;
   wardenName: string | null;
+  area: ComplaintsArea;
+  permissions: ComplaintsPermissions;
   onClose: () => void;
   onEdit: () => void;
   onStatus: (target: StatusTarget) => void;
 }) {
-  const targets = useStatusTargets(complaint);
+  const targets = useStatusTargets(complaint, permissions);
+  const studentLink = complaintStudentLink(area, permissions, complaint);
+  const place = complaintLocation(permissions, complaint);
   const resolvedByQ = useResolvedByLabel(complaint.resolved_by);
-  const bedsQ = useRoomBeds(complaint.bed_id ? complaint.room_id : null);
+  const bedsQ = useRoomBeds(complaint.bed_id && place.room ? complaint.room_id : null);
   const bed = (bedsQ.data ?? []).find((b) => b.id === complaint.bed_id);
 
   return (
@@ -79,7 +92,16 @@ export function ComplaintDetailsSheet({
               ) : (
                 <>
                   <UserRound className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                  {complaint.student_full_name ?? "—"}
+                  {studentLink && complaint.student_full_name ? (
+                    <Link
+                      {...studentLink}
+                      className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {complaint.student_full_name}
+                    </Link>
+                  ) : (
+                    (complaint.student_full_name ?? "—")
+                  )}
                   {complaint.student_admission_number ? (
                     <span className="text-muted-foreground">
                       · {complaint.student_admission_number}
@@ -92,11 +114,13 @@ export function ComplaintDetailsSheet({
           <div>
             <dt className="text-xs text-muted-foreground">Room / bed</dt>
             <dd className="mt-0.5 text-foreground">
-              {complaint.room_number ? `Room ${complaint.room_number}` : "No room"}
-              {bed ? ` / Bed ${bed.code}` : ""}
-              {complaint.block_name ? (
-                <span className="text-muted-foreground"> · {complaint.block_name}</span>
-              ) : null}
+              {place.room
+                ? `Room ${place.room}`
+                : complaint.room_number
+                  ? "Hidden (anonymous)"
+                  : "No room"}
+              {place.room && bed ? ` / Bed ${bed.code}` : ""}
+              {place.block ? <span className="text-muted-foreground"> · {place.block}</span> : null}
             </dd>
           </div>
           <div>
@@ -139,16 +163,45 @@ export function ComplaintDetailsSheet({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={onEdit}>
-            <Pencil className="h-4 w-4" /> Edit
-          </Button>
-          {targets.map((t) => (
-            <Button key={t} size="sm" variant="outline" onClick={() => onStatus(t)}>
-              {TARGET_LABEL[t]}
-            </Button>
-          ))}
-        </div>
+        {complaint.rating != null ? (
+          <div className="rounded-xl border border-border/80 p-3 text-sm">
+            <p className="text-xs text-muted-foreground">Student rating</p>
+            <div
+              className="mt-1 flex items-center gap-0.5"
+              aria-label={`${complaint.rating} out of 5`}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Star
+                  key={n}
+                  className={
+                    n <= (complaint.rating ?? 0)
+                      ? "h-4 w-4 fill-warning text-warning"
+                      : "h-4 w-4 text-muted-foreground"
+                  }
+                  aria-hidden="true"
+                />
+              ))}
+            </div>
+            {complaint.rating_comment ? (
+              <p className="mt-1 whitespace-pre-wrap text-foreground">{complaint.rating_comment}</p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {permissions.canEdit || targets.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {permissions.canEdit ? (
+              <Button size="sm" onClick={onEdit}>
+                <Pencil className="h-4 w-4" /> Edit
+              </Button>
+            ) : null}
+            {targets.map((t) => (
+              <Button key={t} size="sm" variant="outline" onClick={() => onStatus(t)}>
+                {TARGET_LABEL[t]}
+              </Button>
+            ))}
+          </div>
+        ) : null}
 
         <div className="rounded-xl border border-border/80 p-3">
           <ComplaintTimeline complaint={complaint} />

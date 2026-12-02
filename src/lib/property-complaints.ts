@@ -17,7 +17,7 @@ import type { ComplaintPriority } from "@/schemas/complaint";
 
 export type PropertyComplaint = ComplaintWithRelations;
 
-export const COMPLAINT_PAGE = 8;
+export const COMPLAINT_PAGE = 10;
 
 export const STATUS_FILTERS = [
   "ALL",
@@ -26,6 +26,7 @@ export const STATUS_FILTERS = [
   "IN_PROGRESS",
   "RESOLVED",
   "CLOSED",
+  "CANCELLED",
 ] as const;
 export type StatusFilter = (typeof STATUS_FILTERS)[number];
 
@@ -39,16 +40,31 @@ const STATUS_GROUPS: Record<Exclude<StatusFilter, "ALL">, string[]> = {
   IN_PROGRESS: ["IN_PROGRESS"],
   RESOLVED: ["RESOLVED"],
   CLOSED: ["CLOSED"],
+  CANCELLED: ["CANCELLED"],
 };
 
-export const SORTS = ["NEWEST", "OLDEST", "PRIORITY", "SLA"] as const;
-export type ComplaintSort = (typeof SORTS)[number];
-export const SORT_LABEL: Record<ComplaintSort, string> = {
-  NEWEST: "Raised time (newest)",
-  OLDEST: "Raised time (oldest)",
-  PRIORITY: "Priority (urgent first)",
-  SLA: "SLA due (soonest)",
-};
+/** Columns the complaints list can be sorted by. */
+export type ComplaintSortKey = "raised" | "sla" | "priority";
+export interface ComplaintSort {
+  key: ComplaintSortKey;
+  /** raised / sla: date order. priority: "desc" = urgent first. */
+  dir: "asc" | "desc";
+}
+export const DEFAULT_COMPLAINT_SORT: ComplaintSort = { key: "raised", dir: "desc" };
+
+/** The same orders as named choices (the Kanban board has no column headers to click). */
+export const SORT_PRESETS: { value: string; label: string; sort: ComplaintSort }[] = [
+  { value: "raised-desc", label: "Raised (newest)", sort: { key: "raised", dir: "desc" } },
+  { value: "raised-asc", label: "Raised (oldest)", sort: { key: "raised", dir: "asc" } },
+  {
+    value: "priority-desc",
+    label: "Priority (urgent first)",
+    sort: { key: "priority", dir: "desc" },
+  },
+  { value: "sla-asc", label: "SLA due (soonest)", sort: { key: "sla", dir: "asc" } },
+];
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PRIORITY_ORDER: ComplaintPriority[] = ["URGENT", "HIGH", "MEDIUM", "LOW"];
 const QUEUE_PRIORITIES = ["URGENT", "HIGH"];
@@ -63,6 +79,28 @@ export interface ComplaintFilters {
   q: string;
   /** Priority queue view: open URGENT / HIGH complaints only. */
   urgentOnly: boolean;
+  /**
+   * Everything short of resolved / closed / cancelled (the app-wide "open" definition behind the
+   * dashboard's "Open complaints" and the Warden Daily Brief's "Pending complaints" deep links).
+   */
+  unresolvedOnly?: boolean;
+  /** One priority, or "ALL" / absent. */
+  priority?: ComplaintPriority | "ALL";
+  /** A user id: only unassigned complaints and those assigned to that user (a Warden's own queue). */
+  mineFor?: string | null;
+}
+
+/** Reads a `?status=` deep link: a status chip, or the "not resolved yet" view for OPEN / PENDING. */
+export function complaintStatusFromSearch(status: string | undefined): {
+  status: StatusFilter;
+  unresolvedOnly: boolean;
+} {
+  if (status === "OPEN" || status === "PENDING") return { status: "ALL", unresolvedOnly: true };
+  if (status === "REOPENED" || status === "WAITING_FOR_STUDENT") {
+    return { status: "OPEN", unresolvedOnly: false };
+  }
+  const chip = STATUS_FILTERS.find((s) => s === status);
+  return { status: chip ?? "ALL", unresolvedOnly: false };
 }
 
 const FEED_COLUMNS =
@@ -77,25 +115,78 @@ function feedQuery(f: ComplaintFilters, head = false) {
   if (f.urgentOnly) {
     q = q.in("status", [...OPEN_COMPLAINT_STATUSES]).in("priority", [...QUEUE_PRIORITIES]);
   }
+  if (f.unresolvedOnly) q = q.in("status", [...OPEN_COMPLAINT_STATUSES]);
+  if (f.priority && f.priority !== "ALL") q = q.eq("priority", f.priority);
   if (f.categoryId !== "ALL") q = q.eq("category_id", f.categoryId);
   if (f.blockId === "none") q = q.is("block_id", null);
   else if (f.blockId !== "ALL") q = q.eq("block_id", f.blockId);
   // PostgREST's or() treats , ( ) as separators — keep them out of the term.
   const term = f.q.replace(/[,()*%\\]/g, " ").trim();
-  if (term) {
-    q = q.or(
-      [
+  const search = term
+    ? [
         `complaint_number.ilike.%${term}%`,
         `title.ilike.%${term}%`,
         `student_full_name.ilike.%${term}%`,
         `room_number.ilike.%${term}%`,
-      ].join(","),
+      ].join(",")
+    : null;
+  // Only a uuid is ever put into the filter string.
+  const mine = f.mineFor && UUID_RE.test(f.mineFor) ? f.mineFor : null;
+  if (mine) {
+    // One or() tree, so "mine or unassigned" AND the search never depend on how repeated
+    // logic params combine.
+    q = q.or(
+      search
+        ? `and(assigned_to.is.null,or(${search})),and(assigned_to.eq.${mine},or(${search}))`
+        : `assigned_to.is.null,assigned_to.eq.${mine}`,
     );
+  } else if (search) {
+    q = q.or(search);
   }
   return q;
 }
 
 const loadError = () => new Error("We couldn't load complaints. Please try again.");
+
+/**
+ * One complaint of this property (a `?complaintId=` deep link from a notification), or null when
+ * it is not in this property or not visible to the caller.
+ */
+export function useComplaintById(propertyId: string, complaintId: string | null | undefined) {
+  return useQuery({
+    queryKey: ["property-complaints", propertyId, "by-id", complaintId],
+    enabled: !!complaintId,
+    queryFn: async (): Promise<PropertyComplaint | null> => {
+      const { data, error } = await supabase
+        .from("v_complaints_feed")
+        .select(FEED_COLUMNS)
+        .eq("property_id", propertyId)
+        .eq("id", complaintId ?? "")
+        .maybeSingle();
+      if (error) throw loadError();
+      return (data ?? null) as unknown as PropertyComplaint | null;
+    },
+  });
+}
+
+/** Which property a complaint belongs to (so /admin/complaints can switch to it for a deep link). */
+export function useComplaintPropertyId(complaintId: string | null | undefined) {
+  return useQuery({
+    queryKey: ["complaint-property-id", complaintId],
+    enabled: !!complaintId,
+    staleTime: 5 * 60_000,
+    queryFn: async (): Promise<string | null> => {
+      const { data, error } = await supabase
+        .from("complaints")
+        .select("property_id")
+        .eq("id", complaintId ?? "")
+        .is("deleted_at", null)
+        .maybeSingle();
+      if (error) throw loadError();
+      return data?.property_id ?? null;
+    },
+  });
+}
 
 /**
  * Rows `from`..`from + size - 1` of the filtered list in the chosen order. Priority is stored as
@@ -107,23 +198,31 @@ async function fetchComplaintsRange(
   from: number,
   size: number,
 ): Promise<{ rows: PropertyComplaint[]; total: number }> {
-  if (sort !== "PRIORITY") {
+  if (sort.key !== "priority") {
     let q = feedQuery(f);
-    if (sort === "SLA") q = q.order("sla_due_at", { ascending: true });
-    q = q.order("created_at", { ascending: sort === "OLDEST" }).order("id");
+    if (sort.key === "sla") {
+      q = q
+        .order("sla_due_at", { ascending: sort.dir === "asc", nullsFirst: false })
+        .order("created_at", { ascending: false });
+    } else {
+      q = q.order("created_at", { ascending: sort.dir === "asc" });
+    }
+    q = q.order("id");
     const { data, error, count } = await q.range(from, from + size - 1);
     if (error) throw loadError();
     return { rows: (data ?? []) as unknown as PropertyComplaint[], total: count ?? 0 };
   }
 
-  const counts = await Promise.all(PRIORITY_ORDER.map((p) => feedQuery(f, true).eq("priority", p)));
+  // "desc" = urgent first; "asc" = low first.
+  const order = sort.dir === "desc" ? PRIORITY_ORDER : [...PRIORITY_ORDER].reverse();
+  const counts = await Promise.all(order.map((p) => feedQuery(f, true).eq("priority", p)));
   if (counts.some((c) => c.error)) throw loadError();
   const sizes = counts.map((c) => c.count ?? 0);
   const total = sizes.reduce((a, b) => a + b, 0);
   const rows: PropertyComplaint[] = [];
   let skip = from;
   let need = size;
-  for (let i = 0; i < PRIORITY_ORDER.length && need > 0; i++) {
+  for (let i = 0; i < order.length && need > 0; i++) {
     const bucket = sizes[i] ?? 0;
     if (skip >= bucket) {
       skip -= bucket;
@@ -131,7 +230,7 @@ async function fetchComplaintsRange(
     }
     const take = Math.min(need, bucket - skip);
     const { data, error } = await feedQuery(f)
-      .eq("priority", PRIORITY_ORDER[i] ?? "LOW")
+      .eq("priority", order[i] ?? "LOW")
       .order("sla_due_at", { ascending: true })
       .order("created_at", { ascending: false })
       .order("id")
@@ -144,6 +243,21 @@ async function fetchComplaintsRange(
   return { rows, total };
 }
 
+/** A list row plus its bed code (the feed view only carries bed_id). */
+export type ComplaintListRow = PropertyComplaint & { bed_code: string | null };
+
+/**
+ * Bed codes for one page of complaints, in one lookup. A bed the caller can't read (or a failed
+ * lookup) just shows no bed — the complaint itself is never hidden because of it.
+ */
+async function withBedCodes(rows: PropertyComplaint[]): Promise<ComplaintListRow[]> {
+  const ids = Array.from(new Set(rows.map((r) => r.bed_id).filter((id): id is string => !!id)));
+  if (ids.length === 0) return rows.map((r) => ({ ...r, bed_code: null }));
+  const { data } = await supabase.from("beds").select("id, code").in("id", ids);
+  const codes = new Map((data ?? []).map((b) => [b.id, b.code]));
+  return rows.map((r) => ({ ...r, bed_code: r.bed_id ? (codes.get(r.bed_id) ?? null) : null }));
+}
+
 export function usePropertyComplaintsPage(
   f: ComplaintFilters,
   sort: ComplaintSort,
@@ -154,7 +268,10 @@ export function usePropertyComplaintsPage(
     queryKey: ["property-complaints", f.propertyId, "list", f, sort, page],
     enabled,
     placeholderData: keepPreviousData,
-    queryFn: () => fetchComplaintsRange(f, sort, page * COMPLAINT_PAGE, COMPLAINT_PAGE),
+    queryFn: async () => {
+      const res = await fetchComplaintsRange(f, sort, page * COMPLAINT_PAGE, COMPLAINT_PAGE);
+      return { rows: await withBedCodes(res.rows), total: res.total };
+    },
   });
 }
 
@@ -201,63 +318,91 @@ export interface ComplaintStats {
   groups: Record<Exclude<StatusFilter, "ALL">, number>;
 }
 
-export function useComplaintStats(propertyId: string) {
+/** Every count the tab shows, for one set of filters (the status chip itself is ignored). */
+interface TabCounts extends ComplaintStats {
+  all: number;
+}
+
+/** The filters that change a count, normalised so equal filters share one cached request. */
+function countFilters(f: ComplaintFilters) {
+  return {
+    categoryId: f.categoryId === "ALL" ? null : f.categoryId,
+    blockId: f.blockId === "ALL" ? null : f.blockId,
+    priority: f.priority && f.priority !== "ALL" ? f.priority : null,
+    q: f.q.replace(/[,()*%\\]/g, " ").trim(),
+    urgentOnly: f.urgentOnly,
+    unresolvedOnly: !!f.unresolvedOnly,
+    mineFor: f.mineFor && UUID_RE.test(f.mineFor) ? f.mineFor : null,
+  };
+}
+type CountFilters = ReturnType<typeof countFilters>;
+
+const NO_FILTERS: CountFilters = {
+  categoryId: null,
+  blockId: null,
+  priority: null,
+  q: "",
+  urgentOnly: false,
+  unresolvedOnly: false,
+  mineFor: null,
+};
+
+/**
+ * One database call (fn_complaint_tab_counts, RLS applies) for the KPI tiles and the status
+ * chips. It replaced 16 separate count requests that, under load, ran past the database's
+ * statement timeout and came back as errors.
+ */
+function useTabCounts(propertyId: string, c: CountFilters) {
   return useQuery({
-    queryKey: ["property-complaints", propertyId, "stats"],
-    queryFn: async (): Promise<ComplaintStats> => {
-      const base = () =>
-        supabase
-          .from("complaints")
-          .select("id", { count: "exact", head: true })
-          .eq("property_id", propertyId)
-          .is("deleted_at", null);
-      const nowIso = new Date().toISOString();
-      const res = await Promise.all([
-        base().in("status", [...OPEN_COMPLAINT_STATUSES]),
-        base().in("status", ["RESOLVED", "CLOSED"]).gte("resolved_at", weekStartIso()),
-        base()
-          .in("status", [...OPEN_COMPLAINT_STATUSES])
-          .or(`sla_breached_at.not.is.null,sla_due_at.lt."${nowIso}"`),
-        base().in("status", STATUS_GROUPS.OPEN),
-        base().in("status", STATUS_GROUPS.ASSIGNED),
-        base().in("status", STATUS_GROUPS.IN_PROGRESS),
-        base().in("status", STATUS_GROUPS.RESOLVED),
-        base().in("status", STATUS_GROUPS.CLOSED),
-      ]);
-      if (res.some((r) => r.error)) {
+    queryKey: ["property-complaints", propertyId, "counts", c],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<TabCounts> => {
+      const { data, error } = await supabase.rpc("fn_complaint_tab_counts", {
+        p_property_id: propertyId,
+        p_resolved_since: weekStartIso(),
+        p_category_id: c.categoryId ?? undefined,
+        p_block_id: c.blockId ?? undefined,
+        p_priority: c.priority ?? undefined,
+        p_q: c.q || undefined,
+        p_urgent_only: c.urgentOnly,
+        p_unresolved_only: c.unresolvedOnly,
+        p_mine_for: c.mineFor ?? undefined,
+      });
+      const row = data?.[0];
+      if (error || !row)
         throw new Error("We couldn't load the complaint numbers. Please try again.");
-      }
-      const [
-        unresolved,
-        resolvedThisWeek,
-        slaBreached,
-        open,
-        assigned,
-        inProgress,
-        resolved,
-        closed,
-      ] = res.map((r) => r.count ?? 0);
       return {
-        unresolved: unresolved ?? 0,
-        inProgress: inProgress ?? 0,
-        resolvedThisWeek: resolvedThisWeek ?? 0,
-        slaBreached: slaBreached ?? 0,
+        all: row.all_count,
+        unresolved: row.unresolved_count,
+        inProgress: row.in_progress_count,
+        resolvedThisWeek: row.resolved_since_count,
+        slaBreached: row.sla_breached_count,
         groups: {
-          OPEN: open ?? 0,
-          ASSIGNED: assigned ?? 0,
-          IN_PROGRESS: inProgress ?? 0,
-          RESOLVED: resolved ?? 0,
-          CLOSED: closed ?? 0,
+          OPEN: row.open_count,
+          ASSIGNED: row.assigned_count,
+          IN_PROGRESS: row.in_progress_count,
+          RESOLVED: row.resolved_count,
+          CLOSED: row.closed_count,
+          CANCELLED: row.cancelled_count,
         },
       };
     },
   });
 }
 
-/** Open URGENT / HIGH complaints, soonest SLA first. */
-export function usePriorityQueue(propertyId: string) {
+/** The property's KPI numbers (no filters). */
+export function useComplaintStats(propertyId: string) {
+  return useTabCounts(propertyId, NO_FILTERS);
+}
+
+/**
+ * Open URGENT / HIGH complaints, soonest SLA first. `enabled` lets the page load this side card
+ * after its main numbers and list, so on a slow connection the important requests go first.
+ */
+export function usePriorityQueue(propertyId: string, enabled = true) {
   return useQuery({
     queryKey: ["property-complaints", propertyId, "priority-queue"],
+    enabled,
     queryFn: async () => {
       const { data, error, count } = await supabase
         .from("v_complaints_feed")
@@ -302,9 +447,10 @@ interface CommentRow {
  * Recent complaint activity rebuilt from the complaints' own timestamps (audit logs are not
  * readable from the browser): raised, assigned, resolved, reopened and conversation messages.
  */
-export function useComplaintActivity(propertyId: string) {
+export function useComplaintActivity(propertyId: string, enabled = true) {
   return useQuery({
     queryKey: ["property-complaints", propertyId, "activity"],
+    enabled,
     queryFn: async (): Promise<ComplaintEvent[]> => {
       const LIMIT = 12;
       const feed = () =>
@@ -633,10 +779,12 @@ export interface WardenOption {
  * permission excludes them, matching can_manage_complaints()). Also the name lookup for the
  * activity feed and CSV export.
  */
-export function usePropertyWardens(tenantId: string, propertyId: string) {
+export function usePropertyWardens(tenantId: string, propertyId: string, enabled = true) {
   const listStaffFn = useServerFn(listStaff);
   return useQuery({
     queryKey: ["property-complaints", propertyId, "wardens", tenantId],
+    // listStaff is Hostel-Admin-only: a Warden's workspace never asks for it.
+    enabled,
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const rows: StaffRow[] = await listStaffFn({
@@ -748,30 +896,17 @@ export function useComplaintCount(f: ComplaintFilters, enabled: boolean) {
 
 /**
  * Status chip counts for the current search / category / block / urgent filters (the status
- * chip itself is ignored, so every chip shows its own number): one head count per group plus
- * "All", which matches the list's total when no status chip is picked.
+ * chip itself is ignored, so every chip shows its own number), plus "All", which matches the
+ * list's total when no status chip is picked. With no filters this is the same request as the
+ * KPI tiles' (same cache key), so the page sends it once.
  */
 export function useComplaintGroupCounts(f: ComplaintFilters) {
-  const base: ComplaintFilters = { ...f, status: "ALL" };
-  return useQuery({
-    queryKey: ["property-complaints", f.propertyId, "group-counts", base],
-    placeholderData: keepPreviousData,
-    queryFn: async (): Promise<Record<StatusFilter, number>> => {
-      const res = await Promise.all(
-        STATUS_FILTERS.map((s) => feedQuery({ ...base, status: s }, true)),
-      );
-      if (res.some((r) => r.error)) throw loadError();
-      const n = (s: StatusFilter) => res[STATUS_FILTERS.indexOf(s)]?.count ?? 0;
-      return {
-        ALL: n("ALL"),
-        OPEN: n("OPEN"),
-        ASSIGNED: n("ASSIGNED"),
-        IN_PROGRESS: n("IN_PROGRESS"),
-        RESOLVED: n("RESOLVED"),
-        CLOSED: n("CLOSED"),
-      };
-    },
-  });
+  const q = useTabCounts(f.propertyId, countFilters(f));
+  const d = q.data;
+  return {
+    ...q,
+    data: d ? ({ ALL: d.all, ...d.groups } satisfies Record<StatusFilter, number>) : undefined,
+  };
 }
 
 /** Open complaints for the Assign warden quick action (search by number / title / student). */

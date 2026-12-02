@@ -190,7 +190,17 @@
   --animate-step-next: step-next 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
   --animate-step-prev: step-prev 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
   --animate-rise: rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  /* Top-of-page navigation progress bar (NavigationProgress): an indeterminate sweep. */
+  --animate-nav-progress: nav-progress 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 
+  @keyframes nav-progress {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(250%);
+    }
+  }
   @keyframes fade-in {
     from {
       opacity: 0;
@@ -362,8 +372,8 @@
   --card-foreground: #e9eef7;
   --popover: #111b3d;
   --popover-foreground: #e9eef7;
-  --primary: #d9a441; /* gold — matches the site's primary CTA */
-  --primary-foreground: #070b18;
+  --primary: #2cc9c0; /* teal — the brand teal, brightened for the navy ground */
+  --primary-foreground: #04161a;
   --secondary: #0e6ba8; /* brand blue */
   --secondary-foreground: #ffffff;
   --muted: #0f1730;
@@ -376,7 +386,7 @@
   --destructive-foreground: #070b18;
   --border: #263247; /* dark-border — same as marketing */
   --input: #263247;
-  --ring: #4fb7a8; /* soft-teal focus ring */
+  --ring: #5eead4; /* light teal focus ring, distinct from the teal primary */
 
   --brand-green: #3fcf98;
   --brand-green-strong: #2aa678;

@@ -1,8 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { organizationSettingsSchema, propertySettingsSchema } from "@/schemas/settings";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { emailSchema, normalizeIndianPhone } from "@/schemas/auth";
-import { propertyFormSchema } from "@/schemas/hostel";
 import type { Json } from "@/integrations/supabase/types";
 import { dispatchNotification } from "@/lib/dispatch-notification";
 
@@ -857,18 +857,56 @@ export const updateStudentPermissions = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+/**
+ * Permanently removes a staff assignment — only one that no longer gives access: a revoked one,
+ * or an invitation that was never accepted. Active staff must be revoked first (revokeStaff), so
+ * access is always taken away by the audited, reversible step and Delete only tidies the list.
+ * The removal itself is audited too.
+ */
 export const deleteStaff = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((d: { tenant_id: string; role_assignment_id: string }) => d)
+  .validator((d) =>
+    z.object({ tenant_id: z.string().uuid(), role_assignment_id: z.string().uuid() }).parse(d),
+  )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId, data.tenant_id);
+
+    const { data: ra, error: raFetchErr } = await supabase
+      .from("role_assignments")
+      .select("id, user_id, property_id, block_id, role, is_active, revoked_at")
+      .eq("id", data.role_assignment_id)
+      .eq("tenant_id", data.tenant_id)
+      .maybeSingle();
+    if (raFetchErr || !ra) throw new Error("Staff assignment not found");
+    if (ra.role === "HOSTEL_ADMIN") throw new Error("The account owner can't be removed here");
+    if (ra.is_active && !ra.revoked_at) {
+      throw new Error("Revoke this person's access first — then they can be deleted.");
+    }
+
     const { error } = await supabase
       .from("role_assignments")
       .delete()
-      .eq("id", data.role_assignment_id)
+      .eq("id", ra.id)
       .eq("tenant_id", data.tenant_id);
     if (error) throw error;
+
+    await writeStaffAudit({
+      tenant_id: data.tenant_id,
+      property_id: ra.property_id,
+      actor_user_id: userId,
+      action: "ROLE_DELETED",
+      entity_type: "role_assignments",
+      entity_id: ra.id,
+      before_data: {
+        role: ra.role,
+        user_id: ra.user_id,
+        block_id: ra.block_id,
+        is_active: ra.is_active,
+        revoked_at: ra.revoked_at,
+      },
+      after_data: null,
+    });
     return { ok: true };
   });
 
@@ -900,19 +938,9 @@ export const activateMyInvites = createServerFn({ method: "POST" })
 // curfew/gate-pass checks, mess menus, the dashboard) — validated with the
 // same rule as the property form. Curfew stays in `settings.curfew_time`
 // (read by the gate-pass RPC as `::time`, so only a valid HH:MM is accepted).
-const propSettingsSchema = z.object({
-  property_id: z.string().uuid(),
-  timezone: propertyFormSchema.shape.timezone.optional(),
-  curfew_time: z
-    .string()
-    .trim()
-    .regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, "Enter a valid curfew time (HH:MM)")
-    .optional(),
-});
-
 export const updatePropertySettings = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((d) => propSettingsSchema.parse(d))
+  .validator((d) => propertySettingsSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     const { data: prop, error: readError } = await supabase
@@ -943,29 +971,40 @@ export const updatePropertySettings = createServerFn({ method: "POST" })
     return { ok: true, settings, timezone: data.timezone ?? null };
   });
 
-const orgSchema = z.object({
-  organization_id: z.string().uuid(),
-  legal_name: z.string().nullable().optional(),
-  gstin: z.string().nullable().optional(),
-  billing_email: z.string().email().nullable().optional(),
-  billing_phone: z.string().nullable().optional(),
-  registered_address: z.record(z.any()).nullable().optional(),
-});
-
+/**
+ * Organization (legal entity) details. Empty optional fields are stored as null; an address with
+ * no field filled in is stored as null too. The read and the update are both tenant-checked.
+ */
 export const updateOrganization = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((d) => orgSchema.parse(d))
+  .validator((d) => organizationSettingsSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const { data: org } = await supabase
+    const { data: org, error: readError } = await supabase
       .from("organizations")
       .select("tenant_id")
       .eq("id", data.organization_id)
-      .single();
-    if (!org) throw new Error("org not found");
+      .maybeSingle();
+    if (readError) throw new Error("We couldn't load the organization. Please try again.");
+    if (!org) throw new Error("Organization not found");
     await assertAdmin(supabase, userId, org.tenant_id);
-    const { organization_id, ...patch } = data;
-    const { error } = await supabase.from("organizations").update(patch).eq("id", organization_id);
+
+    const address = Object.fromEntries(
+      Object.entries(data.registered_address).filter(
+        (e): e is [string, string] => typeof e[1] === "string",
+      ),
+    );
+    const { error } = await supabase
+      .from("organizations")
+      .update({
+        legal_name: data.legal_name ?? null,
+        gstin: data.gstin ?? null,
+        billing_email: data.billing_email ?? null,
+        billing_phone: data.billing_phone ?? null,
+        registered_address: Object.keys(address).length > 0 ? address : null,
+      })
+      .eq("id", data.organization_id)
+      .eq("tenant_id", org.tenant_id);
     if (error) throw error;
     return { ok: true };
   });

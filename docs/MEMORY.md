@@ -902,3 +902,220 @@ _End of Memory.md_
   - src/lib/student-admit.server.ts (new) and src/schemas/student.ts (modified) changed 2026-11-28 ~13:00 outside this work and were left untouched.
   - Supabase advisors: leaked-password protection is off. The other warnings predate this work, except is_valid_room_media_path being callable by authenticated users, which is intended for the storage policy.
   - Not yet verified signed in against real data.
+
+## Students tab redesign + /admin/students on the same workspace (2026-11-28)
+- **Terminology:** "Residents" -> "Students" on the property tab. Route is now /admin/properties/$slug/students; /residents is a redirect-only route. Query-key root is ['students-tab', propertyId, ...] (was 'property-residents').
+- **UI:** src/components/hostel/students/StudentsWorkspace.tsx is the shared body (actions: share public form / bulk import / add student; 5 KPIs; directory with # | Student+email | Admission ID | Phone | Guardian | Room/Bed | Status | Dues | Actions; status donut; paginated KYC approvals; paginated move-out notices; 5-item recent activity). PropertyStudents = hero + tabs + workspace. /admin/students renders the same workspace with a property picker synced to the sidebar store; ?status= deep links pick the directory chip. Warden/accountant student lists still use the old StudentsListPage.
+- **Decisions:**
+  - Status changes only along valid lifecycle edges (verify / reject / restore via fn_set_student_review_status; staff-recorded notice via fn_staff_give_notice; move-out via the existing wizard; archive / permanent delete via existing fns). ACTIVE is never set directly.
+  - Money: an "opening dues" one-off invoice (fee_plan_id NULL, allocation-linked when a stay exists) plus an optional offline payment (CASH/UPI/BANK_TRANSFER/CHEQUE/OTHER) in one transaction. Rent and deposit still bill after the agreement is signed.
+  - Idempotency: a per-draft request_id is stored in invoices.client_request_id (unique per tenant); retries return the original result.
+  - record_manual_payment and the Razorpay webhook now activate a PENDING_PAYMENT stay only when the paid invoice has a fee plan.
+  - Custom admission IDs are optional (upper-cased, unique per property); blank means generated.
+- **Shared Zod:** bottom of src/schemas/student.ts (studentDetailsSchema, admitStudentSchema, addStudentChargeSchema, studentImportRowSchema, ...). Bulk CSV covers every directory field (template: src/lib/student-csv-template.ts).
+- **Security fix (separate migration 20261204090100):**
+  - fn_is_acting_as_student_only counted STUDENT role rows as staff, so linked students bypassed every self-update guard (they could rewrite their own status, admission_number, deleted_at, ...). It now counts staff roles only.
+  - Redefined over real columns: the students guard (enrolled_at -> joined_at), the agreements guard (agreement_number / effective_* / voided_by did not exist) and the gate-passes guard (expected_out_at -> out_at). These guards were unreachable before, so their broken column references never fired.
+- **Migrations — APPLY IN THIS ORDER via `npx supabase db query --remote -f`:**
+  1. supabase/migrations/20261204090000_students_tab_admin_flows.sql. An EARLIER draft of this file was already run against live; the final file re-applies safely (DROP old signatures / CREATE OR REPLACE / IF NOT EXISTS).
+  2. supabase/migrations/20261204090100_fix_student_self_update_guard.sql.
+  Then redeploy the razorpay-webhook Edge Function, regenerate types.ts, and run supabase/tests/rls_tests.sql (new sections for admit, charge, replay, review status, staff notice and the guards).
+- **Until step 1 is applied,** Add student / Add charge / Mark verified / Reject / Record notice fail: they call the new RPC signatures with p_request_id. Reads work.
+- **Verified:** tsc = the 18 pre-existing errors; eslint clean on every changed file. A 6-lens adversarial review (2 skeptics per finding) found 15 confirmed issues (2 critical: the guard fix would have broken agreement signing and gate passes for linked students). All were fixed and rechecked.
+- **Not verified:** not exercised signed in against real data; the SQL tests have not been run (migrations not yet applied).
+
+## /admin/finance and /warden/finance on the property Finance workspace (2026-11-28)
+- **UI:** src/components/hostel/finance/FinanceWorkspace.tsx is the shared body (4 KPIs, payment trend, collections by fee plan, quick actions, recent transactions, outstanding dues) with `area` + `permissions` + optional `header`. PropertyFinance = hero + tabs + workspace (look unchanged). /admin/finance (admin.finance.index.tsx; admin.finance.tsx stays a bare <Outlet/> layout) renders it for the picked property (Select synced to usePropertyStore, made active so sub-pages match). /warden/finance renders it for the Warden's assigned property. Both put a "Finance sections" card (FinanceSectionsCard) under the title linking every sub-page, replacing FinanceLandingGrid (now unused, left in place).
+- **Access:** src/lib/finance-access.ts. Warden finance is default-deny; cards are hidden (not ₹0) unless the key behind their data is granted: collections/trend = payments_view; fee-plan breakdown = payments_view + invoices_view + fee_plans_view; dues KPIs + outstanding dues = invoices_view; refunds KPI = refunds; recent transactions queries only the permitted kinds. Record payment = payments_view + payments_create + invoices_view; refund request = refunds + payments_view; Create invoice and Reports tiles are Admin-only (no Warden route hosts them); "Aging report" goes to /warden/revenue for Wardens. Student links go to /warden/students/$id only with students_view. Refund approval stays Admin-only.
+- **Verified:** tsc = the 18 pre-existing errors (plus in-progress complaints files owned by others); eslint + prettier clean on changed files. Not exercised in a browser or signed in.
+
+## /admin/complaints and /warden/complaints on the property Complaints workspace (2026-11-28)
+- **UI:** src/components/hostel/complaints/ComplaintsWorkspace.tsx is the shared body (KPIs, search + status chips + category / block filters, list / Kanban board, quick actions, insights, priority queue, activity) with `area` + `permissions` + `initialStatus` / `initialComplaintId` + optional `showTitle` / `headerExtra`. PropertyComplaints = hero + tabs + workspace (look unchanged). /admin/complaints renders it for the picked property (Select synced to usePropertyStore). /warden/complaints (WardenComplaintsPage) renders it for the Warden's assigned property; /accountant/complaints still gets the old list (same component, path-switched).
+- **Access:** src/lib/complaints-access.ts. Complaints has ONE warden key, `complaints` (can_view_complaints read/comments, can_manage_complaints block-scoped update). Warden: Start working / Resolve (new server fn setStaffComplaintStatus, caller's client so RLS + triggers decide, audit row), CSV export, comments; status moves only offered in their own block. Create / edit / assign / new category / reopen override stay Admin-only (saveAdminComplaint, listStaff, fn_admin_reopen_complaint). Warden view hides room/block of anonymous complaints (old "strict" view). Student name links to /admin|/warden/students/$id (warden needs students_view).
+- **Deep links kept:** ?status=OPEN (admin dashboard) and ?status=PENDING (Daily Brief) = "Not resolved yet" filter (OPEN_COMPLAINT_STATUSES, dismissible pill); other ?status= values pick a chip. ?complaintId= opens the details (admin switches to the complaint's property first).
+- **Warden-only filters (from the old warden page):** priority, and "Mine & unassigned" (default off — the old page always showed only unassigned + assigned-to-me).
+- **Not verified:** not exercised in a browser or signed in; the warden status server fn has not been run against the live DB.
+
+## Allocation + Attendance redesign, warden/admin parity for Students, Allocation, Attendance, Notices (2026-11-28)
+- **Pattern used everywhere:** a shared `<Module>Workspace` takes `area` (admin | warden | accountant), an explicit `propertyId`, and a `permissions` object. Access files: src/lib/{students,allocation,attendance,notices,complaints,finance}-access.ts.
+  - Admin gets all-true permissions; wardens derive theirs from useWardenPermissions().can, mirroring the SQL rules.
+  - Admin sidebar pages show the active property (usePropertyStore) with a property picker; property tabs show hero + tabs + workspace; warden pages use useMyStaffProperty.
+- **/admin/allocations + /warden/allocations:** src/components/hostel/allocation/* (AllocationWorkspace, AllocateBedDialog extracted from AllocationBoard, OccupancyCards, RoomAllocationCard, RoomViewDialog, AllocationRulesDialog) and src/lib/allocation-overview.ts.
+  - KPIs come from v_occupancy_summary.
+  - "Room Changes" from the reference was replaced by "Moving Out", because swaps leave no readable record.
+  - Allocation Rules is a read-only summary of the enforced rules.
+  - ?student= still opens allocate/swap.
+  - AllocationBoard.tsx is no longer used by any route; kept, not deleted.
+- **/admin/attendance + /warden/attendance + /accountant/attendance:** src/components/attendance/workspace/* plus src/lib/attendance-day(.functions).ts (day summary, server-paged roster, trend, 30-day average with delta).
+  - "Mark On Leave" opens leave approval, because ON_LEAVE can only be set by approving a leave request (bulkMarkAttendance + a DB trigger reject it).
+  - Unmarked students now show "Not marked", no longer an implicit Present.
+  - Block-scoped staff: the server checks can_*_attendance per block and marks go out grouped by block_id. The old warden page could never save for a block-scoped warden, because it wrote block_id NULL.
+  - Leave review, overdue out-pass alerts and the monthly report remain on the page.
+- **/warden/students:** StudentsWorkspace with warden routes and permission gating (archive and delete are admin-only; finance parts are hidden without invoice/payment keys). /accountant/students still uses StudentsListPage.
+- **/admin/notices + /warden/notices:** NoticesWorkspace (extracted from PropertyNotices).
+  - Wardens edit, archive and delete only their own notices (the UPDATE policy is author-only).
+  - Block-scoped wardens can't create notices (the INSERT check passes block NULL).
+  - Default channels are admin-only.
+  - /accountant/notices keeps NoticeComposer.
+- **Theme note:** the references are teal in dark mode, but the app's dark --primary is gold, so these pages are gold in dark mode and teal in light mode. Changing it would mean changing the global dark --primary token (not done).
+- **Verified:** tsc = the 18 pre-existing errors; eslint clean on every changed file except reports/panels.tsx, whose CRLF + `any` (line 162) were already there; `vite build` passes.
+- **Not verified:** nothing has been browser-tested signed in. No live warden is block-scoped (all 5 are property-wide), so the block-scoped paths are untested against data. New PostgREST filters (allocation room status, complaints "mine & unassigned" + search) have not been run against the live DB.
+- **Dead code left for a decision:** src/components/hostel/AllocationBoard.tsx and src/components/finance/FinanceLandingGrid.tsx.
+
+## Accountant on the shared Students, Notices and Complaints workspaces (2026-11-28)
+- **Routes:** /accountant/students, /accountant/notices and /accountant/complaints now render StudentsWorkspace / NoticesWorkspace / ComplaintsWorkspace with `area="accountant"` (WardenStudentsPage, WardenNoticesPage, WardenComplaintsPage each render one staff component for both roles, picking useWardenPermissions or useAccountantPermissions by path). Property = useMyStaffProperty (tenant-filtered), same loading / error / no-property / access-denied states and ?status= / ?complaintId= deep links as the warden pages. The accountant Students page no longer shows StudentFinancePanel: the workspace's Dues column, Record payment and profile link replace it.
+- **Access (accountant*Permissions in src/lib/{students,notices,complaints}-access.ts):**
+  - Students: view needs no key ("students accountant read"). Edit / status = students_edit. Bulk import = students_create. Single Add student is hidden (guardians are HOSTEL_ADMIN/WARDEN-only to write, so fn_admit_student would always fail), with a note on the page. Archive / delete, beds, move-out = off (Admin-only, or no accountant route; agreements INSERT is admin/warden). Dues / payment / charge = finance keys (on by default). KYC queue hidden (fn_decide_kyc_document admits only admin / warden; accountants read only RECEIPT documents).
+  - Notices: same as a Warden (`notices`, block NULL; own-notice edits), but SMS / WhatsApp / Email are shown unavailable with a reason (getNoticeChannelAvailability + publishNotice's assertNoticeStaff admit only HOSTEL_ADMIN / WARDEN); In-app only. New NoticesPermissions.externalChannelsUnavailableReason, passed to useNoticeChannelAvailability.
+  - Complaints: same as a Warden (`complaints`: view, comments, block-scoped Start working / Resolve via setStaffComplaintStatus, CSV); student links always (accountant students read); no "Mine & unassigned" filter.
+- **Deleted (no importers left):** src/components/students/StudentsListPage.tsx, src/components/notifications/NoticeComposer.tsx, src/components/finance/StudentFinancePanel.tsx, src/components/students/MoveOutNoticesPanel.tsx; the old accountant complaints list + ComplaintDetailsDialog inside WardenComplaintsPage.tsx. Exports now unused but left in shared files: deleteStudent (student.functions.ts), wardenStatusOptions (schemas/complaint.ts), effectiveNoticeStatus (notice-time.ts, still used internally).
+- **Known gap (server):** an accountant granted students_create still can't write guardians or agreements, so bulk-import rows with guardian details or a bed fail per row (each row is its own fn_admit_student transaction).
+- **Verified:** tsc = the 18 pre-existing errors; eslint + prettier clean on changed files. Not exercised in a browser or signed in as an accountant.
+
+## Shared student detail workspace (2026-11-28)
+- **Routes:** /admin/students/$id, /warden/students/$id and /accountant/students/$id (guard unchanged: students_create/edit/delete, now also waits for the role) all render StudentDetailWorkspace (src/components/hostel/students/detail/*) with `area`. Data hooks in src/lib/student-detail.ts; permissions + area links in src/lib/student-detail-access.ts. WardenStudentDetail.tsx deleted (no importers). StudentProfileEditDialog.tsx is now unused (left in place).
+- **Layout:** back link, header (avatar, status / portal / KYC pills, admission ID, phone, email, bed, joined; Record payment, Edit details, Assign/Change bed link, Confirm & link account, Change status menu with the same moves as StudentRowActions), KPI row (dues, total received + this FY, attendance 30 days, stay, KYC x/y — each only when readable), profile + emergency contact + GuardianCard, tabs (Activity, KYC, Agreement, Stay history, Fees & payments incl. deposit ledger, Attendance, Complaints). Tabs scroll horizontally on mobile.
+- **Decisions:** the warden page's raw `allocations.update` "Change stay" dialog is gone; Change bed links to the allocation board (swap_allocation_bed). Anonymous complaints are never listed on a profile (v_complaints_feed exposes student_id raw). Accountant: no KYC (documents RLS gives them RECEIPT only), no move-out / beds (no routes), no link account / guardian phone (Admin-or-Warden server checks). Admin links to property-scoped pages set the property store to the student's property first.
+- **Verified:** tsc = the 18 pre-existing errors; eslint + prettier clean on the new/changed files; `vite build` passes. Not browser-tested or signed in as any role.
+
+## Dark theme teal + dead-code cleanup (2026-11-28)
+- **Dark theme:** `.dark --primary` is now teal #2cc9c0 (foreground #04161a); `--ring` is #5eead4. Marketing pages in dark mode also turn teal, because they use bg-primary. `--gold` / `--soft-teal` legacy tokens are unchanged.
+- **Deleted (no importers left):**
+  - hostel/AllocationBoard.tsx, finance/FinanceLandingGrid.tsx;
+  - students/StudentsListPage.tsx, notifications/NoticeComposer.tsx, finance/StudentFinancePanel.tsx, students/MoveOutNoticesPanel.tsx, students/WardenStudentDetail.tsx;
+  - students/StudentProfileEditDialog.tsx, students/StudentLinkBadge.tsx, students/ParentPermissionCard.tsx, students/StudentPermissionCard.tsx, attendance/AttendanceSummaryCards.tsx.
+- **Every staff role now uses the shared workspaces:**
+  - Students list + detail: admin, warden, accountant.
+  - Allocation: admin, warden.
+  - Attendance: admin, warden, accountant.
+  - Complaints, Notices: admin, warden, accountant.
+  - Finance landing: admin, warden.
+- **Final checks:** tsc = the 18 pre-existing errors; vite build passes; eslint clean on all changed files except reports/panels.tsx and student.profile.tsx, whose errors are pre-existing CRLF/format debt with the same counts as HEAD.
+
+## Finance sub-pages redesign + form/table parity (2026-12-01)
+- **Finance landing header:** `FinancePageHeader` (src/components/hostel/finance/FinancePageHeader.tsx) = icon tile + 28px title, same size as Attendance / Room Allocation. Used by every Finance page. /admin/finance no longer has a property dropdown (the sidebar switcher picks the property); the Warden landing keeps its property-name chip.
+- **Fee Templates (/admin/finance/fee-plans, /warden/fee-plans, /accountant/fee-plans):** FeePlansPanel + FeePlanForm rebuilt to the reference: form card + live Template Summary (frequency, due day, grace, components, billed per invoice, total) + Saved Fee Templates table (Template, Frequency, Due day, Grace, Starts from, Status, Components, Total, actions) with client-side search + status filter (plans per property are few). Components: drag-to-reorder (persists via display_order), one "Allow zero amount" checkbox that applies to every component, "Save as draft" (status DRAFT) + Create / Save changes. The list shows exactly the form's fields (name, code, frequency, due day, grace, start date, status, components / total). Late fee, end date, tax and refundable flags are not in the form or the list and are carried over unchanged on edit. Back-button prop removed.
+- **Invoices (admin / warden / accountant):** shared InvoicesWorkspace (header, dues KPIs, server search + status filter, real pagination, CSV for admin). The old InvoiceTable footer showed fake "1 of N" pagination; gone. One InvoiceFormDialog for Create and Edit with the same five fields (resident & bed, billing period, amount, due date, notes); on Edit the resident, period and amount are shown locked (money rule: issued invoices are only void + reissue). Void is its own dialog (VoidInvoiceDialog), never a delete. listPropertyInvoices now also selects fee_plan_id, fee_plans(name), allocations(rooms, beds) so the table shows plan + bed. Warden / Accountant stay view-only, as before.
+- **Payments (admin / warden / accountant):** shared PaymentsWorkspace (KPIs, PaymentHistoryPanel as a searchable / filterable table, RecordPropertyPaymentDialog). The dialog reuses the Students tab payment fields (StudentField, RupeeInput, PaymentModeToggle, PaymentReferenceFields, studentPaymentSchema). Admin's page now shows payment history too. PaymentEntryForm deleted; the landing Quick Actions use the new dialog. Payments have no edit form (money rule).
+- **Revenue & Collections (/admin/finance/pnl, /warden/revenue):** RevenueWorkspace replaces RevenueCollectionsSummary (deleted). Date range + export in the header; FinanceKpiTile tiles (the old page showed the same pending_paise twice as "Outstanding" and "Pending payments"; merged); aging with share bars. Admin: RefundApprovalList as a table with an approve / reject dialog (reject needs a reason); RefundHistoryPanel as a table (same gateway process / sync / retry logic).
+- **Shared bits:** FinanceStatusPills.tsx (invoice / payment / refund / fee-plan pills, icon + colour + text; ResidentAvatar), src/lib/fee-plan-display.ts, src/lib/invoice-display.ts. ExportButton takes an optional className.
+- **Tooling note:** `bunx` is not on PATH on this machine; run `node node_modules/typescript/bin/tsc --noEmit -p .`, `node node_modules/eslint/bin/eslint.js`, `node node_modules/vite/bin/vite.js build`.
+- **Verified:** tsc = the 18 pre-existing errors (none in touched files); eslint 0 errors on changed files (1 pre-existing fast-refresh warning: useReceiptDownload); vite build passes.
+- **Not verified:** nothing was opened in a browser or signed in. The new listPropertyInvoices embeds (fee_plans, allocations -> rooms / beds) and the payments search / filters have not been run against the live DB.
+- **Open question:** Accountants have invoices_create / edit / delete on by default, but their Invoices page stays view-only (unchanged). Turning those on is a one-line permissions change in accountant.invoices.tsx.
+
+## Invoice / receipt PDFs, invoice status actions, table sorting (2026-12-01)
+- **PDFs:** src/lib/finance-pdf.ts draws the invoice and payment-receipt PDFs in the browser with jsPDF from RLS-scoped rows (letterhead from organizations.legal_name / gstin + property address, itemised lines, totals, amount in Indian words, payments received, cancelled notice). Hooks in src/lib/finance-downloads.ts. Line items come from the fee plan's billed components only when they add up to the stored subtotal; otherwise one line for the stored subtotal (notes or plan name). Helvetica has no ₹, so amounts print as INR. Checked by rendering with jiti + a mocked supabase client.
+- **Receipts:** the old download fetched the HTML file generate-receipt writes to the `receipts` bucket, so a payment had no receipt until that Edge Function succeeded (and it was .html, not PDF). The UI now always renders the PDF itself; generate-receipt still runs on record (storage copy + notifications) but nothing in the UI reads its file any more. Record payment's success toast has "Download receipt".
+- **Invoice status:** not editable by hand (it follows payments: ISSUED -> PARTIALLY_PAID / PAID via record_manual_payment, VOID via voidInvoice, OVERDUE nightly). The Create / Edit form now has a locked Status field; on Edit it offers Record payment and Void. Invoice rows and the details dialog offer Record payment (RecordPropertyPaymentDialog with `initialInvoiceId`, balance pre-filled; a smaller amount = part payment). Edit / Void moved into a "⋯" row menu. Wardens / accountants with payments_create + payments_view can record payments from their Invoices page.
+- **Sorting:** SortableHead (src/components/finance/SortableHead.tsx). Invoices: server-side via listPropertyInvoices sort_by (whitelisted enum: issue_date, due_date, total_paise, paid_paise, balance_paise, invoice_number) + sort_dir, with tie-breakers. Payments: date (paid_at, nulls last), amount, payment number.
+- **Verified:** tsc = the 18 pre-existing errors; eslint clean on changed files; vite build passes; invoice / receipt / cancelled-invoice PDFs rendered and inspected with mock data. **Not verified:** not run in a browser or against the live DB (sort orders, the organizations read for each role, the toast action).
+
+## Complaints, Notices, Support, Staff, Reports, Settings — Finance-standard redesign (2026-12-01)
+- **Shared:** `ModulePageHeader` / `ModuleCardTitle` (src/components/dashboard/ModuleHeader.tsx) and `SortableHead` (src/components/dashboard/SortableHead.tsx). The old Finance paths re-export them. KPI tiles everywhere use FinanceKpiTile: a failed count shows "—" + Try again, never 0. It now takes an optional onClick for a link-like tile. Lists use PaginationBar.
+- **Complaints:**
+  - List view is a shadcn table: number, student + room/bed, title + description, category, priority, status, assignee, raised, SLA due.
+  - Sortable by priority, raised and SLA due, either way. ComplaintSort is now `{key, dir}`; SORT_PRESETS feed the Kanban sort Select.
+  - Kanban is kept, with friendly aria labels.
+  - New CANCELLED status group (chip counts now add up to All; the insights donut has a Cancelled slice).
+  - Bed codes come from one extra `beds` lookup per page.
+  - The header carries Export / Assign / New on sidebar pages; the side Quick Actions card shows only on the property tab.
+  - The /admin/complaints property picker is removed.
+  - Form: priority labels from PRIORITY_META, plus a hint for the warden "none" option.
+- **Notices:**
+  - Table (default) with Priority (Normal shown too), Publishes and Expires columns, both sortable (server-side). Grid view kept.
+  - Toolbar moved into the card; Create moved to the header.
+  - Fixed the setState-during-render.
+  - Row actions: View, Edit (only when editable), and a menu for archive / restore / delete.
+  - The /admin/notices property picker is removed.
+- **Support:**
+  - Server-paged ticket table (src/lib/support-tickets.ts): subject search, status / priority filters, sorting by raised, last update and priority.
+  - KPIs: Open / In progress / Waiting for you / Resolved.
+  - Shared pills: src/lib/support-display.ts + src/components/support/SupportBadges.tsx.
+  - Ticket page: loading and error states for the ticket and the thread.
+  - Bug fix: a reply that saved but whose attachment failed used to report "Could not send reply". It now says "reply sent, attachment failed" and keeps the file.
+  - Close now refreshes the list and the thread.
+- **Staff (/admin/staff, now titled Staff):**
+  - Split into src/components/admin/staff/*: one StaffFormDialog for Add and Edit (Role and Email locked on Edit).
+  - Table with search, role and status filters, sort by name and status, expandable Feature Access rows (Lucide icons replace emoji).
+  - deleteStaff (server) now refuses active staff (revoke first), refuses the owner, validates with Zod, and writes a ROLE_DELETED audit row.
+  - Invite whose email failed now keeps the form open, as its comment always said. The dead owner branches and addMode are gone.
+- **Reports:**
+  - Header + tabs on admin, warden and accountant (only the active tab mounts).
+  - Every panel has loading, error and retry states (no more "No data" while loading).
+  - ReportTable got SortableHead, PaginationBar, rowKey, isError / onRetry, a bare mode and server-paged mode; its API is unchanged for the Parent attendance pages.
+  - **Accountant now uses CollectionsAgingPanel** (refund-netted, no 500 cap). AgingReportPanel and Kpi are deleted. getAgingReport stays for the Accountant dashboard, which still has the 500 cap.
+  - The overdue tile links only for Admin (`onOpenOverdue`).
+  - The `any`s in reports.functions.ts are gone (AgingViewRow is typed).
+  - AttendanceReportPanel hides its own month picker when the parent controls the month.
+- **Settings:**
+  - Header, standard tabs and cards.
+  - Organization tab: loading / error / ready guard, plus registered_address (line1, line2, city, state, postal_code — no org had one yet).
+  - Shared schemas in src/schemas/settings.ts (GSTIN regex, PIN, phone, email). Legal name stays optional: 10 of 12 orgs have none.
+  - updateOrganization checks the read error and filters the update by tenant.
+- **Verified:** tsc = the 18 pre-existing errors; prettier + eslint clean on every touched file; vite build passes. Read-only SQL used to check organizations data.
+- **Not verified:** nothing was tested in a browser or signed in. Not run against the live DB: the new complaint / notice / support sorts and bed lookups, deleteStaff's audit insert, and updateOrganization with an address.
+
+## Accountant dashboard cap + property Staff roster completed (2026-12-01)
+- **Accountant dashboard:** now reads fn_collection_report (all-time, plus the last 90 days) and fn_aging_buckets through getCollectionReport / getAgingBuckets. Before, it read up to 500 rows of v_invoice_aging. Now:
+  - Total outstanding = pending_paise.
+  - Pending = owed but not yet due (due_unpaid − overdue). Overdue = overdue_count.
+  - Collection rate is net of refunds.
+  - DSO is now the standard outstanding ÷ billed-in-last-90-days × 90 (`last90DaysRange()` in report-range.ts). The old figure was an average of days overdue.
+  - Aging uses the standard buckets: not due / 1–30 / 31–60 / 60+.
+  - Added an error state (it used to say "No invoices yet" on a failure).
+  - getAgingReport is deleted (no callers left).
+  - Checked read-only on live data: all 67 invoices of the largest property counted.
+- **Property Staff tab** (src/components/hostel/staff/*, src/lib/property-staff.ts). The DB design (guard and audit triggers, forced RLS, soft delete; migration 20261203090000) was already sound and live with 0 rows.
+  - **Attendance for any day:** Mark attendance takes any day up to today, up to a year back (`useStaffAttendanceForDate`). Edits belong to the chosen day, only changes are saved, and staff who hadn't joined by that day are left out.
+  - **Details sheet:** StaffDetailsSheet shows every field, a month calendar of attendance (`useStaffMemberAttendance`), upcoming leave, and the edit / status / remove actions.
+  - **Attendance register:** StaffAttendanceRegister is a monthly table with sort and export (`useStaffMonthAttendance`). It shares `fetchAttendanceCounts` with the CSV report.
+  - **Directory table:** sortable by name, role and joined-on (server-side). Shows Joined on, a notes line and a View action; rows open the details. Uses PaginationBar; 10 per page.
+  - **KPIs:** FinanceKpiTile with error / retry.
+  - **Other:** Add staff moved to the directory header (it was a tile in the KPI row). "Leave requests" renamed "Record leave" (there's no request workflow).
+- **Open:** wardens are allowed to read the roster at the database level, but there is no warden page for it.
+- **Verified:** tsc = the 18 pre-existing errors; prettier + eslint clean; vite build passes. Not tested in a browser or signed in.
+
+## Complaints 500s, support ticket page, slow-network UX, bundle size, Warden Staff, Add staff form (2026-12-01)
+- **Complaints 500 errors:** the logs showed Postgres 57014 (statement timeout, 8 s for `authenticated`) on v_complaints_feed. On its own the query takes about 24 ms. The cause was ~25 requests fired in parallel on every load and every realtime change (16 of them head counts), each paying ~80 ms of RLS planning on a database already busy with Realtime polling.
+  - New SECURITY INVOKER fn_complaint_tab_counts (migration 20261201130418) returns every KPI and chip count in one statement. It mirrors feedQuery's filters.
+  - Checked against the old counts as Admin (37 total, every group matched, plus a search + urgent case), as a Warden and as an outsider (both 0).
+  - useComplaintStats and useComplaintGroupCounts share it. With no filters they share the same cache key, so it is one request.
+  - The priority queue and activity side cards wait until the counts settle (`enabled`; they use isPending so they show a skeleton, not "empty").
+  - The fn_complaint_tab_counts entry was added to types.ts by hand, in the generator's own shape.
+- **Support ticket page blank:** admin.support.$id is a child of admin.support, which rendered no `<Outlet/>`. Split into admin.support.tsx (Outlet layout) and admin.support.index.tsx (the list). super-admin.tenants had the same latent bug (/super-admin/tenants/new never showed) and got the same fix. Every other parent route has an Outlet.
+- **Slow connections:**
+  - `_authenticated` beforeLoad now uses getSession() instead of getUser(), so no Auth-server round-trip on every navigation. The guard is UX only; RLS and the server middleware still verify the token.
+  - fetchResolvedRole and the notifications hook use the session too.
+  - Router: `defaultPreload: "intent"` (a page's code starts loading on hover or touch). Queries retry 2 times instead of 3, so errors show faster.
+  - New NavigationProgress (top bar after 150 ms, `animate-nav-progress` keyframe in styles.css) and ConnectionStatus (offline banner, plus a "Back online" toast; queries pause offline and refetch on reconnect).
+- **Bundle:**
+  - jsPDF (~139 KB gz) now loads on click (ExportButton, finance-downloads, RecordPropertyPaymentDialog). It used to be pulled into every page with Export.
+  - Recharts dropped from three cards: complaint and staff donuts and the KPI sparkline are now SvgDonut / SvgSparkline (src/components/charts/SvgCharts.tsx).
+  - Real chart cards load after the page via `lazyChart()` (src/components/charts/lazy-chart.tsx) on: dashboard, property overview / finance / attendance / students, the Attendance workspace (charts + monthly report) and the attendance quick-actions report dialog.
+  - Clean-build JS per page beyond the 187 KB gz shell:
+    - dashboard 222 → 120 KB
+    - property overview 284 → 166 KB
+    - property attendance 247 → 128 KB
+    - Attendance 272 → 159 KB
+    - Complaints ~384 → 154 KB
+  - Reports still loads recharts up front (the whole page is charts).
+  - **Gotcha:** a `vite build` in the project folder while `bun run dev` is running produced one unsplit 3.7 MB chunk. A clean checkout of the same code split normally (518 chunks). Measure bundles from a clean build.
+- **Warden Staff page:** /warden/staff (RoleGuard WARDEN; sidebar + More menu, no module key) is a read-only roster.
+  - Shows the KPIs, the directory, role split, attendance register and details sheet.
+  - The directory card and details sheet take an optional `manage` actions object; without it they are read-only. PropertyStaff passes `manage`.
+- **Add / Edit staff form:** grouped access editor (PermissionEditor + accessSectionsForRole in staff-permissions.ts), replacing the 4-column grid plus the 15-item flat checklist.
+  - Groups: Residents & rooms / Daily operations / Finance / Reports. Each row shows only its real actions as toggles.
+  - Turning on Add / Edit / Delete also turns on View. Turning View off clears the row.
+  - Presets: Role defaults, View only, Full access, None. Plus a count of allowed actions.
+  - The saved keys and defaults are unchanged. The dialog is wider (2xl), with Details and Access steps.
+  - Mess menu is no longer listed under Finance.
+- **Verified:**
+  - tsc = the 18 pre-existing errors.
+  - eslint + prettier clean on touched files, except the 6 pre-existing `any`s in super-admin.tenants.index.tsx (moved file).
+  - Clean vite build passes.
+  - RPC checked on live data.
+- **Not verified:** no browser or sign-in, so the ticket page, the Warden page, the new form and the progress bar have not been seen running. Lighthouse not run: the admin pages need a signed-in session.
+- **Open:**
+  - RLS policies call auth.uid() unwrapped (per-row); `(select auth.uid())` would plan faster, but it is a broad policy rewrite.
+  - Realtime's WAL polling is the heaviest DB load (~3 M calls).

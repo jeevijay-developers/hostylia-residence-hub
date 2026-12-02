@@ -102,18 +102,30 @@ Deno.serve(async (req) => {
         // the bed) from "waiting to pay" to live, atomically — RULES.md
         // 19.3/19.5. Guarded inside the DB function by status =
         // PENDING_PAYMENT, so later rent payments (allocation already
-        // ACTIVE) are a no-op.
-        const { data: pendingAlloc } = await admin
-          .from("allocations")
-          .select("id")
-          .eq("student_id", po.student_id)
-          .eq("status", "PENDING_PAYMENT")
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        // ACTIVE) are a no-op. Only a fee-plan invoice (move-in / rent) can
+        // activate: paying an opening-dues / one-off invoice (fee_plan_id
+        // NULL) never does — same rule as record_manual_payment.
+        // A failed lookup must not silently skip activation: throwing marks the
+        // event FAILED so Razorpay's retry re-runs it (the payment insert above
+        // is idempotent by provider_payment_ref).
+        const { data: paidInvoice, error: invoiceErr } = po.invoice_id
+          ? await admin.from("invoices").select("fee_plan_id").eq("id", po.invoice_id).maybeSingle()
+          : { data: null, error: null };
+        if (invoiceErr) throw new Error(invoiceErr.message);
 
-        if (pendingAlloc) {
-          await admin.rpc("activate_allocation", { p_allocation_id: pendingAlloc.id });
+        if (paidInvoice?.fee_plan_id) {
+          const { data: pendingAlloc } = await admin
+            .from("allocations")
+            .select("id")
+            .eq("student_id", po.student_id)
+            .eq("status", "PENDING_PAYMENT")
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (pendingAlloc) {
+            await admin.rpc("activate_allocation", { p_allocation_id: pendingAlloc.id });
+          }
         }
       }
     }
@@ -124,7 +136,9 @@ Deno.serve(async (req) => {
       const { data: refund } = await admin
         .from("refunds")
         .select("id")
-        .or(`provider_refund_ref.eq.${gw.id},id.eq.${gw?.notes?.refund_id ?? "00000000-0000-0000-0000-000000000000"}`)
+        .or(
+          `provider_refund_ref.eq.${gw.id},id.eq.${gw?.notes?.refund_id ?? "00000000-0000-0000-0000-000000000000"}`,
+        )
         .maybeSingle();
       if (refund) {
         const { error: rpcErr } = await admin.rpc("fn_record_refund_gateway_result", {
@@ -132,7 +146,8 @@ Deno.serve(async (req) => {
           p_gateway_refund_id: gw.id,
           p_gateway_status: eventType === "refund.processed" ? "processed" : "failed",
           p_amount_paise: gw.amount ?? null,
-          p_error: eventType === "refund.failed" ? "The gateway reported the refund as failed" : null,
+          p_error:
+            eventType === "refund.failed" ? "The gateway reported the refund as failed" : null,
         });
         if (rpcErr) throw new Error(rpcErr.message);
       }
