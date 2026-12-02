@@ -128,6 +128,13 @@ import { Route as AuthenticatedAdminSupportIdRouteImport } from './routes/_authe
 import { Route as AuthenticatedParentProfileIndexRouteImport } from './routes/_authenticated/parent.profile.index'
 import { Route as AuthenticatedParentProfileChangePasswordRouteImport } from './routes/_authenticated/parent.profile.change-password'
 import { Route as AuthenticatedParentProfileEditRouteImport } from './routes/_authenticated/parent.profile.edit'
+import { Route as AuthenticatedStudentComplaintsIndexRouteImport } from './routes/_authenticated/student.complaints.index'
+import { Route as AuthenticatedStudentComplaintsIdRouteImport } from './routes/_authenticated/student.complaints.$id'
+import { Route as AuthenticatedStudentComplaintsCategoriesRouteImport } from './routes/_authenticated/student.complaints.categories'
+import { Route as AuthenticatedStudentComplaintsHelpRouteImport } from './routes/_authenticated/student.complaints.help'
+import { Route as AuthenticatedStudentComplaintsMyRouteImport } from './routes/_authenticated/student.complaints.my'
+import { Route as AuthenticatedStudentGatePassIndexRouteImport } from './routes/_authenticated/student.gate-pass.index'
+import { Route as AuthenticatedStudentGatePassIdRouteImport } from './routes/_authenticated/student.gate-pass.$id'
 import { Route as AuthenticatedSuperAdminTenantsIndexRouteImport } from './routes/_authenticated/super-admin.tenants.index'
 import { Route as AuthenticatedSuperAdminTenantsNewRouteImport } from './routes/_authenticated/super-admin.tenants.new'
 import { Route as AuthenticatedWardenMoveOutIdRouteImport } from './routes/_authenticated/warden.move-out.$id'
@@ -829,6 +836,48 @@ const AuthenticatedParentProfileEditRoute =
     path: '/profile/edit',
     getParentRoute: () => AuthenticatedParentRoute,
   } as any)
+const AuthenticatedStudentComplaintsIndexRoute =
+  AuthenticatedStudentComplaintsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentComplaintsRoute,
+  } as any)
+const AuthenticatedStudentComplaintsIdRoute =
+  AuthenticatedStudentComplaintsIdRouteImport.update({
+    id: '/$id',
+    path: '/$id',
+    getParentRoute: () => AuthenticatedStudentComplaintsRoute,
+  } as any)
+const AuthenticatedStudentComplaintsCategoriesRoute =
+  AuthenticatedStudentComplaintsCategoriesRouteImport.update({
+    id: '/categories',
+    path: '/categories',
+    getParentRoute: () => AuthenticatedStudentComplaintsRoute,
+  } as any)
+const AuthenticatedStudentComplaintsHelpRoute =
+  AuthenticatedStudentComplaintsHelpRouteImport.update({
+    id: '/help',
+    path: '/help',
+    getParentRoute: () => AuthenticatedStudentComplaintsRoute,
+  } as any)
+const AuthenticatedStudentComplaintsMyRoute =
+  AuthenticatedStudentComplaintsMyRouteImport.update({
+    id: '/my',
+    path: '/my',
+    getParentRoute: () => AuthenticatedStudentComplaintsRoute,
+  } as any)
+const AuthenticatedStudentGatePassIndexRoute =
+  AuthenticatedStudentGatePassIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentGatePassRoute,
+  } as any)
+const AuthenticatedStudentGatePassIdRoute =
+  AuthenticatedStudentGatePassIdRouteImport.update({
+    id: '/$id',
+    path: '/$id',
+    getParentRoute: () => AuthenticatedStudentGatePassRoute,
+  } as any)
 const AuthenticatedSuperAdminTenantsIndexRoute =
   AuthenticatedSuperAdminTenantsIndexRouteImport.update({
     id: '/',
@@ -1026,9 +1075,9 @@ export interface FileRoutesByFullPath {
   '/parent/overview': typeof AuthenticatedParentOverviewRoute
   '/parent/payments': typeof AuthenticatedParentPaymentsRoute
   '/student/attendance': typeof AuthenticatedStudentAttendanceRoute
-  '/student/complaints': typeof AuthenticatedStudentComplaintsRoute
+  '/student/complaints': typeof AuthenticatedStudentComplaintsRouteWithChildren
   '/student/fees': typeof AuthenticatedStudentFeesRoute
-  '/student/gate-pass': typeof AuthenticatedStudentGatePassRoute
+  '/student/gate-pass': typeof AuthenticatedStudentGatePassRouteWithChildren
   '/student/home': typeof AuthenticatedStudentHomeRoute
   '/student/mess': typeof AuthenticatedStudentMessRoute
   '/student/notices': typeof AuthenticatedStudentNoticesRoute
@@ -1073,6 +1122,11 @@ export interface FileRoutesByFullPath {
   '/admin/support/$id': typeof AuthenticatedAdminSupportIdRoute
   '/parent/profile/change-password': typeof AuthenticatedParentProfileChangePasswordRoute
   '/parent/profile/edit': typeof AuthenticatedParentProfileEditRoute
+  '/student/complaints/$id': typeof AuthenticatedStudentComplaintsIdRoute
+  '/student/complaints/categories': typeof AuthenticatedStudentComplaintsCategoriesRoute
+  '/student/complaints/help': typeof AuthenticatedStudentComplaintsHelpRoute
+  '/student/complaints/my': typeof AuthenticatedStudentComplaintsMyRoute
+  '/student/gate-pass/$id': typeof AuthenticatedStudentGatePassIdRoute
   '/super-admin/tenants/new': typeof AuthenticatedSuperAdminTenantsNewRoute
   '/warden/move-out/$id': typeof AuthenticatedWardenMoveOutIdRoute
   '/warden/profile/change-password': typeof AuthenticatedWardenProfileChangePasswordRoute
@@ -1086,6 +1140,8 @@ export interface FileRoutesByFullPath {
   '/admin/students/': typeof AuthenticatedAdminStudentsIndexRoute
   '/admin/support/': typeof AuthenticatedAdminSupportIndexRoute
   '/parent/profile/': typeof AuthenticatedParentProfileIndexRoute
+  '/student/complaints/': typeof AuthenticatedStudentComplaintsIndexRoute
+  '/student/gate-pass/': typeof AuthenticatedStudentGatePassIndexRoute
   '/super-admin/tenants/': typeof AuthenticatedSuperAdminTenantsIndexRoute
   '/warden/profile/': typeof AuthenticatedWardenProfileIndexRoute
   '/warden/students/': typeof AuthenticatedWardenStudentsIndexRoute
@@ -1163,9 +1219,7 @@ export interface FileRoutesByTo {
   '/parent/overview': typeof AuthenticatedParentOverviewRoute
   '/parent/payments': typeof AuthenticatedParentPaymentsRoute
   '/student/attendance': typeof AuthenticatedStudentAttendanceRoute
-  '/student/complaints': typeof AuthenticatedStudentComplaintsRoute
   '/student/fees': typeof AuthenticatedStudentFeesRoute
-  '/student/gate-pass': typeof AuthenticatedStudentGatePassRoute
   '/student/home': typeof AuthenticatedStudentHomeRoute
   '/student/mess': typeof AuthenticatedStudentMessRoute
   '/student/notices': typeof AuthenticatedStudentNoticesRoute
@@ -1207,6 +1261,11 @@ export interface FileRoutesByTo {
   '/admin/support/$id': typeof AuthenticatedAdminSupportIdRoute
   '/parent/profile/change-password': typeof AuthenticatedParentProfileChangePasswordRoute
   '/parent/profile/edit': typeof AuthenticatedParentProfileEditRoute
+  '/student/complaints/$id': typeof AuthenticatedStudentComplaintsIdRoute
+  '/student/complaints/categories': typeof AuthenticatedStudentComplaintsCategoriesRoute
+  '/student/complaints/help': typeof AuthenticatedStudentComplaintsHelpRoute
+  '/student/complaints/my': typeof AuthenticatedStudentComplaintsMyRoute
+  '/student/gate-pass/$id': typeof AuthenticatedStudentGatePassIdRoute
   '/super-admin/tenants/new': typeof AuthenticatedSuperAdminTenantsNewRoute
   '/warden/move-out/$id': typeof AuthenticatedWardenMoveOutIdRoute
   '/warden/profile/change-password': typeof AuthenticatedWardenProfileChangePasswordRoute
@@ -1220,6 +1279,8 @@ export interface FileRoutesByTo {
   '/admin/students': typeof AuthenticatedAdminStudentsIndexRoute
   '/admin/support': typeof AuthenticatedAdminSupportIndexRoute
   '/parent/profile': typeof AuthenticatedParentProfileIndexRoute
+  '/student/complaints': typeof AuthenticatedStudentComplaintsIndexRoute
+  '/student/gate-pass': typeof AuthenticatedStudentGatePassIndexRoute
   '/super-admin/tenants': typeof AuthenticatedSuperAdminTenantsIndexRoute
   '/warden/profile': typeof AuthenticatedWardenProfileIndexRoute
   '/warden/students': typeof AuthenticatedWardenStudentsIndexRoute
@@ -1304,9 +1365,9 @@ export interface FileRoutesById {
   '/_authenticated/parent/overview': typeof AuthenticatedParentOverviewRoute
   '/_authenticated/parent/payments': typeof AuthenticatedParentPaymentsRoute
   '/_authenticated/student/attendance': typeof AuthenticatedStudentAttendanceRoute
-  '/_authenticated/student/complaints': typeof AuthenticatedStudentComplaintsRoute
+  '/_authenticated/student/complaints': typeof AuthenticatedStudentComplaintsRouteWithChildren
   '/_authenticated/student/fees': typeof AuthenticatedStudentFeesRoute
-  '/_authenticated/student/gate-pass': typeof AuthenticatedStudentGatePassRoute
+  '/_authenticated/student/gate-pass': typeof AuthenticatedStudentGatePassRouteWithChildren
   '/_authenticated/student/home': typeof AuthenticatedStudentHomeRoute
   '/_authenticated/student/mess': typeof AuthenticatedStudentMessRoute
   '/_authenticated/student/notices': typeof AuthenticatedStudentNoticesRoute
@@ -1351,6 +1412,11 @@ export interface FileRoutesById {
   '/_authenticated/admin/support/$id': typeof AuthenticatedAdminSupportIdRoute
   '/_authenticated/parent/profile/change-password': typeof AuthenticatedParentProfileChangePasswordRoute
   '/_authenticated/parent/profile/edit': typeof AuthenticatedParentProfileEditRoute
+  '/_authenticated/student/complaints/$id': typeof AuthenticatedStudentComplaintsIdRoute
+  '/_authenticated/student/complaints/categories': typeof AuthenticatedStudentComplaintsCategoriesRoute
+  '/_authenticated/student/complaints/help': typeof AuthenticatedStudentComplaintsHelpRoute
+  '/_authenticated/student/complaints/my': typeof AuthenticatedStudentComplaintsMyRoute
+  '/_authenticated/student/gate-pass/$id': typeof AuthenticatedStudentGatePassIdRoute
   '/_authenticated/super-admin/tenants/new': typeof AuthenticatedSuperAdminTenantsNewRoute
   '/_authenticated/warden/move-out/$id': typeof AuthenticatedWardenMoveOutIdRoute
   '/_authenticated/warden/profile/change-password': typeof AuthenticatedWardenProfileChangePasswordRoute
@@ -1364,6 +1430,8 @@ export interface FileRoutesById {
   '/_authenticated/admin/students/': typeof AuthenticatedAdminStudentsIndexRoute
   '/_authenticated/admin/support/': typeof AuthenticatedAdminSupportIndexRoute
   '/_authenticated/parent/profile/': typeof AuthenticatedParentProfileIndexRoute
+  '/_authenticated/student/complaints/': typeof AuthenticatedStudentComplaintsIndexRoute
+  '/_authenticated/student/gate-pass/': typeof AuthenticatedStudentGatePassIndexRoute
   '/_authenticated/super-admin/tenants/': typeof AuthenticatedSuperAdminTenantsIndexRoute
   '/_authenticated/warden/profile/': typeof AuthenticatedWardenProfileIndexRoute
   '/_authenticated/warden/students/': typeof AuthenticatedWardenStudentsIndexRoute
@@ -1495,6 +1563,11 @@ export interface FileRouteTypes {
     | '/admin/support/$id'
     | '/parent/profile/change-password'
     | '/parent/profile/edit'
+    | '/student/complaints/$id'
+    | '/student/complaints/categories'
+    | '/student/complaints/help'
+    | '/student/complaints/my'
+    | '/student/gate-pass/$id'
     | '/super-admin/tenants/new'
     | '/warden/move-out/$id'
     | '/warden/profile/change-password'
@@ -1508,6 +1581,8 @@ export interface FileRouteTypes {
     | '/admin/students/'
     | '/admin/support/'
     | '/parent/profile/'
+    | '/student/complaints/'
+    | '/student/gate-pass/'
     | '/super-admin/tenants/'
     | '/warden/profile/'
     | '/warden/students/'
@@ -1585,9 +1660,7 @@ export interface FileRouteTypes {
     | '/parent/overview'
     | '/parent/payments'
     | '/student/attendance'
-    | '/student/complaints'
     | '/student/fees'
-    | '/student/gate-pass'
     | '/student/home'
     | '/student/mess'
     | '/student/notices'
@@ -1629,6 +1702,11 @@ export interface FileRouteTypes {
     | '/admin/support/$id'
     | '/parent/profile/change-password'
     | '/parent/profile/edit'
+    | '/student/complaints/$id'
+    | '/student/complaints/categories'
+    | '/student/complaints/help'
+    | '/student/complaints/my'
+    | '/student/gate-pass/$id'
     | '/super-admin/tenants/new'
     | '/warden/move-out/$id'
     | '/warden/profile/change-password'
@@ -1642,6 +1720,8 @@ export interface FileRouteTypes {
     | '/admin/students'
     | '/admin/support'
     | '/parent/profile'
+    | '/student/complaints'
+    | '/student/gate-pass'
     | '/super-admin/tenants'
     | '/warden/profile'
     | '/warden/students'
@@ -1772,6 +1852,11 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/support/$id'
     | '/_authenticated/parent/profile/change-password'
     | '/_authenticated/parent/profile/edit'
+    | '/_authenticated/student/complaints/$id'
+    | '/_authenticated/student/complaints/categories'
+    | '/_authenticated/student/complaints/help'
+    | '/_authenticated/student/complaints/my'
+    | '/_authenticated/student/gate-pass/$id'
     | '/_authenticated/super-admin/tenants/new'
     | '/_authenticated/warden/move-out/$id'
     | '/_authenticated/warden/profile/change-password'
@@ -1785,6 +1870,8 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/students/'
     | '/_authenticated/admin/support/'
     | '/_authenticated/parent/profile/'
+    | '/_authenticated/student/complaints/'
+    | '/_authenticated/student/gate-pass/'
     | '/_authenticated/super-admin/tenants/'
     | '/_authenticated/warden/profile/'
     | '/_authenticated/warden/students/'
@@ -2668,6 +2755,55 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedParentProfileEditRouteImport
       parentRoute: typeof AuthenticatedParentRoute
     }
+    '/_authenticated/student/complaints/': {
+      id: '/_authenticated/student/complaints/'
+      path: '/'
+      fullPath: '/student/complaints/'
+      preLoaderRoute: typeof AuthenticatedStudentComplaintsIndexRouteImport
+      parentRoute: typeof AuthenticatedStudentComplaintsRoute
+    }
+    '/_authenticated/student/complaints/$id': {
+      id: '/_authenticated/student/complaints/$id'
+      path: '/$id'
+      fullPath: '/student/complaints/$id'
+      preLoaderRoute: typeof AuthenticatedStudentComplaintsIdRouteImport
+      parentRoute: typeof AuthenticatedStudentComplaintsRoute
+    }
+    '/_authenticated/student/complaints/categories': {
+      id: '/_authenticated/student/complaints/categories'
+      path: '/categories'
+      fullPath: '/student/complaints/categories'
+      preLoaderRoute: typeof AuthenticatedStudentComplaintsCategoriesRouteImport
+      parentRoute: typeof AuthenticatedStudentComplaintsRoute
+    }
+    '/_authenticated/student/complaints/help': {
+      id: '/_authenticated/student/complaints/help'
+      path: '/help'
+      fullPath: '/student/complaints/help'
+      preLoaderRoute: typeof AuthenticatedStudentComplaintsHelpRouteImport
+      parentRoute: typeof AuthenticatedStudentComplaintsRoute
+    }
+    '/_authenticated/student/complaints/my': {
+      id: '/_authenticated/student/complaints/my'
+      path: '/my'
+      fullPath: '/student/complaints/my'
+      preLoaderRoute: typeof AuthenticatedStudentComplaintsMyRouteImport
+      parentRoute: typeof AuthenticatedStudentComplaintsRoute
+    }
+    '/_authenticated/student/gate-pass/': {
+      id: '/_authenticated/student/gate-pass/'
+      path: '/'
+      fullPath: '/student/gate-pass/'
+      preLoaderRoute: typeof AuthenticatedStudentGatePassIndexRouteImport
+      parentRoute: typeof AuthenticatedStudentGatePassRoute
+    }
+    '/_authenticated/student/gate-pass/$id': {
+      id: '/_authenticated/student/gate-pass/$id'
+      path: '/$id'
+      fullPath: '/student/gate-pass/$id'
+      preLoaderRoute: typeof AuthenticatedStudentGatePassIdRouteImport
+      parentRoute: typeof AuthenticatedStudentGatePassRoute
+    }
     '/_authenticated/super-admin/tenants/': {
       id: '/_authenticated/super-admin/tenants/'
       path: '/'
@@ -3093,11 +3229,55 @@ const AuthenticatedParentRouteChildren: AuthenticatedParentRouteChildren = {
 const AuthenticatedParentRouteWithChildren =
   AuthenticatedParentRoute._addFileChildren(AuthenticatedParentRouteChildren)
 
+interface AuthenticatedStudentComplaintsRouteChildren {
+  AuthenticatedStudentComplaintsIdRoute: typeof AuthenticatedStudentComplaintsIdRoute
+  AuthenticatedStudentComplaintsCategoriesRoute: typeof AuthenticatedStudentComplaintsCategoriesRoute
+  AuthenticatedStudentComplaintsHelpRoute: typeof AuthenticatedStudentComplaintsHelpRoute
+  AuthenticatedStudentComplaintsMyRoute: typeof AuthenticatedStudentComplaintsMyRoute
+  AuthenticatedStudentComplaintsIndexRoute: typeof AuthenticatedStudentComplaintsIndexRoute
+}
+
+const AuthenticatedStudentComplaintsRouteChildren: AuthenticatedStudentComplaintsRouteChildren =
+  {
+    AuthenticatedStudentComplaintsIdRoute:
+      AuthenticatedStudentComplaintsIdRoute,
+    AuthenticatedStudentComplaintsCategoriesRoute:
+      AuthenticatedStudentComplaintsCategoriesRoute,
+    AuthenticatedStudentComplaintsHelpRoute:
+      AuthenticatedStudentComplaintsHelpRoute,
+    AuthenticatedStudentComplaintsMyRoute:
+      AuthenticatedStudentComplaintsMyRoute,
+    AuthenticatedStudentComplaintsIndexRoute:
+      AuthenticatedStudentComplaintsIndexRoute,
+  }
+
+const AuthenticatedStudentComplaintsRouteWithChildren =
+  AuthenticatedStudentComplaintsRoute._addFileChildren(
+    AuthenticatedStudentComplaintsRouteChildren,
+  )
+
+interface AuthenticatedStudentGatePassRouteChildren {
+  AuthenticatedStudentGatePassIdRoute: typeof AuthenticatedStudentGatePassIdRoute
+  AuthenticatedStudentGatePassIndexRoute: typeof AuthenticatedStudentGatePassIndexRoute
+}
+
+const AuthenticatedStudentGatePassRouteChildren: AuthenticatedStudentGatePassRouteChildren =
+  {
+    AuthenticatedStudentGatePassIdRoute: AuthenticatedStudentGatePassIdRoute,
+    AuthenticatedStudentGatePassIndexRoute:
+      AuthenticatedStudentGatePassIndexRoute,
+  }
+
+const AuthenticatedStudentGatePassRouteWithChildren =
+  AuthenticatedStudentGatePassRoute._addFileChildren(
+    AuthenticatedStudentGatePassRouteChildren,
+  )
+
 interface AuthenticatedStudentRouteChildren {
   AuthenticatedStudentAttendanceRoute: typeof AuthenticatedStudentAttendanceRoute
-  AuthenticatedStudentComplaintsRoute: typeof AuthenticatedStudentComplaintsRoute
+  AuthenticatedStudentComplaintsRoute: typeof AuthenticatedStudentComplaintsRouteWithChildren
   AuthenticatedStudentFeesRoute: typeof AuthenticatedStudentFeesRoute
-  AuthenticatedStudentGatePassRoute: typeof AuthenticatedStudentGatePassRoute
+  AuthenticatedStudentGatePassRoute: typeof AuthenticatedStudentGatePassRouteWithChildren
   AuthenticatedStudentHomeRoute: typeof AuthenticatedStudentHomeRoute
   AuthenticatedStudentMessRoute: typeof AuthenticatedStudentMessRoute
   AuthenticatedStudentNoticesRoute: typeof AuthenticatedStudentNoticesRoute
@@ -3107,9 +3287,11 @@ interface AuthenticatedStudentRouteChildren {
 
 const AuthenticatedStudentRouteChildren: AuthenticatedStudentRouteChildren = {
   AuthenticatedStudentAttendanceRoute: AuthenticatedStudentAttendanceRoute,
-  AuthenticatedStudentComplaintsRoute: AuthenticatedStudentComplaintsRoute,
+  AuthenticatedStudentComplaintsRoute:
+    AuthenticatedStudentComplaintsRouteWithChildren,
   AuthenticatedStudentFeesRoute: AuthenticatedStudentFeesRoute,
-  AuthenticatedStudentGatePassRoute: AuthenticatedStudentGatePassRoute,
+  AuthenticatedStudentGatePassRoute:
+    AuthenticatedStudentGatePassRouteWithChildren,
   AuthenticatedStudentHomeRoute: AuthenticatedStudentHomeRoute,
   AuthenticatedStudentMessRoute: AuthenticatedStudentMessRoute,
   AuthenticatedStudentNoticesRoute: AuthenticatedStudentNoticesRoute,

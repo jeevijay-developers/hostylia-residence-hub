@@ -8,7 +8,8 @@ import { isDevTestParentPhone } from "@/lib/dev-auth.functions";
 export const ALREADY_REGISTERED_MESSAGE =
   "This phone number is already registered. Please log in with your existing account.";
 
-type PhoneRegistrationState = "none" | "auth_exact" | "auth_variant" | "profile_only" | "unavailable";
+type PhoneRegistrationState =
+  "none" | "auth_exact" | "auth_variant" | "profile_only" | "unavailable";
 
 async function getPhoneRegistrationState(phone: string): Promise<PhoneRegistrationState> {
   // Untyped client: phone_registration_state is service-role-only and not part
@@ -41,7 +42,6 @@ const sendOtpSchema = z.object({
   // used to. "login" (default) keeps the exact prior behavior.
   intent: z.enum(["login", "signup"]).default("login"),
   metadata: z.record(z.string(), z.unknown()).optional(),
-  captchaToken: z.string().trim().min(1).max(2048),
 });
 
 /**
@@ -126,10 +126,7 @@ export const sendPhoneOtp = createServerFn({ method: "POST" })
 
       const { error } = await supabase.auth.signInWithOtp({
         phone,
-        options: {
-          captchaToken: data.captchaToken,
-          ...(data.intent === "signup" ? { shouldCreateUser: true, data: data.metadata } : {}),
-        },
+        options: data.intent === "signup" ? { shouldCreateUser: true, data: data.metadata } : {},
       });
 
       if (error) {

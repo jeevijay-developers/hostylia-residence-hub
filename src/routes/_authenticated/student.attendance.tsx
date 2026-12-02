@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { LeaveRequestsPanel } from "@/components/attendance/LeaveRequestsPanel";
-import { PageHeader } from "@/components/dashboard/PageHeader";
 import { AttendanceHistoryList } from "@/components/parent/AttendanceHistoryList";
 import { MonthlyAttendanceReport } from "@/components/parent/MonthlyAttendanceReport";
 import { StudentModuleGuard } from "@/components/dashboard/RoleGuard";
@@ -16,7 +15,8 @@ function StudentAttendancePage() {
   return (
     <StudentModuleGuard module="attendance">
       <div className="space-y-6">
-        <PageHeader title="Attendance" description="Your last 30 recorded days." />
+        {/* The top bar shows the title and back button; this keeps one page heading for screen readers. */}
+        <h1 className="sr-only">Attendance</h1>
         {student.data?.id ? (
           <>
             <MonthlyAttendanceReport studentId={student.data.id} />

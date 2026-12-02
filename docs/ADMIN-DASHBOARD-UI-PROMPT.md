@@ -878,7 +878,6 @@ Tabs **Property | Organization | Billing**. **IMPROVE:** a vertical settings nav
   - Password "••••••••"
   - **Change Password** inline form:
     - Current, New (8–128 characters, must differ from the current one), Confirm
-    - Captcha (Turnstile)
     - **Update Password**
 - **IMPROVE:** a password strength meter, a list of active sessions/devices, and a 2FA placeholder.
 

@@ -4,7 +4,6 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { PUBLIC_EMAIL } from "@/lib/site";
 import { publicLeadSchema, type PublicLeadInput } from "@/schemas/public-lead";
-import { verifyTurnstileToken } from "@/lib/turnstile";
 
 const LEAD_LIMIT = 5;
 const LEAD_WINDOW_SECONDS = 3600;
@@ -33,8 +32,8 @@ function leadBody(data: PublicLeadInput): string {
 }
 
 /**
- * Public contact and demo intake. Verifies Turnstile, rate-limits by IP,
- * then emails info@jeevijay.com via Resend. Does not call send-notification:
+ * Public contact and demo intake. Rate-limits by IP, then emails
+ * info@jeevijay.com via Resend. Does not call send-notification:
  * notifications.tenant_id is NOT NULL and a marketing lead has no tenant.
  */
 export const submitPublicLead = createServerFn({ method: "POST" })
@@ -47,9 +46,6 @@ export const submitPublicLead = createServerFn({ method: "POST" })
     }
 
     const ip = getClientIp();
-    const captcha = await verifyTurnstileToken(data.captchaToken, ip);
-    if (!captcha.ok) return { ok: false as const, message: captcha.message };
-
     const admin = createClient<Database>(url, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });

@@ -30,15 +30,29 @@ function StudentRefundsPage() {
     },
   });
 
-  if (q.isLoading) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>;
+  // The top bar shows the title and back button; each state keeps one page heading for screen readers.
+  const heading = <h1 className="sr-only">Refunds</h1>;
+  if (q.isLoading)
+    return (
+      <div>
+        {heading}
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      </div>
+    );
   if (!q.data)
-    return <p className="p-6 text-sm text-muted-foreground">Student profile not linked.</p>;
+    return (
+      <div>
+        {heading}
+        <p className="text-sm text-muted-foreground">Student profile not linked.</p>
+      </div>
+    );
 
   const canRequest = can("finance", "edit");
 
   return (
     <StudentModuleGuard module="finance">
-      <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] lg:items-start">
+      {heading}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] lg:items-start">
         {canRequest ? (
           <StudentRefundRequestForm studentId={q.data.id} />
         ) : (

@@ -1,26 +1,26 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import {
-  Bed,
-  Bell,
-  ChevronRight,
-  DoorOpen,
-  IndianRupee,
-  Utensils,
-  type LucideIcon,
-} from "lucide-react";
+import { CircleAlert, RotateCw, UserX } from "lucide-react";
 
 import { AttendanceLeaveSummary } from "@/components/attendance/AttendanceLeaveSummary";
+import { HomeGreeting } from "@/components/student/home/HomeGreeting";
+import {
+  FeesDueTile,
+  GatePassTile,
+  RoomBedTile,
+  TodaysMessTile,
+} from "@/components/student/home/HomeStatTiles";
+import { NoticeBoardSection } from "@/components/student/home/NoticeBoardSection";
+import { IconTile, softCardClasses } from "@/components/student/ui";
 import { GiveNoticeAction, MoveOutNoticeStatusCard } from "@/components/students/GiveNotice";
 import { KycGateNotice } from "@/components/students/KycGateNotice";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
-import { useTenantNotices } from "@/lib/notifications";
 import { useKycComplete } from "@/lib/kyc";
 import { useStudentSelf } from "@/lib/complaint";
 import { useStudentPermissions } from "@/lib/staff-scope";
-import { formatInr } from "@/lib/finance";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/student/home")({
   component: StudentHomePage,
@@ -40,6 +40,7 @@ function StudentHomePage() {
   const student = useStudentSelf();
   const studentId = student.data?.id ?? null;
   const propertyId = student.data?.property_id ?? null;
+  const tenantId = student.data?.tenant_id ?? null;
   const { complete: kycComplete, isLoading: kycLoading } = useKycComplete(studentId);
   const { can } = useStudentPermissions();
 
@@ -47,12 +48,13 @@ function StudentHomePage() {
     queryKey: ["my-current-allocation", studentId],
     enabled: !!studentId,
     queryFn: async () => {
+      if (!studentId) return null;
       const { data, error } = await supabase
         .from("allocations")
         .select(
           "id, status, bed:beds(code, room:rooms(room_number), floor:floors(name, floor_number), block:blocks(name))",
         )
-        .eq("student_id", studentId!)
+        .eq("student_id", studentId)
         .in("status", OPEN_ALLOCATION_STATUSES)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -62,225 +64,120 @@ function StudentHomePage() {
     },
   });
 
-  const noticesQ = useTenantNotices(
-    kycComplete ? student.data?.tenant_id : null,
-    kycComplete ? propertyId : null,
-  );
-  const notices = (noticesQ.data ?? []).filter(
-    (n) => n.audience_type === "ALL" || n.audience_type === "STUDENTS",
-  );
+  // Visibility of each tile/section is decided once, so the grids can size
+  // themselves to what actually renders (no half-empty rows for new students).
+  const showFees = kycComplete && can("finance", "view");
+  const showGatePass = kycComplete && can("gate_passes", "view");
+  const showMess = kycComplete && can("mess", "view");
+  const showAttendance = kycComplete && can("attendance", "view");
+  // Notice content is KYC-gated: no board (or preview) until verified.
+  const showNotices = kycComplete;
+  const tileCount = 1 + Number(showFees) + Number(showGatePass) + Number(showMess);
 
   const bed = allocQ.data?.bed as
     { code: string; room: { room_number: string } | null } | null | undefined;
+  const allocationId = allocQ.data?.id ?? null;
 
   return (
-    <div className="space-y-8">
-      {!kycLoading && !kycComplete && (
+    <div className="mx-auto w-full max-w-6xl space-y-7">
+      {/* Waits for the student record too, so the notice doesn't flash while it loads. */}
+      {!student.isLoading && !kycLoading && !kycComplete && (
         <KycGateNotice message="Complete your KYC to access this feature." />
       )}
 
-      {student.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      <HomeGreeting />
 
-      {!student.isLoading && !studentId && (
-        <p className="text-sm text-muted-foreground">
-          No student record is linked to your account yet.
-        </p>
-      )}
-
-      {studentId && (
-        <div className="grid grid-cols-2 gap-3">
-          {bed && (
-            <HomeStatCard
-              icon={Bed}
-              label="Room / Bed"
-              value={`${bed.room?.room_number ?? "—"} / ${bed.code}`}
-              caption="Your allocation"
+      {student.isLoading ? (
+        <HomeLoadingSkeleton />
+      ) : student.isError ? (
+        <div
+          role="alert"
+          className={cn(softCardClasses, "flex flex-wrap items-center gap-3 p-4 text-sm")}
+        >
+          <IconTile icon={CircleAlert} tone="danger" />
+          <span className="min-w-0 flex-1 text-muted-foreground">
+            Couldn&apos;t load your student record.
+          </span>
+          <Button type="button" variant="outline" size="sm" onClick={() => void student.refetch()}>
+            <RotateCw className="h-4 w-4" aria-hidden="true" /> Retry
+          </Button>
+        </div>
+      ) : !studentId ? (
+        <div className={cn(softCardClasses, "flex items-center gap-3 p-4")}>
+          <IconTile icon={UserX} tone="muted" />
+          <p className="text-sm text-muted-foreground">
+            No student record is linked to your account yet.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className={cn("grid gap-3 lg:gap-4", TILE_GRID_CLASSES[tileCount])}>
+            <RoomBedTile
+              roomNumber={bed?.room?.room_number ?? null}
+              bedCode={bed?.code ?? null}
+              isLoading={allocQ.isLoading}
+              isError={allocQ.isError}
+              onRetry={() => void allocQ.refetch()}
               action={
-                allocQ.data?.id ? <GiveNoticeAction allocationId={allocQ.data.id} /> : undefined
+                allocationId ? (
+                  // GiveNoticeAction carries its own top margin; the tile already spaces it.
+                  <div className="[&>*]:mt-0">
+                    <GiveNoticeAction allocationId={allocationId} />
+                  </div>
+                ) : undefined
               }
             />
+            {showFees && <FeesDueTile studentId={studentId} />}
+            {showGatePass && <GatePassTile studentId={studentId} />}
+            {showMess && <TodaysMessTile propertyId={propertyId} />}
+          </div>
+
+          {allocationId && <MoveOutNoticeStatusCard allocationId={allocationId} />}
+
+          {(showAttendance || showNotices) && (
+            <div
+              className={cn(
+                "grid gap-7 lg:gap-6",
+                showAttendance && showNotices && "lg:grid-cols-2",
+              )}
+            >
+              {showAttendance && <AttendanceLeaveSummary studentId={studentId} />}
+              {showNotices && <NoticeBoardSection tenantId={tenantId} propertyId={propertyId} />}
+            </div>
           )}
-          {kycComplete && can("finance", "view") && <FeesCard studentId={studentId} />}
-          {kycComplete && can("gate_passes", "view") && <GatePassCard studentId={studentId} />}
-          {kycComplete && can("mess", "view") && <MessCard propertyId={propertyId} />}
-        </div>
-      )}
-
-      {studentId && kycComplete && can("attendance", "view") && (
-        <AttendanceLeaveSummary studentId={studentId} />
-      )}
-
-      {allocQ.data?.id && <MoveOutNoticeStatusCard allocationId={allocQ.data.id} />}
-
-      {/* Notice content is KYC-gated: no board (or preview) until verified. */}
-      {kycComplete && (
-        <div>
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-xl font-bold text-foreground">Notice board</h2>
-            <Link to="/student/notices" className="text-sm font-medium text-primary">
-              See all
-            </Link>
-          </div>
-          <div className="mt-3 divide-y divide-border rounded-2xl border border-border bg-card">
-            {noticesQ.isLoading ? (
-              <div className="space-y-3 p-4">
-                <Skeleton className="h-10 w-full" />
-                <Skeleton className="h-10 w-full" />
-              </div>
-            ) : notices.length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">No notices posted yet.</p>
-            ) : (
-              notices.slice(0, 4).map((n) => (
-                <Link
-                  key={n.id}
-                  to="/student/notices"
-                  className="flex items-center gap-3 p-4 first:rounded-t-2xl last:rounded-b-2xl hover:bg-accent/40"
-                >
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-secondary text-warning">
-                    <Bell className="h-4 w-4" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-foreground">
-                      {n.title}
-                    </span>
-                    <span className="block truncate text-xs text-muted-foreground">{n.body}</span>
-                  </span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                </Link>
-              ))
-            )}
-          </div>
-        </div>
+        </>
       )}
     </div>
   );
 }
 
-function HomeStatCard({
-  icon: Icon,
-  label,
-  value,
-  caption,
-  to,
-  action,
-}: {
-  icon: LucideIcon;
-  label: string;
-  value: string;
-  caption: string;
-  to?: string;
-  action?: ReactNode;
-}) {
-  const content = (
-    <>
-      <Icon className="h-6 w-6 text-warning" />
-      <span className="mt-3 block text-xs text-muted-foreground">{label}</span>
-      <span className="mt-0.5 block truncate text-xl font-bold text-foreground">{value}</span>
-      <span className="mt-0.5 block text-xs text-muted-foreground">{caption}</span>
-      {action}
-    </>
-  );
-  const className = "block rounded-2xl border border-border bg-card p-4";
-  return to ? (
-    <Link to={to} className={className}>
-      {content}
-    </Link>
-  ) : (
-    <div className={className}>{content}</div>
-  );
-}
+/**
+ * Column classes by number of visible stat tiles (Room/Bed is always shown).
+ * A lone tile spans the row; three tiles put the odd one full-width on phones
+ * and use three columns on desktop, so no row is left with an empty gap.
+ */
+const TILE_GRID_CLASSES: Record<number, string> = {
+  1: "grid-cols-1",
+  2: "grid-cols-2",
+  3: "grid-cols-2 lg:grid-cols-3 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1",
+  4: "grid-cols-2 lg:grid-cols-4",
+};
 
-// Same select shape/key as StudentFeesList so this stays consistent with
-// /student/fees and shares its cache entry.
-function FeesCard({ studentId }: { studentId: string }) {
-  const q = useQuery({
-    queryKey: ["student-invoices", studentId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("invoices")
-        .select("id, invoice_number, due_date, status, total_paise, balance_paise")
-        .eq("student_id", studentId)
-        .is("deleted_at", null)
-        .order("issue_date", { ascending: false });
-      if (error) throw new Error(error.message);
-      return data ?? [];
-    },
-  });
-
-  const outstanding = (q.data ?? []).filter((i) => i.balance_paise > 0 && i.status !== "VOID");
-  const totalOutstanding = outstanding.reduce((sum, i) => sum + i.balance_paise, 0);
-
+function HomeLoadingSkeleton() {
   return (
-    <HomeStatCard
-      icon={IndianRupee}
-      label="Fees due"
-      value={q.isLoading ? "…" : formatInr(totalOutstanding)}
-      caption={totalOutstanding === 0 ? "No dues" : "Outstanding"}
-      to="/student/fees"
-    />
-  );
-}
-
-const GATE_PASS_PENDING = ["PENDING_WARDEN", "PENDING_PARENT"];
-
-// Same select shape/key as /student/gate-pass so this shares its cache entry.
-function GatePassCard({ studentId }: { studentId: string }) {
-  const q = useQuery({
-    queryKey: ["my-passes", studentId],
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("gate_passes")
-        .select("*")
-        .eq("student_id", studentId)
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false })
-        .limit(20);
-      return data ?? [];
-    },
-  });
-
-  const current = (q.data ?? [])[0] ?? null;
-  const status = current?.status ?? null;
-  const isPending = status ? GATE_PASS_PENDING.includes(status) : false;
-
-  return (
-    <HomeStatCard
-      icon={DoorOpen}
-      label="Gate pass"
-      value={q.isLoading ? "…" : status ? (isPending ? "PENDING" : status) : "—"}
-      caption="Latest status"
-      to="/student/gate-pass"
-    />
-  );
-}
-
-// Same select shape/key as /student/mess so this shares its cache entry.
-function MessCard({ propertyId }: { propertyId: string | null }) {
-  const today = new Date().toISOString().slice(0, 10);
-  const q = useQuery({
-    queryKey: ["student-mess-menus", propertyId, today],
-    enabled: !!propertyId,
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("mess_menus")
-        .select("*, mess_menu_items(*)")
-        .eq("property_id", propertyId!)
-        .eq("menu_date", today)
-        .eq("status", "PUBLISHED")
-        .order("meal");
-      return data ?? [];
-    },
-  });
-
-  const menus = q.data ?? [];
-
-  return (
-    <HomeStatCard
-      icon={Utensils}
-      label="Today's mess"
-      value={q.isLoading ? "…" : `${menus.length} meal${menus.length === 1 ? "" : "s"}`}
-      caption={menus.length === 0 ? "No menu published" : "Meals published"}
-      to="/student/mess"
-    />
+    <div className="space-y-7" role="status" aria-busy="true">
+      <span className="sr-only">Loading your dashboard</span>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className={cn(softCardClasses, "space-y-3 p-4")}>
+            <Skeleton className="h-11 w-11 rounded-xl" />
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-6 w-24" />
+            <Skeleton className="h-5 w-20 rounded-full" />
+          </div>
+        ))}
+      </div>
+      <Skeleton className="h-48 w-full rounded-2xl" />
+    </div>
   );
 }

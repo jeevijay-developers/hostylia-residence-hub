@@ -21,7 +21,6 @@ import {
 } from "@/schemas/student";
 import { sendStaffInviteNotification } from "@/lib/admin-staff.functions";
 import { dispatchNotification } from "@/lib/dispatch-notification";
-import { verifyTurnstileToken } from "@/lib/turnstile";
 import {
   publicAdmissionSchema,
   manualStudentRowSchema,
@@ -102,9 +101,6 @@ export const submitPublicAdmission = createServerFn({ method: "POST" })
     if (rlErr) throw new Error("Rate limiter unavailable");
     if (!allowed)
       throw new Error("Too many applications from this network. Please try again later.");
-
-    const captcha = await verifyTurnstileToken(data.turnstileToken, ip);
-    if (!captcha.ok) throw new Error(captcha.message);
 
     const property = await resolveAdmissionProperty(admin, data.property_slug);
 

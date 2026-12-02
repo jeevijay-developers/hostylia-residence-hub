@@ -3,7 +3,6 @@ import { z } from "zod";
 export const publicLeadSchema = z
   .object({
     kind: z.enum(["contact", "demo"]),
-    captchaToken: z.string().trim().min(1).max(2048),
     name: z.string().trim().min(2).max(120),
     email: z.string().trim().email().max(255),
     phone: z.string().trim().max(40).optional().or(z.literal("")),

@@ -16,10 +16,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { supabase } from "@/integrations/supabase/client";
 import { discardFailedComplaint, registerDocument } from "@/lib/student.functions";
 import { useComplaintCategories, useStudentSelf } from "@/lib/complaint";
-import { complaintFormSchema } from "@/schemas/complaint";
+import { complaintPriorityEnum } from "@/schemas/complaint";
+import { submitStudentComplaint } from "@/components/student/complaints/create-complaint";
 import { useKycComplete } from "@/lib/kyc";
 import { KycGateNotice } from "@/components/students/KycGateNotice";
 
@@ -41,67 +41,21 @@ export function ComplaintForm({ onDone }: { onDone?: () => void }) {
 
   const submit = useMutation({
     mutationFn: async () => {
-      const parsed = complaintFormSchema.parse({
-        category_id: categoryId,
-        title,
-        description,
-        priority: priority || undefined,
-        is_anonymous: isAnonymous,
-      });
       if (!student.data) throw new Error("Student profile not found");
-      const s = student.data;
-      const { data: inserted, error } = await supabase
-        .from("complaints")
-        .insert({
-          tenant_id: s.tenant_id,
-          property_id: s.property_id,
-          student_id: s.id,
-          block_id: s.allocation?.block_id ?? null,
-          room_id: s.allocation?.room_id ?? null,
-          bed_id: s.allocation?.bed_id ?? null,
-          category_id: parsed.category_id,
-          title: parsed.title,
-          description: parsed.description,
-          priority: parsed.priority ?? "MEDIUM",
-          is_anonymous: parsed.is_anonymous,
-          complaint_number: "", // trigger fills
-          sla_due_at: new Date().toISOString(), // trigger overwrites
-        })
-        .select("id")
-        .single();
-      if (error) throw new Error(error.message);
-
-      if (photo) {
-        const path = `${s.tenant_id}/${s.property_id}/${inserted.id}/${Date.now()}-${photo.name}`;
-        try {
-          const { error: upErr } = await supabase.storage
-            .from("complaint-media")
-            .upload(path, photo, { contentType: photo.type, upsert: false });
-          if (upErr) throw upErr;
-          await registerFn({
-            data: {
-              tenant_id: s.tenant_id,
-              property_id: s.property_id,
-              owner_type: "COMPLAINT",
-              owner_id: inserted.id,
-              document_type: "PHOTO",
-              storage_bucket: "complaint-media",
-              storage_path: path,
-              original_filename: photo.name,
-              mime_type: photo.type || "image/jpeg",
-              size_bytes: photo.size,
-            },
-          });
-        } catch (e) {
-          // Don't leave a photo-less complaint / orphaned file behind; the
-          // student can resubmit with the photo.
-          await discardFn({ data: { complaint_id: inserted.id, storage_path: path } }).catch(
-            () => undefined,
-          );
-          throw e;
-        }
-      }
-      return inserted.id;
+      // Shared with the redesigned student Complaints form (insert + photo + documents row).
+      const result = await submitStudentComplaint({
+        student: student.data,
+        values: {
+          category_id: categoryId,
+          title,
+          description,
+          priority: priority ? complaintPriorityEnum.parse(priority) : undefined,
+          is_anonymous: isAnonymous,
+        },
+        photos: photo ? [photo] : [],
+        deps: { register: registerFn, discard: discardFn },
+      });
+      return result.id;
     },
     onSuccess: () => {
       toast.success("Complaint submitted");

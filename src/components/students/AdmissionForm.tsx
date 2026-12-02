@@ -14,7 +14,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { TurnstileWidget, useCaptchaToken } from "@/components/site/TurnstileWidget";
 import { submitPublicAdmission } from "@/lib/student.functions";
 import { sanitizePhoneKeystroke } from "@/schemas/auth";
 import { publicAdmissionSchema, type PublicAdmissionInput } from "@/schemas/student";
@@ -24,7 +23,7 @@ interface Props {
   onSuccess: (admissionNumber: string) => void;
 }
 
-type FormValues = Omit<PublicAdmissionInput, "turnstileToken">;
+type FormValues = PublicAdmissionInput;
 // Every text field that can show an error, in the order they appear on the page
 // (so "focus the first invalid field" lands on the topmost one).
 type FieldKey =
@@ -100,7 +99,6 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 
 export function AdmissionForm({ propertySlug, onSuccess }: Props) {
   const submit = useServerFn(submitPublicAdmission);
-  const captcha = useCaptchaToken();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [form, setForm] = useState<FormValues>({
     property_slug: propertySlug,
@@ -124,7 +122,6 @@ export function AdmissionForm({ propertySlug, onSuccess }: Props) {
       onSuccess(res.admission_number);
     },
     onError: (e) => {
-      captcha.reset();
       const message = e instanceof Error ? e.message : "Failed to submit";
       const fieldErrors = serverFieldErrors(message);
       if (Object.keys(fieldErrors).length > 0) {
@@ -157,13 +154,8 @@ export function AdmissionForm({ propertySlug, onSuccess }: Props) {
       focusField(firstInvalid);
       return;
     }
-    if (!captcha.token) {
-      toast.error("Complete the verification check before submitting.");
-      return;
-    }
     const parsed = publicAdmissionSchema.safeParse({
       ...form,
-      turnstileToken: captcha.token,
       origin: "apply_form",
     });
     if (!parsed.success) {
@@ -305,12 +297,7 @@ export function AdmissionForm({ propertySlug, onSuccess }: Props) {
         </div>
       </section>
 
-      <TurnstileWidget key={captcha.key} onToken={captcha.setToken} />
-      <Button
-        type="submit"
-        className="min-h-11 w-full sm:w-auto"
-        disabled={mut.isPending || !captcha.token}
-      >
+      <Button type="submit" className="min-h-11 w-full sm:w-auto" disabled={mut.isPending}>
         {mut.isPending ? "Submitting…" : "Submit application"}
       </Button>
     </form>

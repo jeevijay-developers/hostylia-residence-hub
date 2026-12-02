@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
+  ArrowLeft,
   ChevronRight,
   House,
   Layers,
@@ -28,6 +29,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -37,10 +40,8 @@ import { useThemeStore, useAutoTheme } from "@/stores/theme-store";
 import { EditProfileDialog, fetchOwnProfile } from "@/components/dashboard/EditProfileDialog";
 import { SignOutDialog } from "@/components/dashboard/SignOutDialog";
 import { useResolvedRole } from "@/lib/user-role";
-import { getGreeting } from "@/lib/greeting";
 import { BrandLockup } from "@/components/BrandLockup";
 import { PropertySwitcher } from "@/components/dashboard/PropertySwitcher";
-import { supabase } from "@/integrations/supabase/client";
 import { useAvatarUrl } from "@/lib/avatar";
 import { cn } from "@/lib/utils";
 import { isNavItemActive, type NavItem } from "@/lib/dashboard-nav";
@@ -48,6 +49,7 @@ import { useNavBadges } from "@/lib/nav-badges";
 import { usePropertyStore } from "@/stores/property-store";
 import { usePropertyByRouteParam } from "@/lib/admin-properties";
 import { NavList } from "@/components/dashboard/NavList";
+import { isStudentHomePath, studentRouteMeta } from "@/lib/student-route-titles";
 
 interface TopbarProps {
   navItems?: NavItem[];
@@ -60,6 +62,14 @@ interface TopbarProps {
   /** "All properties" link under the property switcher in the mobile nav sheet. */
   allPropertiesHref?: string;
 }
+
+const ROLE_LABEL: Record<string, string> = {
+  HOSTEL_ADMIN: "Hostel Admin",
+  ACCOUNTANT: "Accountant",
+  WARDEN: "Warden",
+  STUDENT: "Student",
+  PARENT: "Parent",
+};
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -140,30 +150,23 @@ export function Topbar({
 
   const isWarden = resolved?.role === "WARDEN";
   const isStudent = resolved?.role === "STUDENT";
-  const isStudentHome = isStudent && pathname === "/student/home";
+  // On Student Home (below lg, where there is no sidebar) the header shows the
+  // brand + "Student App" like the mobile mockup; the greeting itself lives in
+  // the page so it renders exactly once.
+  const isStudentHome = isStudent && isStudentHomePath(pathname);
+  // Every other student screen: back button + screen title (from route
+  // patterns, so record ids never show) instead of path crumbs.
+  const studentMeta = isStudent && !isStudentHome ? studentRouteMeta(pathname) : null;
+  // Student Profile: the bar has no fill of its own (the profile header's wash runs up behind
+  // it, like the mockup). It stays sticky and picks up a frosted fill once the page scrolls,
+  // so content never sits under bare icons.
+  const isStudentProfile = isStudent && pathname.replace(/\/+$/, "") === "/student/profile";
+  const headerRef = useRef<HTMLElement>(null);
+  const isTopbarScrolled = useScrolledPast(8, isStudentProfile, headerRef);
+  const floatingButtonClass = isStudentProfile
+    ? "rounded-full border border-border/60 bg-card/80 shadow-sm backdrop-blur-sm hover:bg-card"
+    : undefined;
   const isParent = resolved?.role === "PARENT";
-
-  // Same key/select as student.home.tsx's old greeting query — shares its
-  // cache entry. Only fetched on the Home page, where the fixed header
-  // shows "Today / Good Evening, <name>" instead of the usual breadcrumb.
-  const { data: studentHomeProfile } = useQuery({
-    queryKey: ["my-profile-record", resolved?.userId],
-    enabled: isStudentHome && !!resolved?.userId,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("students")
-        .select("full_name")
-        .eq("profile_id", resolved!.userId!)
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (error) throw error;
-      return data;
-    },
-  });
-  const studentHomeFirstName = studentHomeProfile?.full_name?.trim().split(" ")[0];
-  const studentHomeGreeting = getGreeting(new Date().getHours());
   const isSuperAdmin = resolved?.role === "SUPER_ADMIN";
   // These 5 roles no longer get a manual theme toggle — their theme always
   // follows the OS/browser color-scheme preference (Super Admin and the
@@ -214,6 +217,7 @@ export function Topbar({
 
   return (
     <header
+      ref={headerRef}
       className={cn(
         "sticky top-0 z-20 flex h-16 shrink-0 items-center gap-4 px-4 backdrop-blur-md sm:px-6",
         isBrightHeaderRole ? "border-b border-transparent" : "border-b border-border/80",
@@ -222,6 +226,13 @@ export function Topbar({
           : isAdmin
             ? "bg-card/85"
             : "bg-background/90",
+        isStudentProfile &&
+          cn(
+            "transition-[background-color,border-color,backdrop-filter] duration-200",
+            isTopbarScrolled
+              ? "border-border/60 bg-background/80 backdrop-blur-md"
+              : "border-transparent bg-transparent backdrop-blur-none",
+          ),
       )}
     >
       {navItems.length > 0 && !hideMobileNavTrigger && (
@@ -266,18 +277,46 @@ export function Topbar({
           </SheetContent>
         </Sheet>
       )}
-      {isStudentHome ? (
-        <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden">
-          <p className="text-[10px] font-medium uppercase leading-none tracking-wide text-muted-foreground">
-            Today
-          </p>
-          <h1 className="mt-1 truncate font-serif text-lg font-bold leading-tight tracking-tight text-foreground sm:text-xl">
-            {studentHomeGreeting}
-            {studentHomeFirstName ? `, ${studentHomeFirstName}` : ""}
-          </h1>
+      {isStudentHome && (
+        <Link
+          to="/student/home"
+          aria-label="Hostylia Student App home"
+          className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+        >
+          <BrandLockup variant="mark" className="h-9 shrink-0" isDecorative />
+          <span className="min-w-0 leading-tight">
+            <span className="block truncate font-display text-lg font-bold tracking-tight text-primary">
+              Hostylia
+            </span>
+            <span className="block truncate text-xs text-muted-foreground">Student App</span>
+          </span>
+        </Link>
+      )}
+      {studentMeta ? (
+        <div className="-ml-2 flex min-w-0 flex-1 items-center gap-1">
+          <Button
+            asChild
+            variant="ghost"
+            size="icon"
+            className={cn("h-10 w-10 shrink-0 rounded-full text-foreground", floatingButtonClass)}
+          >
+            <Link to={studentMeta.backTo} aria-label="Go back">
+              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            </Link>
+          </Button>
+          <span
+            aria-current="page"
+            title={studentMeta.title}
+            className="min-w-0 truncate text-base font-semibold text-foreground sm:text-lg"
+          >
+            {studentMeta.title}
+          </span>
         </div>
       ) : (
-        <nav aria-label="Breadcrumb" className="min-w-0 flex-1 overflow-hidden">
+        <nav
+          aria-label="Breadcrumb"
+          className={cn("min-w-0 flex-1 overflow-hidden", isStudentHome && "hidden lg:block")}
+        >
           <ol className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
             {isAdmin && (
               <>
@@ -405,11 +444,13 @@ export function Topbar({
       </CommandDialog>
 
       {!isAutoThemeRole && <ThemeToggle />}
-      {!isStudent && (
-        <NotificationBell
-          className={cn((isWarden || isParent || isAccountant) && "-order-1 lg:order-0")}
-        />
-      )}
+      {/* Students get the bell too: notifications RLS limits rows to their own. */}
+      <NotificationBell
+        className={cn(
+          (isWarden || isParent || isAccountant) && "-order-1 lg:order-0",
+          floatingButtonClass,
+        )}
+      />
       {isWarden && <MessagesPanel />}
       {isParent && (
         <Button asChild variant="ghost" size="icon" className="min-h-10 min-w-10">
@@ -513,7 +554,35 @@ export function Topbar({
                   )}
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-47.5 p-2">
+              <DropdownMenuContent align="end" className="w-64 rounded-2xl p-1.5">
+                <DropdownMenuLabel className="flex items-center gap-3 px-2 py-2 font-normal">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary ring-1 ring-primary/25">
+                    {avatarUrl ? (
+                      <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      avatarInitial
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-foreground">
+                      {displayName || "Your account"}
+                    </span>
+                    {ownProfile?.email ? (
+                      <span
+                        className="block truncate text-xs text-muted-foreground"
+                        title={ownProfile.email}
+                      >
+                        {ownProfile.email}
+                      </span>
+                    ) : null}
+                    {resolved?.role && ROLE_LABEL[resolved.role] ? (
+                      <span className="mt-1 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                        {ROLE_LABEL[resolved.role]}
+                      </span>
+                    ) : null}
+                  </span>
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator className="my-1" />
                 <DropdownMenuItem asChild className="gap-3 rounded-lg px-2 py-2">
                   <Link
                     to={
@@ -528,10 +597,15 @@ export function Topbar({
                               : "/student/profile"
                     }
                   >
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
-                      <User className="h-4 w-4" />
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                      <User className="h-4 w-4" aria-hidden="true" />
                     </span>
-                    <span className="text-sm font-medium text-foreground">Profile</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-foreground">My profile</span>
+                      <span className="block text-xs text-muted-foreground">
+                        Personal details and photo
+                      </span>
+                    </span>
                   </Link>
                 </DropdownMenuItem>
                 {mobileProfileMenuItems.map((item) => (
@@ -541,21 +615,22 @@ export function Topbar({
                     className="gap-3 rounded-lg px-2 py-2 lg:hidden"
                   >
                     <Link to={item.to}>
-                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
-                        <item.icon className="h-4 w-4" />
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                        <item.icon className="h-4 w-4" aria-hidden="true" />
                       </span>
                       <span className="text-sm font-medium text-foreground">{item.label}</span>
                     </Link>
                   </DropdownMenuItem>
                 ))}
+                <DropdownMenuSeparator className="my-1" />
                 <DropdownMenuItem
                   onSelect={() => setSignOutOpen(true)}
-                  className="gap-3 rounded-lg px-2 py-2"
+                  className="gap-3 rounded-lg px-2 py-2 text-destructive focus:bg-destructive/10 focus:text-destructive"
                 >
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-destructive text-destructive-foreground">
-                    <LogOut className="h-4 w-4" />
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive">
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
                   </span>
-                  <span className="text-sm font-medium text-destructive">Sign out</span>
+                  <span className="text-sm font-medium">Sign out</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -585,4 +660,40 @@ export function Topbar({
       />
     </header>
   );
+}
+
+/**
+ * True once the page has scrolled more than `threshold` px. Listens in the capture phase on the
+ * document and only counts the page's own scroller: below lg that is the shell column that
+ * contains the header; at lg it is the <main> next to it. Scrolling inside sheets, menus or
+ * horizontal lists is ignored. Inactive (always false) when `isEnabled` is false.
+ */
+function useScrolledPast(
+  threshold: number,
+  isEnabled: boolean,
+  headerRef: RefObject<HTMLElement | null>,
+): boolean {
+  const [isScrolled, setIsScrolled] = useState(false);
+  useEffect(() => {
+    if (!isEnabled) {
+      setIsScrolled(false);
+      return;
+    }
+    const onScroll = (e: Event) => {
+      const target = e.target;
+      const header = headerRef.current;
+      if (target instanceof Element) {
+        const isPageScroller =
+          (header !== null && target.contains(header)) ||
+          (target.tagName === "MAIN" && target.parentElement === header?.parentElement);
+        if (!isPageScroller) return;
+        setIsScrolled(target.scrollTop > threshold);
+      } else {
+        setIsScrolled((document.scrollingElement?.scrollTop ?? window.scrollY) > threshold);
+      }
+    };
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => document.removeEventListener("scroll", onScroll, { capture: true });
+  }, [threshold, isEnabled, headerRef]);
+  return isScrolled;
 }

@@ -359,11 +359,15 @@ export async function downloadInvoicePdf(invoiceId: string): Promise<void> {
   }
 
   const statusLabel = INVOICE_STATUS_LABEL[inv.status] ?? humanize(inv.status);
+  // fee_plans is staff-readable only (fee_plans_view): for a student, or staff without that
+  // permission, the embed comes back null even when the invoice has a plan — so only say
+  // "One-off charge" when there truly is no plan, and omit the row when the name is hidden.
+  const feePlanLabel = inv.fee_plans?.name ?? (inv.fee_plan_id ? null : "One-off charge");
   const ry = keyValues(
     doc,
     [
       ["Billing period", billingPeriodLabel(inv.billing_period_start, inv.billing_period_end)],
-      ["Fee plan", inv.fee_plans?.name ?? "One-off charge"],
+      ...(feePlanLabel ? ([["Fee plan", feePlanLabel]] as Array<[string, string]>) : []),
       ["Status", statusLabel],
     ],
     M + colW + 10,

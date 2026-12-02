@@ -32,6 +32,9 @@ export function useMyNotifications() {
         .from("notifications")
         .select("*")
         .eq("recipient_user_id", uid)
+        .eq("channel", "IN_APP")
+        // Read notifications are dismissed (deleted); the bell lists unread only.
+        .is("read_at", null)
         .order("created_at", { ascending: false })
         .limit(50);
       if (error) throw error;
@@ -114,13 +117,44 @@ export function useMyNotifications() {
   return query;
 }
 
-export async function markNotificationRead(id: string) {
-  await supabase.from("notifications").update({ read_at: new Date().toISOString() }).eq("id", id);
+/**
+ * Reading a notification removes it: the row is deleted (RLS: the recipient's own
+ * IN_APP rows only, policy "notifications recipient dismiss"). It is also stamped
+ * read first, so it leaves the bell (which lists unread only) even where the delete
+ * is not permitted yet; the delete then removes the stamped row.
+ */
+export async function dismissNotifications(ids: string[]) {
+  if (!ids.length) return;
+  const { error } = await supabase
+    .from("notifications")
+    .update({ read_at: new Date().toISOString() })
+    .in("id", ids);
+  if (error) throw error;
+  await supabase.from("notifications").delete().in("id", ids);
 }
 
-export async function markAllRead(ids: string[]) {
-  if (!ids.length) return;
-  await supabase.from("notifications").update({ read_at: new Date().toISOString() }).in("id", ids);
+/**
+ * "Mark all as read": dismisses the listed notifications and clears out any of the
+ * caller's in-app notifications that were already read before reading meant deleting.
+ * Only listed ids are touched among unread ones, so a notification that arrives while
+ * the menu is open is not removed unseen.
+ */
+export async function dismissAllNotifications(ids: string[]) {
+  await dismissNotifications(ids);
+  const { data: sess } = await supabase.auth.getSession();
+  const uid = sess.session?.user.id;
+  if (!uid) return;
+  await supabase
+    .from("notifications")
+    .delete()
+    .eq("recipient_user_id", uid)
+    .eq("channel", "IN_APP")
+    .not("read_at", "is", null);
+}
+
+/** Opening the item a notification points to counts as reading it. */
+export async function markNotificationRead(id: string) {
+  await dismissNotifications([id]);
 }
 
 /**

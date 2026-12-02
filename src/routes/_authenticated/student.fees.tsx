@@ -1,8 +1,12 @@
+import type { ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Info, Zap } from "lucide-react";
-import { StudentFeesList } from "@/components/finance/StudentFeesList";
+import { AlertCircle, RotateCw, UserX } from "lucide-react";
+
 import { StudentModuleGuard } from "@/components/dashboard/RoleGuard";
+import { StudentFeesScreen } from "@/components/student/fees/StudentFeesScreen";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import { useResolvedRole } from "@/lib/user-role";
 import { useStudentPermissions } from "@/lib/staff-scope";
@@ -19,44 +23,93 @@ function StudentFeesPage() {
     queryKey: ["student-self", userId],
     enabled: !!userId,
     queryFn: async () => {
+      if (!userId) return null;
       const { data, error } = await supabase
         .from("students")
         .select("id")
-        .eq("profile_id", userId!)
+        .eq("profile_id", userId)
         .maybeSingle();
       if (error) throw new Error(error.message);
       return data;
     },
   });
 
-  if (q.isLoading) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>;
-  if (!q.data) return <p className="p-6 text-sm text-muted-foreground">Student profile not linked.</p>;
-
+  // Read-tier students see their fees but no Pay actions — RLS blocks the
+  // payment_orders insert either way; this only hides the buttons.
   const canPay = can("finance", "edit");
+
+  let content: ReactNode;
+  if (role.isLoading || q.isLoading) {
+    content = <FeesPageSkeleton />;
+  } else if (q.isError) {
+    content = (
+      <PageMessage
+        icon={AlertCircle}
+        title="We couldn't load your fees."
+        action={
+          <Button type="button" variant="outline" size="sm" onClick={() => void q.refetch()}>
+            <RotateCw aria-hidden="true" />
+            Try again
+          </Button>
+        }
+      />
+    );
+  } else if (!q.data) {
+    content = (
+      <PageMessage
+        icon={UserX}
+        title="Student profile not linked."
+        description="Ask your hostel office to link your account to your student record."
+      />
+    );
+  } else {
+    content = <StudentFeesScreen studentId={q.data.id} canPay={canPay} />;
+  }
 
   return (
     <StudentModuleGuard module="finance">
-      <div className="space-y-4 p-4">
-        <StudentFeesList studentId={q.data.id} canPay={canPay} />
-
-        {canPay && (
-          <div className="flex items-center gap-3 rounded-xl border border-border bg-card p-4">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-info/15 text-info">
-              <Info className="h-4 w-4" />
-            </span>
-            <p className="flex-1 text-sm">
-              <span className="font-medium text-foreground">Online payment powered by Razorpay.</span>{" "}
-              <span className="text-muted-foreground">
-                If the pay button fails, ask your admin to configure Razorpay keys.
-              </span>
-            </p>
-            <span className="hidden shrink-0 items-center gap-1 text-sm font-bold italic text-info sm:flex">
-              <Zap className="h-4 w-4 fill-current" />
-              Razorpay
-            </span>
-          </div>
-        )}
-      </div>
+      {/* The app top bar shows "Fees" with a back button; keep one h1 for screen readers. */}
+      <h1 className="sr-only">Fees</h1>
+      {content}
     </StudentModuleGuard>
+  );
+}
+
+function FeesPageSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-5" aria-busy="true">
+      <Skeleton className="h-36 w-full rounded-3xl" />
+      <div className="grid grid-cols-4 gap-2 sm:gap-3">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-24 rounded-2xl sm:h-28" />
+        ))}
+      </div>
+      <Skeleton className="h-64 w-full rounded-2xl" />
+    </div>
+  );
+}
+
+function PageMessage({
+  icon: Icon,
+  title,
+  description,
+  action,
+}: {
+  icon: typeof AlertCircle;
+  title: string;
+  description?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="mx-auto w-full max-w-3xl">
+      <div className="flex flex-col items-center gap-3 rounded-2xl border border-border/70 bg-card px-4 py-12 text-center shadow-card-ambient">
+        <Icon className="h-7 w-7 text-muted-foreground" aria-hidden="true" />
+        <p className="font-medium text-foreground">{title}</p>
+        {description ? (
+          <p className="max-w-sm text-sm text-muted-foreground">{description}</p>
+        ) : null}
+        {action}
+      </div>
+    </div>
   );
 }

@@ -1555,4 +1555,104 @@ SELECT pg_temp.assert_eq((SELECT count(*) FROM public.gate_passes WHERE id='1111
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.gate_passes WHERE id='11111111-1111-1111-1111-11111111da05' AND status='CANCELLED'), 1, 'pass cancelled');
 ROLLBACK;
 
+-- =============================================================================
+-- SECTION — complaint-media storage owner scope
+--   (20261205100000_complaint_media_owner_scope.sql)
+-- Paths are {tenant_id}/{property_id}/{complaint_id}/{file}. Student read/upload
+-- must now also require folder 3 to be a live complaint the caller owns, whose
+-- tenant/property match folders 1/2. Staff read ("complaint-media staff read":
+-- HOSTEL_ADMIN of the tenant, or a warden of the property) is unchanged.
+-- Fixtures (seeded):
+--   ca01 = Student 01's complaint, property A1 ; ca02 = Student 02's, property A1
+-- Fixtures (created here, rolled back with each transaction):
+--   cb01 = a Tenant B complaint for Student B01, property B1
+-- Probe objects (inserted as the table owner, before assuming a role):
+--   A1/ca01/own.jpg            Student 01's own media
+--   A1/ca02/peer.jpg           Student 02's media, same property (the bug)
+--   B/B1/cb01/tenant-b.jpg     Tenant B media
+--   B/B1/ca01/spoofed.jpg      Student 01's complaint id under Tenant B folders
+--   A2/ca01/wrong-property.jpg Student 01's complaint id under the wrong property
+-- =============================================================================
+CREATE OR REPLACE FUNCTION pg_temp.complaint_media_fixtures() RETURNS void
+LANGUAGE sql AS $$
+  INSERT INTO public.complaints (id, tenant_id, property_id, student_id, category_id, complaint_number, title, description, status, sla_due_at)
+  SELECT '22222222-2222-2222-2222-22222222cb01', s.tenant_id, s.property_id, s.id,
+         (SELECT id FROM public.complaint_categories WHERE property_id = s.property_id ORDER BY display_order LIMIT 1),
+         'C-RLS-MEDIA-B1', 'Tenant B tap leak', 'complaint-media RLS fixture', 'OPEN', now() + interval '1 day'
+    FROM public.students s WHERE s.id = '22222222-2222-2222-2222-222222220001';
+  -- No repo migration creates the 'complaint-media' bucket (it was created
+  -- out-of-band on the remote), so a fresh local DB would fail the
+  -- storage.objects bucket_id FK here. Create it idempotently; it rolls back
+  -- with the surrounding transaction.
+  INSERT INTO storage.buckets (id, name, public)
+  VALUES ('complaint-media', 'complaint-media', false)
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO storage.objects (bucket_id, name) VALUES
+    ('complaint-media', '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca01/own.jpg'),
+    ('complaint-media', '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca02/peer.jpg'),
+    ('complaint-media', '22222222-2222-2222-2222-222222222222/22222222-2222-2222-2222-22222222a001/22222222-2222-2222-2222-22222222cb01/tenant-b.jpg'),
+    ('complaint-media', '22222222-2222-2222-2222-222222222222/22222222-2222-2222-2222-22222222a001/11111111-1111-1111-1111-11111111ca01/spoofed.jpg'),
+    ('complaint-media', '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a002/11111111-1111-1111-1111-11111111ca01/wrong-property.jpg');
+$$;
+
+-- Preconditions: the seeded complaints are where this section assumes.
+BEGIN;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.complaints WHERE id='11111111-1111-1111-1111-11111111ca01' AND student_id='11111111-1111-1111-1111-111111110001' AND property_id='11111111-1111-1111-1111-11111111a001' AND deleted_at IS NULL), 1, 'precondition: ca01 is Student 01''s live complaint in property A1');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.complaints WHERE id='11111111-1111-1111-1111-11111111ca02' AND student_id='11111111-1111-1111-1111-111111110002' AND property_id='11111111-1111-1111-1111-11111111a001' AND deleted_at IS NULL), 1, 'precondition: ca02 is Student 02''s live complaint in the same property');
+SELECT pg_temp.complaint_media_fixtures();
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.complaints WHERE id='22222222-2222-2222-2222-22222222cb01' AND tenant_id='22222222-2222-2222-2222-222222222222'), 1, 'precondition: Tenant B complaint fixture created');
+ROLLBACK;
+
+-- Student read: own complaint only.
+BEGIN;
+SELECT pg_temp.complaint_media_fixtures();
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000020'); -- Student 01
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca01/%'), 1, 'complaint-media: student sees own complaint media');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca02/%'), 0, 'complaint-media: student cannot see a peer''s complaint media in the same property');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '22222222-2222-2222-2222-222222222222/%'), 0, 'complaint-media: student cannot see another tenant''s media (incl. own complaint id under Tenant B folders)');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a002/%'), 0, 'complaint-media: own complaint id under the wrong property folder is not readable');
+
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000021'); -- Student 02 (same property)
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca02/%'), 1, 'complaint-media: peer sees their own complaint media');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca01/%'), 0, 'complaint-media: peer cannot see Student 01''s complaint media');
+ROLLBACK;
+
+-- Student read: a soft-deleted complaint's media is no longer readable by its owner.
+BEGIN;
+UPDATE public.complaints SET deleted_at = now() WHERE id = '11111111-1111-1111-1111-11111111ca01';
+SELECT pg_temp.complaint_media_fixtures();
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000020'); -- Student 01
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca01/%'), 0, 'complaint-media: student cannot see media of own soft-deleted complaint');
+ROLLBACK;
+
+-- Student upload: only into a folder for a live complaint they own.
+BEGIN;
+SELECT pg_temp.complaint_media_fixtures();
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000020'); -- Student 01
+SELECT pg_temp.assert_eq(pg_temp.affected($sql$INSERT INTO storage.objects (bucket_id, name) VALUES ('complaint-media', '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca01/upload-own.jpg')$sql$), 1, 'complaint-media: student can upload into own complaint folder');
+SELECT pg_temp.assert_sqlstate($sql$INSERT INTO storage.objects (bucket_id, name) VALUES ('complaint-media', '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca02/upload-peer.jpg')$sql$, '42501', 'complaint-media: student cannot upload into a peer''s complaint folder');
+SELECT pg_temp.assert_sqlstate($sql$INSERT INTO storage.objects (bucket_id, name) VALUES ('complaint-media', '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/77777777-0000-0000-0000-00000000c0de/upload-orphan.jpg')$sql$, '42501', 'complaint-media: student cannot upload into a folder that is not a complaint');
+SELECT pg_temp.assert_sqlstate($sql$INSERT INTO storage.objects (bucket_id, name) VALUES ('complaint-media', '22222222-2222-2222-2222-222222222222/22222222-2222-2222-2222-22222222a001/22222222-2222-2222-2222-22222222cb01/upload-tenant-b.jpg')$sql$, '42501', 'complaint-media: student cannot upload into another tenant''s complaint folder');
+SELECT pg_temp.assert_sqlstate($sql$INSERT INTO storage.objects (bucket_id, name) VALUES ('complaint-media', '22222222-2222-2222-2222-222222222222/22222222-2222-2222-2222-22222222a001/11111111-1111-1111-1111-11111111ca01/upload-spoof.jpg')$sql$, '42501', 'complaint-media: student cannot upload own complaint id under another tenant''s folders');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '%/upload-%'), 1, 'complaint-media: only the own-folder upload landed');
+ROLLBACK;
+
+-- Staff read: unchanged (admin = whole tenant; warden = their property).
+BEGIN;
+SELECT pg_temp.complaint_media_fixtures();
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000010'); -- HOSTEL_ADMIN Tenant A
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name IN ('11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca01/own.jpg', '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca02/peer.jpg')), 2, 'complaint-media: hostel admin sees every student''s complaint media in the property');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '22222222-2222-2222-2222-222222222222/%'), 0, 'complaint-media: hostel admin cannot see another tenant''s media');
+
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000011'); -- Warden Block A, property A1
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name IN ('11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca01/own.jpg', '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a001/11111111-1111-1111-1111-11111111ca02/peer.jpg')), 2, 'complaint-media: warden sees complaint media in their property');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '11111111-1111-1111-1111-111111111111/11111111-1111-1111-1111-11111111a002/%'), 0, 'complaint-media: warden cannot see media filed under another property');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '22222222-2222-2222-2222-222222222222/%'), 0, 'complaint-media: warden cannot see another tenant''s media');
+
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000100'); -- HOSTEL_ADMIN Tenant B (proves the Tenant B probe exists)
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '22222222-2222-2222-2222-222222222222/22222222-2222-2222-2222-22222222a001/22222222-2222-2222-2222-22222222cb01/%'), 1, 'complaint-media: Tenant B admin sees Tenant B complaint media');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '11111111-1111-1111-1111-111111111111/%'), 0, 'complaint-media: Tenant B admin cannot see Tenant A media');
+ROLLBACK;
+
 SELECT '=== RLS TESTS COMPLETED ===' AS status;

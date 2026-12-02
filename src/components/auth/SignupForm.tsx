@@ -41,7 +41,6 @@ import {
   type EmailCredentialsInput,
   type PhoneCredentialsInput,
 } from "@/schemas/auth";
-import { TurnstileWidget, useCaptchaToken } from "@/components/site/TurnstileWidget";
 import { supabase } from "@/integrations/supabase/client";
 import { sendPhoneOtp } from "@/lib/auth-otp.functions";
 import { listPublicActiveProperties } from "@/lib/public-property.functions";
@@ -537,7 +536,7 @@ async function findDuplicateStudentMessage(
 async function submitStudentApplication(
   submitFn: ReturnType<typeof useServerFn<typeof submitPublicAdmission>>,
   identity: IdentityValues,
-  contact: { email?: string; phone?: string; turnstileToken: string },
+  contact: { email?: string; phone?: string },
 ) {
   if (!identity.propertySlug || !identity.guardianName || !identity.guardianPhone) return;
   try {
@@ -550,7 +549,6 @@ async function submitStudentApplication(
         guardian_name: identity.guardianName,
         guardian_phone: identity.guardianPhone,
         guardian_relationship: "Guardian",
-        turnstileToken: contact.turnstileToken,
       },
     });
   } catch (e) {
@@ -574,8 +572,6 @@ function EmailCredentialsForm({
 }) {
   const { t } = useTranslation();
   const [submitting, setSubmitting] = useState(false);
-  const authCaptcha = useCaptchaToken();
-  const applicationCaptcha = useCaptchaToken();
   const submitApplicationFn = useServerFn(submitPublicAdmission);
   const duplicateCheckFn = useServerFn(checkStudentAdmissionDuplicate);
   const {
@@ -589,10 +585,6 @@ function EmailCredentialsForm({
   });
 
   const onSubmit = async (values: EmailCredentialsInput) => {
-    if (!authCaptcha.token || (role === "STUDENT" && !applicationCaptcha.token)) {
-      toast.error("Complete the captcha to continue.");
-      return;
-    }
     setSubmitting(true);
     try {
       if (role === "STUDENT") {
@@ -600,8 +592,6 @@ function EmailCredentialsForm({
           email: values.email,
         });
         if (duplicate) {
-          authCaptcha.reset();
-          applicationCaptcha.reset();
           toast.error(duplicate);
           return;
         }
@@ -610,14 +600,11 @@ function EmailCredentialsForm({
         email: values.email,
         password: values.password,
         options: {
-          captchaToken: authCaptcha.token,
           data: signupMetadata(role, identity),
           emailRedirectTo: `${window.location.origin}/verify-email`,
         },
       });
       if (error) {
-        authCaptcha.reset();
-        applicationCaptcha.reset();
         toast.error(error.message);
         return;
       }
@@ -627,21 +614,16 @@ function EmailCredentialsForm({
       // `identities` array, so surface that as an explicit error instead of
       // showing the misleading "check your inbox" step.
       if (data.user && data.user.identities?.length === 0) {
-        authCaptcha.reset();
-        applicationCaptcha.reset();
         toast.error("This email is already registered. Please sign in instead.");
         return;
       }
       if (role === "STUDENT") {
         await submitStudentApplication(submitApplicationFn, identity, {
           email: values.email,
-          turnstileToken: applicationCaptcha.token,
         });
       }
       onSignedUp(values.email);
     } catch (err) {
-      authCaptcha.reset();
-      applicationCaptcha.reset();
       const message = err instanceof Error ? err.message : "Sign-up failed. Please try again.";
       toast.error(message);
     } finally {
@@ -705,16 +687,7 @@ function EmailCredentialsForm({
           </p>
         ) : null}
       </div>
-      <TurnstileWidget key={authCaptcha.key} onToken={authCaptcha.setToken} />
-      {role === "STUDENT" ? (
-        <TurnstileWidget key={applicationCaptcha.key} onToken={applicationCaptcha.setToken} />
-      ) : null}
-      <StepButtons
-        onBack={onBack}
-        nextLabel={t("auth.createAccount")}
-        submitting={submitting}
-        disabled={!authCaptcha.token || (role === "STUDENT" && !applicationCaptcha.token)}
-      />
+      <StepButtons onBack={onBack} nextLabel={t("auth.createAccount")} submitting={submitting} />
     </form>
   );
 }
@@ -731,8 +704,6 @@ function PhoneCredentialsForm({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [submitting, setSubmitting] = useState(false);
-  const authCaptcha = useCaptchaToken();
-  const applicationCaptcha = useCaptchaToken();
   const submitApplicationFn = useServerFn(submitPublicAdmission);
   const duplicateCheckFn = useServerFn(checkStudentAdmissionDuplicate);
   const {
@@ -749,18 +720,12 @@ function PhoneCredentialsForm({
   const phoneValid = indianMobileSchema.safeParse(watch("phone")).success;
 
   const onSubmit = async (values: PhoneCredentialsInput) => {
-    if (!authCaptcha.token || (role === "STUDENT" && !applicationCaptcha.token)) {
-      toast.error("Complete the captcha to continue.");
-      return;
-    }
     setSubmitting(true);
     try {
       const phone = normalizeIndianPhone(values.phone);
       if (role === "STUDENT") {
         const duplicate = await findDuplicateStudentMessage(duplicateCheckFn, identity, { phone });
         if (duplicate) {
-          authCaptcha.reset();
-          applicationCaptcha.reset();
           toast.error(duplicate);
           return;
         }
@@ -770,25 +735,19 @@ function PhoneCredentialsForm({
           phone,
           intent: "signup",
           metadata: signupMetadata(role, identity),
-          captchaToken: authCaptcha.token,
         },
       });
       if (!result.ok) {
-        authCaptcha.reset();
-        applicationCaptcha.reset();
         toast.error(result.message ?? "Could not send OTP. Please try again.");
         return;
       }
       if (role === "STUDENT") {
         await submitStudentApplication(submitApplicationFn, identity, {
           phone,
-          turnstileToken: applicationCaptcha.token,
         });
       }
       navigate({ to: "/verify-otp", search: { phone } });
     } catch (err) {
-      authCaptcha.reset();
-      applicationCaptcha.reset();
       console.error("sendPhoneOtp (signup) failed:", err);
       const message =
         err instanceof Error && err.message ? err.message : "Could not send OTP. Please try again.";
@@ -825,17 +784,11 @@ function PhoneCredentialsForm({
           <p className="text-xs text-muted-foreground">{t("auth.phoneHelp")}</p>
         )}
       </div>
-      <TurnstileWidget key={authCaptcha.key} onToken={authCaptcha.setToken} />
-      {role === "STUDENT" ? (
-        <TurnstileWidget key={applicationCaptcha.key} onToken={applicationCaptcha.setToken} />
-      ) : null}
       <StepButtons
         onBack={onBack}
         nextLabel={t("auth.sendCode")}
         submitting={submitting}
-        disabled={
-          !phoneValid || !authCaptcha.token || (role === "STUDENT" && !applicationCaptcha.token)
-        }
+        disabled={!phoneValid}
       />
     </form>
   );

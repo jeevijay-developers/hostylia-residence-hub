@@ -38,7 +38,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
-import { TurnstileWidget, useCaptchaToken } from "@/components/site/TurnstileWidget";
 import {
   Select,
   SelectContent,
@@ -179,7 +178,6 @@ function AdminProfilePage() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [pwErrors, setPwErrors] = useState<Record<string, string>>({});
-  const captcha = useCaptchaToken();
 
   // ─── Data queries ─────────────────────────────────────────────────────────
 
@@ -361,10 +359,6 @@ function AdminProfilePage() {
         throw new Error("Please fix the highlighted fields");
       }
       setPwErrors({});
-      if (!captcha.token) {
-        throw new Error("Complete the captcha to continue.");
-      }
-
       const { data: userData, error: userErr } = await supabase.auth.getUser();
       if (userErr || !userData.user?.email) {
         throw new Error("Could not verify your account. Please sign in again.");
@@ -373,10 +367,8 @@ function AdminProfilePage() {
       const { error: signInErr } = await supabase.auth.signInWithPassword({
         email: userData.user.email,
         password: parsed.data.currentPassword,
-        options: { captchaToken: captcha.token },
       });
       if (signInErr) {
-        captcha.reset();
         setPwErrors({ currentPassword: "Current password is incorrect" });
         throw new Error("Current password is incorrect");
       }
@@ -385,13 +377,11 @@ function AdminProfilePage() {
         password: parsed.data.password,
       });
       if (updateErr) {
-        captcha.reset();
         throw updateErr;
       }
     },
     onSuccess: () => {
       toast.success("Password changed successfully");
-      captcha.reset();
       // Clear fields & collapse — remain in edit mode
       setCurrentPassword("");
       setNewPassword("");
@@ -937,8 +927,6 @@ function AdminProfilePage() {
                   )}
                 </div>
 
-                <TurnstileWidget key={captcha.key} onToken={captcha.setToken} />
-
                 {/* Password action buttons */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <Button
@@ -964,8 +952,7 @@ function AdminProfilePage() {
                       changePassword.isPending ||
                       !currentPassword ||
                       !newPassword ||
-                      !confirmPassword ||
-                      !captcha.token
+                      !confirmPassword
                     }
                     onClick={() => changePassword.mutate()}
                   >

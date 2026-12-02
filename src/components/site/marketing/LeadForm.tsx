@@ -14,12 +14,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { TurnstileWidget } from "@/components/site/TurnstileWidget";
 import { submitPublicLead } from "@/lib/public-lead.functions";
 import { publicLeadSchema, type PublicLeadInput } from "@/schemas/public-lead";
 
 type LeadKind = PublicLeadInput["kind"];
-type LeadFieldName = Exclude<keyof PublicLeadInput, "kind" | "captchaToken">;
+type LeadFieldName = Exclude<keyof PublicLeadInput, "kind">;
 
 type FieldSpec = {
   name: LeadFieldName;
@@ -177,33 +176,21 @@ const LEAD_CONFIG: Record<LeadKind, LeadConfig> = {
 };
 
 /**
- * Turnstile-verified lead form for the Support (contact) and Book-a-demo pages.
+ * Lead form for the Support (contact) and Book-a-demo pages.
  * Validates with the shared publicLeadSchema before calling submitPublicLead.
  */
 export function LeadForm({ kind }: { kind: LeadKind }) {
   const config = LEAD_CONFIG[kind];
   const submitLead = useServerFn(submitPublicLead);
   const [isLoading, setIsLoading] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState("");
-  const [widgetKey, setWidgetKey] = useState(0);
   const titleId = useId();
-
-  function resetWidget() {
-    setTurnstileToken("");
-    setWidgetKey((key) => key + 1);
-  }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
-    if (!turnstileToken) {
-      toast.error("Complete the verification check before sending.");
-      return;
-    }
     const data = new FormData(form);
     const parsed = publicLeadSchema.safeParse({
       kind,
-      captchaToken: turnstileToken,
       ...Object.fromEntries(config.fields.map((f) => [f.name, String(data.get(f.name) ?? "")])),
     });
     if (!parsed.success) {
@@ -215,15 +202,12 @@ export function LeadForm({ kind }: { kind: LeadKind }) {
       const result = await submitLead({ data: parsed.data });
       if (!result.ok) {
         toast.error(result.message ?? config.errorMessage);
-        resetWidget();
         return;
       }
       form.reset(); // also resets the Radix Select (it listens for the form's reset event)
-      resetWidget();
       toast.success(config.successTitle, { description: config.successDescription });
     } catch {
       toast.error(config.errorMessage);
-      resetWidget();
     } finally {
       setIsLoading(false);
     }
@@ -247,14 +231,11 @@ export function LeadForm({ kind }: { kind: LeadKind }) {
         ))}
       </div>
 
-      <div className="mt-5">
-        <TurnstileWidget key={widgetKey} onToken={setTurnstileToken} />
-      </div>
       <Button
         type="submit"
         variant="brand"
         size="pill-lg"
-        disabled={isLoading || !turnstileToken}
+        disabled={isLoading}
         className="mt-5 w-full sm:w-auto"
       >
         <SubmitIcon /> {isLoading ? config.submittingLabel : config.submitLabel}

@@ -1,6 +1,9 @@
-import { useMemo, useState } from "react";
-import { Bell } from "lucide-react";
+import { useState } from "react";
+import { Bell, BellOff, Check, CheckCheck, Loader2 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { formatDistanceToNow } from "date-fns";
+import { toast } from "sonner";
 
 import {
   DropdownMenu,
@@ -8,38 +11,79 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   useMyNotifications,
-  markAllRead,
-  markNotificationRead,
+  dismissAllNotifications,
+  dismissNotifications,
   type NotificationRow,
 } from "@/lib/notifications";
-import { formatDistanceToNow } from "date-fns";
+import { cn } from "@/lib/utils";
+
+const QUERY_KEY = ["my-notifications"];
+
+function isClickable(p: Record<string, unknown>) {
+  return (
+    (typeof p.gate_pass_id === "string" && p.audience === "WARDEN") ||
+    typeof p.ticket_id === "string" ||
+    typeof p.refund_id === "string" ||
+    (typeof p.complaint_id === "string" && typeof p.audience === "string")
+  );
+}
 
 export function NotificationBell({ className }: { className?: string }) {
+  // Unread only: reading a notification removes it (see dismissNotifications).
   const { data = [] } = useMyNotifications();
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const navigate = useNavigate();
-  const unread = useMemo(() => data.filter((n) => !n.read_at), [data]);
   const visible = showAll ? data : data.slice(0, 20);
 
-  const onOpenChange = async (v: boolean) => {
+  const onOpenChange = (v: boolean) => {
     setOpen(v);
     if (!v) setShowAll(false);
-    if (v && unread.length) await markAllRead(unread.map((n) => n.id));
   };
+
+  /** Drops the rows from the bell at once, then removes them on the server. */
+  async function dismiss(ids: string[], all = false) {
+    if (!ids.length) return;
+    const gone = new Set(ids);
+    await qc.cancelQueries({ queryKey: QUERY_KEY });
+    qc.setQueryData<NotificationRow[]>(QUERY_KEY, (prev) =>
+      (prev ?? []).filter((n) => !gone.has(n.id)),
+    );
+    try {
+      await (all ? dismissAllNotifications(ids) : dismissNotifications(ids));
+    } catch {
+      toast.error("Couldn't update notifications. Please try again.");
+    } finally {
+      void qc.invalidateQueries({ queryKey: QUERY_KEY });
+    }
+  }
+
+  async function markAll() {
+    setClearing(true);
+    await dismiss(
+      data.map((n) => n.id),
+      true,
+    );
+    setClearing(false);
+  }
 
   function handleItemClick(n: NotificationRow) {
     const p = (n.payload ?? {}) as Record<string, unknown>;
     const ticketId = p.ticket_id;
     const refundId = p.refund_id;
     const complaintId = p.complaint_id;
+    if (!isClickable(p)) return;
+    // Opening what a notification points to counts as reading it.
+    void dismiss([n.id]);
+    setOpen(false);
     if (typeof complaintId === "string" && typeof p.audience === "string") {
       // Complaint notifications carry the complaint id and who they are for, because the
       // same complaint lives on a different page per role.
-      if (!n.read_at) void markNotificationRead(n.id);
-      setOpen(false);
       if (p.audience === "WARDEN") navigate({ to: "/warden/complaints", search: { complaintId } });
       else if (p.audience === "STUDENT")
         navigate({ to: "/student/complaints", search: { complaintId } });
@@ -48,18 +92,12 @@ export function NotificationBell({ className }: { className?: string }) {
       else navigate({ to: "/admin/complaints", search: { complaintId } });
     } else if (typeof p.gate_pass_id === "string" && p.audience === "WARDEN") {
       // A new gate pass request waiting for the warden — the Gate page's Approvals tab.
-      if (!n.read_at) void markNotificationRead(n.id);
-      setOpen(false);
       navigate({ to: "/warden/gate" });
     } else if (typeof ticketId === "string") {
-      if (!n.read_at) void markNotificationRead(n.id);
-      setOpen(false);
       navigate({ to: "/admin/support/$id", params: { id: ticketId } });
     } else if (typeof refundId === "string") {
       // Pending refund approvals live inline on the Revenue & Collections
       // page (admin.finance.pnl.tsx) — no separate route to deep-link to.
-      if (!n.read_at) void markNotificationRead(n.id);
-      setOpen(false);
       navigate({ to: "/admin/finance/pnl" });
     }
   }
@@ -70,74 +108,137 @@ export function NotificationBell({ className }: { className?: string }) {
         <Button
           variant="ghost"
           size="icon"
-          aria-label={`Notifications${unread.length ? ` (${unread.length} unread)` : ""}`}
-          className={`relative min-h-10 min-w-10 ${className ?? ""}`}
+          aria-label={`Notifications${data.length ? ` (${data.length} unread)` : ""}`}
+          className={cn("relative min-h-10 min-w-10", className)}
         >
           <Bell className="h-4 w-4" />
-          {unread.length > 0 && (
+          {data.length > 0 && (
             <span className="absolute -right-0.5 -top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
-              {unread.length > 9 ? "9+" : unread.length}
+              {data.length > 9 ? "9+" : data.length}
             </span>
           )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80 p-0">
-        <div className="border-b border-border px-3 py-2 text-sm font-semibold">Notifications</div>
-        <div className="max-h-96 overflow-auto">
-          {data.length === 0 ? (
-            <div className="p-4 text-sm text-muted-foreground">No notifications yet.</div>
-          ) : (
-            <ul className="divide-y divide-border">
-              {visible.map((n) => {
-                const p = (n.payload ?? {}) as Record<string, unknown>;
-                const title = String(p.title ?? n.event_type.replaceAll("_", " "));
-                const body = String(p.body ?? p.invoice_number ?? p.complaint_number ?? "");
-                const clickable =
-                  (typeof p.gate_pass_id === "string" && p.audience === "WARDEN") ||
-                  typeof p.ticket_id === "string" ||
-                  typeof p.refund_id === "string" ||
-                  (typeof p.complaint_id === "string" && typeof p.audience === "string");
-                const content = (
-                  <>
-                    <div className="flex justify-between gap-2">
-                      <span className="font-medium">{title}</span>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">
-                        {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
-                      </span>
-                    </div>
-                    {body && <p className="text-xs text-muted-foreground">{body}</p>}
-                  </>
-                );
-                return (
-                  <li key={n.id} className={n.read_at ? "" : "bg-muted/40"}>
-                    {clickable ? (
-                      <button
-                        type="button"
-                        onClick={() => handleItemClick(n)}
-                        className="w-full px-3 py-2 text-left text-sm hover:bg-accent"
-                      >
-                        {content}
-                      </button>
-                    ) : (
-                      <div className="px-3 py-2 text-sm">{content}</div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-        {!showAll && data.length > visible.length && (
-          <div className="border-t border-border px-3 py-2">
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="text-xs text-primary hover:underline"
-            >
-              View all notifications
-            </button>
+      <DropdownMenuContent
+        align="end"
+        className="w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-2xl p-0"
+      >
+        <TooltipProvider delayDuration={300}>
+          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <div className="flex items-center gap-2">
+              <p className="text-sm font-semibold text-foreground">Notifications</p>
+              {data.length > 0 ? (
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-primary">
+                  {data.length} new
+                </span>
+              ) : null}
+            </div>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary"
+                  disabled={data.length === 0 || clearing}
+                  onClick={() => void markAll()}
+                  aria-label="Mark all as read"
+                >
+                  {clearing ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CheckCheck className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Mark all as read</TooltipContent>
+            </Tooltip>
           </div>
-        )}
+
+          <div className="max-h-[26rem] overflow-y-auto overscroll-contain">
+            {data.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+                <span className="grid h-11 w-11 place-items-center rounded-full bg-muted text-muted-foreground">
+                  <BellOff className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <p className="text-sm font-medium text-foreground">You&apos;re all caught up</p>
+                <p className="text-xs text-muted-foreground">
+                  New notifications will show up here.
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-border">
+                {visible.map((n) => {
+                  const p = (n.payload ?? {}) as Record<string, unknown>;
+                  const title = String(p.title ?? n.event_type.replaceAll("_", " "));
+                  const body = String(p.body ?? p.invoice_number ?? p.complaint_number ?? "");
+                  const content = (
+                    <>
+                      <span
+                        className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-medium leading-snug text-foreground">
+                          {title}
+                        </span>
+                        {body ? (
+                          <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
+                            {body}
+                          </span>
+                        ) : null}
+                        <span className="mt-1 block text-[11px] text-muted-foreground">
+                          {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
+                        </span>
+                      </span>
+                    </>
+                  );
+                  return (
+                    <li key={n.id} className="relative">
+                      {isClickable(p) ? (
+                        <button
+                          type="button"
+                          onClick={() => handleItemClick(n)}
+                          className="flex w-full gap-3 py-3 pl-4 pr-12 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                        >
+                          {content}
+                        </button>
+                      ) : (
+                        <div className="flex gap-3 py-3 pl-4 pr-12">{content}</div>
+                      )}
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => void dismiss([n.id])}
+                            aria-label={`Mark "${title}" as read`}
+                            className="absolute right-2 top-2.5 h-8 w-8 rounded-lg text-muted-foreground hover:text-primary"
+                          >
+                            <Check className="h-4 w-4" aria-hidden="true" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent side="left">Mark as read</TooltipContent>
+                      </Tooltip>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          {!showAll && data.length > visible.length && (
+            <div className="border-t border-border px-4 py-2">
+              <button
+                type="button"
+                onClick={() => setShowAll(true)}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                View all {data.length} notifications
+              </button>
+            </div>
+          )}
+        </TooltipProvider>
       </DropdownMenuContent>
     </DropdownMenu>
   );

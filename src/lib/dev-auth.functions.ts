@@ -83,8 +83,8 @@ export const devParentTestLogin = createServerFn({ method: "POST" })
     // Phone auth is disabled (pending DLT approval), so the test account is
     // keyed by a fixed synthetic email. testPhone is only used to find/link
     // the guardian row so the dashboard resolves the right student. The
-    // session itself is minted with the service role below — not a password
-    // grant — because captcha rejects a password grant that has no token.
+    // session itself is minted with the service role below, not a password
+    // grant.
     const testEmail = "dev-test-parent@hostylia.local";
 
     try {
@@ -106,8 +106,7 @@ export const devParentTestLogin = createServerFn({ method: "POST" })
         }
         user = created.user;
       } else {
-        // Keep the account's password/confirmation/email in sync. This is the
-        // admin API, not a captcha-gated password grant.
+        // Keep the account's password/confirmation/email in sync (admin API).
         const { error: updateErr } = await admin.auth.admin.updateUserById(user.id, {
           email: testEmail,
           password: testPassword,
@@ -165,9 +164,8 @@ export const devParentTestLogin = createServerFn({ method: "POST" })
         }
       }
 
-      // Password grants are captcha-gated and this path has no Turnstile token.
-      // Mint the session with the service role instead: admin generateLink does
-      // not send mail, and exchanging its hashed token is not a password grant.
+      // Mint the session with the service role: admin generateLink does not
+      // send mail, and exchanging its hashed token is not a password grant.
       const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
         type: "magiclink",
         email: testEmail,
