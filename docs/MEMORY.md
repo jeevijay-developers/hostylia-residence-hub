@@ -1119,3 +1119,9 @@ _End of Memory.md_
 - **Open:**
   - RLS policies call auth.uid() unwrapped (per-row); `(select auth.uid())` would plan faster, but it is a broad policy rewrite.
   - Realtime's WAL polling is the heaviest DB load (~3 M calls).
+
+### 2026-12-02 — KYC approvals card redesign (`src/components/students/KycApprovalQueue.tsx`)
+- Card (Admin dashboard + Warden daily brief): title + Pending/Reviewed tabs in one header row; both tabs are now compact tables (Student · Document · Uploaded/Status · Reviewed by · Reviewed on · actions) instead of full-width rows with empty middles. Pending table scrolls inside the card (max 26rem, sticky header); Reviewed shows the latest 5 (query now `limit(5)`, was 50) with "View all reviewed".
+- "View all" dialog: header, filters and pager stay fixed; only the table scrolls. Friendly doc-type labels, search icon, From/To date fields, keepPreviousData while paging, Clear filters also resets the page.
+- Pending approve/reject now use the shared `useDecideKycDocument` (same RPC, same invalidation) with the reject-reason popover; loading/error/empty states added. `kycDocumentLabel()` moved to `src/schemas/student.ts` (used by both KYC cards). `document_reviews` casts removed (it is in generated types).
+- Not verified in a browser.

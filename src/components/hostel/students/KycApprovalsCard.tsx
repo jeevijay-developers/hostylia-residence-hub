@@ -12,15 +12,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useDecideKycDocument } from "@/lib/kyc-review";
 import { KYC_PAGE_SIZE, usePropertyKycQueue, type KycQueueRow } from "@/lib/property-students";
+import { kycDocumentLabel } from "@/schemas/student";
 
-const DOC_LABEL: Record<string, string> = {
-  AADHAAR: "Aadhaar",
-  COLLEGE_ID: "College ID",
-  PHOTO: "Photo",
-  OTHER: "Other document",
-};
-
-const docLabel = (type: string) => DOC_LABEL[type] ?? type.replace(/_/g, " ");
+const docLabel = kycDocumentLabel;
 
 /** "‹ 2 / 5 ›" pager for the small side cards (0-based page). */
 export function CardPager({

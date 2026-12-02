@@ -231,6 +231,19 @@ export const KYC_DOCUMENT_RULES: Record<
   },
 };
 
+const KYC_DOCUMENT_LABEL: Record<KycDocumentType, string> = {
+  AADHAAR: "Aadhaar",
+  COLLEGE_ID: "College ID",
+  PHOTO: "Photo",
+  OTHER: "Other document",
+};
+
+/** Friendly name for a stored document type ("COLLEGE_ID" → "College ID"). */
+export function kycDocumentLabel(documentType: string): string {
+  const parsed = kycDocumentTypeEnum.safeParse(documentType);
+  return parsed.success ? KYC_DOCUMENT_LABEL[parsed.data] : documentType.replace(/_/g, " ");
+}
+
 /** "JPG, PNG or PDF" for a valid type; the bucket-wide list otherwise. */
 export function kycFormatsLabel(documentType: string): string {
   const parsed = kycDocumentTypeEnum.safeParse(documentType);
