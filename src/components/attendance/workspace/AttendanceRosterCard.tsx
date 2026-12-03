@@ -59,9 +59,12 @@ import {
 } from "@/components/attendance/workspace/AttendanceActionDialogs";
 import {
   AttendanceDayStatusPill,
+  CompactPagination,
   NumberedPagination,
   StudentAvatar,
 } from "@/components/attendance/workspace/AttendanceDayUi";
+import { AttendanceRosterMobileList } from "@/components/attendance/workspace/AttendanceRosterMobileList";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   DAY_STATUS_LABEL,
   DAY_STATUS_ORDER,
@@ -145,6 +148,7 @@ export function AttendanceRosterCard({
   isStructureError,
   onStructureRetry,
   studentTotal,
+  mobileFirst = false,
 }: {
   area: AttendanceArea;
   permissions: AttendancePermissions;
@@ -165,8 +169,19 @@ export function AttendanceRosterCard({
   isStructureError: boolean;
   onStructureRetry: () => void;
   studentTotal: number;
+  /**
+   * Staff phone layout (AttendanceWorkspace `mobileFirst`), below sm: the day
+   * picker (no prev / next arrows — the calendar changes the day) and the search
+   * share one 60 / 40 row, the bulk actions fit two rows, and below md the
+   * roster pages with a one-row pager. sm+ is unchanged.
+   */
+  mobileFirst?: boolean;
 }) {
   const isToday = date === today;
+  const isMobile = useIsMobile();
+  const [isDateOpen, setIsDateOpen] = useState(false);
+  /** Bulk button labels: "Mark " is screen-reader-only on staff phones. */
+  const markWord = <span className={cn(mobileFirst && "max-sm:sr-only")}>Mark </span>;
   const dayLabel = formatDay(date);
 
   // Page and selection both reset whenever the day or a filter changes.
@@ -306,22 +321,35 @@ export function AttendanceRosterCard({
         ? "Select students first"
         : undefined;
   const isBusy = markMut.isPending || clearMut.isPending;
+  const hasRows = !rosterQ.isLoading && !rosterQ.isError && rows.length > 0;
+  /** Staff phones: the three bulk buttons share the second row (two of six columns each). */
+  const bulkButtonPhone = mobileFirst
+    ? "col-span-2 max-sm:min-w-0 max-sm:gap-1.5 max-sm:px-2"
+    : undefined;
 
   return (
     <div className="space-y-4">
       {/* Filter bar */}
       <Card className="flex flex-col gap-3 rounded-2xl border-border/80 p-3 shadow-card-ambient sm:p-4 xl:flex-row xl:items-center xl:justify-between">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-2">
-            <Popover>
+        <div
+          className={cn(
+            "gap-2 sm:flex sm:flex-row sm:items-center",
+            mobileFirst ? "grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : "flex flex-col",
+          )}
+        >
+          <div className={cn("flex items-center gap-2", mobileFirst && "min-w-0")}>
+            <Popover open={isDateOpen} onOpenChange={setIsDateOpen}>
               <PopoverTrigger asChild>
                 <Button
                   variant="outline"
-                  className="h-10 flex-1 justify-start gap-2.5 rounded-xl px-3.5 font-medium sm:w-52 sm:flex-none"
+                  className={cn(
+                    "h-10 flex-1 justify-start gap-2.5 rounded-xl px-3.5 font-medium sm:w-52 sm:flex-none",
+                    mobileFirst && "max-sm:min-w-0 max-sm:gap-2 max-sm:px-3",
+                  )}
                   aria-label={`Attendance date: ${dayLabel}`}
                 >
                   <CalendarDays className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                  <span className="tabular-nums">{dayLabel}</span>
+                  <span className="truncate tabular-nums">{dayLabel}</span>
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="start" className="w-auto rounded-xl p-0">
@@ -329,14 +357,33 @@ export function AttendanceRosterCard({
                   mode="single"
                   selected={new Date(`${date}T00:00:00`)}
                   defaultMonth={new Date(`${date}T00:00:00`)}
-                  onSelect={(d) => d && onDateChange(format(d, "yyyy-MM-dd"))}
+                  onSelect={(d) => {
+                    if (!d) return;
+                    onDateChange(format(d, "yyyy-MM-dd"));
+                    if (mobileFirst) setIsDateOpen(false);
+                  }}
                 />
+                {/* Staff phones: "Today" lives here, as the date row has no room for it. */}
+                {mobileFirst && !isToday ? (
+                  <div className="border-t border-border/60 p-2 sm:hidden">
+                    <Button
+                      variant="ghost"
+                      className="h-10 w-full rounded-lg text-sm"
+                      onClick={() => {
+                        onDateChange(today);
+                        setIsDateOpen(false);
+                      }}
+                    >
+                      Go to today
+                    </Button>
+                  </div>
+                ) : null}
               </PopoverContent>
             </Popover>
             <Button
               variant="outline"
               size="icon"
-              className="h-10 w-10 shrink-0 rounded-xl"
+              className={cn("h-10 w-10 shrink-0 rounded-xl", mobileFirst && "max-sm:hidden")}
               onClick={() => onDateChange(shiftDay(date, -1))}
               aria-label="Previous day"
             >
@@ -345,7 +392,7 @@ export function AttendanceRosterCard({
             <Button
               variant="outline"
               size="icon"
-              className="h-10 w-10 shrink-0 rounded-xl"
+              className={cn("h-10 w-10 shrink-0 rounded-xl", mobileFirst && "max-sm:hidden")}
               onClick={() => onDateChange(shiftDay(date, 1))}
               aria-label="Next day"
             >
@@ -354,14 +401,17 @@ export function AttendanceRosterCard({
             {!isToday ? (
               <Button
                 variant="ghost"
-                className="h-10 shrink-0 rounded-xl px-3 text-sm"
+                className={cn(
+                  "h-10 shrink-0 rounded-xl px-3 text-sm",
+                  mobileFirst && "max-sm:hidden",
+                )}
                 onClick={() => onDateChange(today)}
               >
                 Today
               </Button>
             ) : null}
           </div>
-          <div className="relative w-full sm:w-60">
+          <div className={cn("relative w-full sm:w-60", mobileFirst && "min-w-0")}>
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -370,7 +420,7 @@ export function AttendanceRosterCard({
               value={filterState.search}
               onChange={(e) => onFilterChange({ search: e.target.value })}
               maxLength={SEARCH_MAX}
-              placeholder="Search name, admission ID, room…"
+              placeholder={mobileFirst && isMobile ? "Search…" : "Search name, admission ID, room…"}
               aria-label="Search students by name, admission ID or room"
               className="h-10 rounded-xl pl-9 text-sm"
             />
@@ -450,8 +500,21 @@ export function AttendanceRosterCard({
       </Card>
 
       {/* Bulk action bar */}
-      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-        <label className="flex h-10 cursor-pointer items-center gap-3 rounded-xl border border-border/80 bg-card px-3.5 text-sm font-medium text-foreground shadow-card-ambient">
+      {/* Phones: a grid; sm+ unchanged. Staff phones (mobileFirst): two rows —
+          [select all | more], then [present | absent | on leave]. Otherwise
+          select-all on its own row, then two buttons per row. */}
+      <div
+        className={cn(
+          "grid gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-3",
+          mobileFirst ? "grid-cols-6" : "grid-cols-2",
+        )}
+      >
+        <label
+          className={cn(
+            "flex h-10 cursor-pointer items-center gap-3 rounded-xl border border-border/80 bg-card px-3.5 text-sm font-medium text-foreground shadow-card-ambient",
+            mobileFirst ? "col-span-5 max-sm:min-w-0" : "col-span-2",
+          )}
+        >
           <Checkbox
             checked={allSelected ? true : someSelected ? "indeterminate" : false}
             disabled={selectableRows.length === 0}
@@ -464,42 +527,56 @@ export function AttendanceRosterCard({
         </label>
         <Button
           variant="outline"
-          className="h-10 gap-2 rounded-xl border-success/40 bg-success/10 text-success hover:bg-success/15 hover:text-success"
+          className={cn(
+            "h-10 gap-2 rounded-xl border-success/40 bg-success/10 text-success hover:bg-success/15 hover:text-success",
+            bulkButtonPhone,
+          )}
           disabled={!!markDisabledReason || isBusy}
           title={markDisabledReason}
           onClick={() => runMark(selectedRows, "PRESENT", undefined)}
         >
           <Check className="h-4 w-4" aria-hidden="true" />
-          Mark Present
+          <span>{markWord}Present</span>
         </Button>
         <Button
           variant="outline"
-          className="h-10 gap-2 rounded-xl border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive"
+          className={cn(
+            "h-10 gap-2 rounded-xl border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive",
+            bulkButtonPhone,
+          )}
           disabled={!!markDisabledReason || isBusy}
           title={markDisabledReason}
           onClick={() => askRemark(selectedRows, "ABSENT")}
         >
           <X className="h-4 w-4" aria-hidden="true" />
-          Mark Absent
+          <span>{markWord}Absent</span>
         </Button>
         <Button
           variant="outline"
-          className="h-10 gap-2 rounded-xl border-info/40 bg-info/10 text-info hover:bg-info/15 hover:text-info"
+          className={cn(
+            "h-10 gap-2 rounded-xl border-info/40 bg-info/10 text-info hover:bg-info/15 hover:text-info",
+            bulkButtonPhone,
+          )}
           onClick={() => setIsLeaveOpen(true)}
           title="On Leave is set by approving a leave request — opens the leave review"
         >
           <Bed className="h-4 w-4" aria-hidden="true" />
-          Mark On Leave
+          <span>{markWord}On Leave</span>
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="outline"
               size="icon"
-              className="h-10 w-10 rounded-xl"
+              className={cn(
+                "h-10 w-full gap-2 rounded-xl sm:w-10",
+                // Staff phones: an icon button at the end of the select-all row.
+                mobileFirst && "col-start-6 row-start-1",
+              )}
               aria-label="More bulk actions"
             >
               <Ellipsis className="h-4 w-4" />
+              {mobileFirst ? null : <span className="sm:hidden">More</span>}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-56">
@@ -535,7 +612,12 @@ export function AttendanceRosterCard({
           </DropdownMenuContent>
         </DropdownMenu>
         {!isToday ? (
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <p
+            className={cn(
+              "flex items-center gap-1.5 text-xs text-muted-foreground",
+              mobileFirst ? "col-span-6" : "col-span-2",
+            )}
+          >
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
             Viewing {dayLabel} — attendance can only be marked for today.
           </p>
@@ -543,7 +625,13 @@ export function AttendanceRosterCard({
       </div>
 
       {/* Table */}
-      <Card className="rounded-2xl border-border/80 p-3 shadow-card-ambient sm:p-4">
+      <Card
+        className={cn(
+          "rounded-2xl border-border/80 p-3 shadow-card-ambient sm:p-4",
+          // Phones list the students as their own cards, so the wrapper steps back.
+          hasRows && "max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:shadow-none",
+        )}
+      >
         {rosterQ.isLoading ? (
           <div className="space-y-2">
             {Array.from({ length: 8 }).map((_, i) => (
@@ -581,7 +669,54 @@ export function AttendanceRosterCard({
           </div>
         ) : (
           <>
-            <div className={cn("overflow-x-auto", rosterQ.isFetching && "opacity-70")}>
+            <div className={cn("md:hidden", rosterQ.isFetching && "opacity-70")}>
+              <AttendanceRosterMobileList
+                area={area}
+                canOpenStudent={permissions.canOpenStudent}
+                rows={rows}
+                rowState={(r) => {
+                  const locked = isLocked(r);
+                  const outPass = outPassQ.data?.get(r.id);
+                  return {
+                    isLocked: locked,
+                    blockedReason: locked ? null : writeBlockedReason(r, permissions),
+                    isSelectable: selectableRows.includes(r),
+                    canClear: canClearRow(r),
+                    statusNote:
+                      [
+                        r.status === "OUT_PASS" && outPass
+                          ? `Left ${formatGateTime(outPass.out_at, outPass.tz)} · due back ${formatGateTime(outPass.expected_in_at, outPass.tz)}${outPass.is_overdue ? " · overdue" : ""}`
+                          : null,
+                        r.mark?.notes ? `Remark: ${r.mark.notes}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join("\n") || null,
+                  };
+                }}
+                selected={selected}
+                onToggleSelect={(r, checked) => {
+                  const next = new Set(selected);
+                  if (checked) next.add(r.id);
+                  else next.delete(r.id);
+                  setSelected(next);
+                }}
+                avatarUrls={avatarUrls}
+                tz={tz}
+                isToday={isToday}
+                isBusy={isBusy}
+                onPresent={(r) => runMark([r], "PRESENT", undefined)}
+                onAbsent={(r) => askRemark([r], "ABSENT")}
+                onLate={(r) => askRemark([r], "LATE")}
+                onLeave={() => setIsLeaveOpen(true)}
+                onClear={(r) => {
+                  const markId = r.mark?.id;
+                  if (markId) setClearTarget({ ids: [markId], label: r.full_name });
+                }}
+              />
+            </div>
+            <div
+              className={cn("hidden overflow-x-auto md:block", rosterQ.isFetching && "opacity-70")}
+            >
               <Table>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
@@ -638,17 +773,28 @@ export function AttendanceRosterCard({
                           {page * ATTENDANCE_PAGE_SIZE + i + 1}
                         </TableCell>
                         <TableCell>
-                          <Link
-                            {...attendanceStudentLink(area, r.id)}
-                            className="flex items-center gap-2.5 font-medium text-foreground hover:text-primary"
-                          >
-                            <StudentAvatar
-                              id={r.id}
-                              name={r.full_name}
-                              url={r.photo_path ? avatarUrls[r.photo_path] : undefined}
-                            />
-                            <span className="max-w-[180px] truncate">{r.full_name}</span>
-                          </Link>
+                          {permissions.canOpenStudent ? (
+                            <Link
+                              {...attendanceStudentLink(area, r.id)}
+                              className="flex items-center gap-2.5 font-medium text-foreground hover:text-primary"
+                            >
+                              <StudentAvatar
+                                id={r.id}
+                                name={r.full_name}
+                                url={r.photo_path ? avatarUrls[r.photo_path] : undefined}
+                              />
+                              <span className="max-w-[180px] truncate">{r.full_name}</span>
+                            </Link>
+                          ) : (
+                            <div className="flex items-center gap-2.5 font-medium text-foreground">
+                              <StudentAvatar
+                                id={r.id}
+                                name={r.full_name}
+                                url={r.photo_path ? avatarUrls[r.photo_path] : undefined}
+                              />
+                              <span className="max-w-[180px] truncate">{r.full_name}</span>
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-muted-foreground">
                           {r.admission_number}
@@ -739,13 +885,17 @@ export function AttendanceRosterCard({
                                 <Bed className="h-4 w-4 text-info" aria-hidden="true" />
                                 On Leave…
                               </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem asChild>
-                                <Link {...attendanceStudentLink(area, r.id)}>
-                                  <UserRound className="h-4 w-4" aria-hidden="true" />
-                                  View student
-                                </Link>
-                              </DropdownMenuItem>
+                              {permissions.canOpenStudent ? (
+                                <>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem asChild>
+                                    <Link {...attendanceStudentLink(area, r.id)}>
+                                      <UserRound className="h-4 w-4" aria-hidden="true" />
+                                      View student
+                                    </Link>
+                                  </DropdownMenuItem>
+                                </>
+                              ) : null}
                               {r.mark && canClearRow(r) ? (
                                 <DropdownMenuItem
                                   disabled={isBusy}
@@ -770,12 +920,24 @@ export function AttendanceRosterCard({
               </Table>
             </div>
             <div className="mt-3 border-t border-border/60 pt-3">
-              <NumberedPagination
-                page={page}
-                pageSize={ATTENDANCE_PAGE_SIZE}
-                total={total}
-                onPageChange={(p) => setPaging({ key: viewKey, page: p })}
-              />
+              {/* Staff phones (the card list): one row, 40px page buttons. */}
+              {mobileFirst ? (
+                <CompactPagination
+                  className="md:hidden"
+                  page={page}
+                  pageSize={ATTENDANCE_PAGE_SIZE}
+                  total={total}
+                  onPageChange={(p) => setPaging({ key: viewKey, page: p })}
+                />
+              ) : null}
+              <div className={cn(mobileFirst && "max-md:hidden")}>
+                <NumberedPagination
+                  page={page}
+                  pageSize={ATTENDANCE_PAGE_SIZE}
+                  total={total}
+                  onPageChange={(p) => setPaging({ key: viewKey, page: p })}
+                />
+              </div>
             </div>
           </>
         )}

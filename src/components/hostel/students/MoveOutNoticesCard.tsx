@@ -33,52 +33,66 @@ function NoticeRow({
   today,
   area,
   canMoveOut,
+  canOpenDetail,
 }: {
   n: MoveOutNoticeRow;
   today: string;
   area: StudentsArea;
   canMoveOut: boolean;
+  canOpenDetail: boolean;
 }) {
   const isOverdue = !!n.requestedDate && n.requestedDate.slice(0, 10) < today;
   const place = n.room ? `${n.room}${n.bed ? ` / ${n.bed}` : ""}` : "No bed";
   const moveOutLink = canMoveOut ? studentMoveOutLink(area, n.studentId) : null;
-  return (
-    <li>
-      <Link
-        // Without move-out access (or a move-out page in this area) the row opens the profile.
-        {...(moveOutLink ?? studentDetailLink(area, n.studentId))}
-        className="group flex items-center gap-3 rounded-lg py-2.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+  // Without move-out access (or a move-out page in this area) the row opens the profile, and
+  // where the caller can't open profiles either it is plain text.
+  const rowLink = moveOutLink ?? (canOpenDetail ? studentDetailLink(area, n.studentId) : null);
+  const rowContent = (
+    <>
+      <StudentAvatar id={n.studentId} name={n.name} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium text-foreground group-hover:text-primary">
+          {n.name} <span className="font-normal text-muted-foreground">({n.admission_number})</span>
+        </span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {place}
+          {n.status === "MOVE_OUT_INSPECTION" ? " · Inspection" : ""}
+        </span>
+      </span>
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs",
+          isOverdue ? "font-medium text-destructive" : "text-muted-foreground",
+        )}
       >
-        <StudentAvatar id={n.studentId} name={n.name} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium text-foreground group-hover:text-primary">
-            {n.name}{" "}
-            <span className="font-normal text-muted-foreground">({n.admission_number})</span>
-          </span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {place}
-            {n.status === "MOVE_OUT_INSPECTION" ? " · Inspection" : ""}
-          </span>
-        </span>
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs",
-            isOverdue ? "font-medium text-destructive" : "text-muted-foreground",
-          )}
-        >
-          {isOverdue ? (
-            <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          {n.requestedDate ? fmtDate(n.requestedDate) : "Date not set"}
-          {isOverdue ? <span className="sr-only">(overdue)</span> : null}
-        </span>
+        {isOverdue ? (
+          <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />
+        ) : (
+          <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+        )}
+        {n.requestedDate ? fmtDate(n.requestedDate) : "Date not set"}
+        {isOverdue ? <span className="sr-only">(overdue)</span> : null}
+      </span>
+      {rowLink ? (
         <ChevronRight
           className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary"
           aria-hidden="true"
         />
-      </Link>
+      ) : null}
+    </>
+  );
+  return (
+    <li>
+      {rowLink ? (
+        <Link
+          {...rowLink}
+          className="group flex items-center gap-3 rounded-lg py-2.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {rowContent}
+        </Link>
+      ) : (
+        <div className="flex items-center gap-3 py-2.5 text-sm">{rowContent}</div>
+      )}
     </li>
   );
 }
@@ -89,12 +103,15 @@ export function MoveOutNoticesCard({
   propertyId,
   area,
   canMoveOut,
+  canOpenDetail = true,
 }: {
   tenantId: string;
   propertyId: string;
   area: StudentsArea;
   /** Rows open the move-out wizard; otherwise the student's profile. */
   canMoveOut: boolean;
+  /** Without move-out access, rows open the profile only when this is on (default on). */
+  canOpenDetail?: boolean;
 }) {
   const [page, setPage] = useState(0);
   const noticesQ = usePropertyMoveOutNotices(tenantId, propertyId, page);
@@ -133,7 +150,12 @@ export function MoveOutNoticesCard({
         ) : noticesQ.isError ? (
           <div className="py-6 text-center" role="alert">
             <p className="text-sm text-muted-foreground">Couldn’t load move-out notices.</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => noticesQ.refetch()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3 h-10 lg:h-8"
+              onClick={() => noticesQ.refetch()}
+            >
               Try again
             </Button>
           </div>
@@ -154,6 +176,7 @@ export function MoveOutNoticesCard({
                   today={today}
                   area={area}
                   canMoveOut={canMoveOut}
+                  canOpenDetail={canOpenDetail}
                 />
               ))}
             </ul>

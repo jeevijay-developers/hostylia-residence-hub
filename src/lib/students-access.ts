@@ -41,6 +41,12 @@ export interface StudentsPermissions {
    * "documents warden read" (warden_can_read_property); an Accountant can read only RECEIPT documents.
    */
   canViewKyc: boolean;
+  /**
+   * Link to the student's profile page in this area. Admin and Warden: always. Accountant: only
+   * with a student key (accountantCanOpenStudentProfile), the same check the
+   * /accountant/students/$id route makes, so the list never links to a page that refuses them.
+   */
+  canOpenDetail: boolean;
 }
 
 /** Hostel Admin: every Students action (each still re-checked server-side). */
@@ -59,6 +65,7 @@ export const ADMIN_STUDENTS_PERMISSIONS: StudentsPermissions = {
   canViewDues: true,
   canReviewKyc: true,
   canViewKyc: true,
+  canOpenDetail: true,
 };
 
 /**
@@ -84,7 +91,17 @@ export function wardenStudentsPermissions(can: (key: string) => boolean): Studen
     // Not a permission key: any Warden assigned to the property (warden_can_write_scope).
     canReviewKyc: true,
     canViewKyc: true,
+    canOpenDetail: true,
   };
+}
+
+/**
+ * Whether an Accountant may open /accountant/students/$id: that route admits only an Accountant
+ * granted a student key (students_create / students_edit / students_delete). Every link to it in an
+ * Accountant area (students list, move-out notices, attendance roster, complaints) uses this.
+ */
+export function accountantCanOpenStudentProfile(can: (key: string) => boolean): boolean {
+  return can("students_create") || can("students_edit") || can("students_delete");
 }
 
 /**
@@ -106,6 +123,8 @@ export function wardenStudentsPermissions(can: (key: string) => boolean): Studen
  * - Finance: dues, Record payment and one-off charges follow the finance keys (on by default).
  * - KYC: fn_decide_kyc_document admits only HOSTEL_ADMIN / an assigned Warden, and an Accountant
  *   can't read student KYC documents, so the queue is hidden.
+ * - Profile links: only with a student key (accountantCanOpenStudentProfile), matching the
+ *   /accountant/students/$id route guard.
  */
 export function accountantStudentsPermissions(can: (key: string) => boolean): StudentsPermissions {
   return {
@@ -123,6 +142,7 @@ export function accountantStudentsPermissions(can: (key: string) => boolean): St
     canViewDues: can("invoices_view"),
     canReviewKyc: false,
     canViewKyc: false,
+    canOpenDetail: accountantCanOpenStudentProfile(can),
   };
 }
 

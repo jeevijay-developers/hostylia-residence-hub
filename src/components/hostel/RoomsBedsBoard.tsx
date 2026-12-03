@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 
 import { EmptyState } from "@/components/dashboard/EmptyState";
+import { usePageChrome } from "@/components/dashboard/PageChromeContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -121,6 +122,9 @@ export function RoomsBedsBoard({
   canManageBedStatus?: boolean;
 }) {
   const qc = useQueryClient();
+  // Warden: the top bar shows "Rooms & Beds", so the header keeps an sr-only <h1> + actions.
+  const { hideTitle } = usePageChrome();
+  const srHeading = hideTitle ? <h1 className="sr-only">Rooms &amp; Beds</h1> : null;
   const [statusBed, setStatusBed] = useState<BedTile | null>(null);
   const [addBlockOpen, setAddBlockOpen] = useState(false);
   const [addFloorOpen, setAddFloorOpen] = useState(false);
@@ -212,7 +216,8 @@ export function RoomsBedsBoard({
 
   if (propertyQ.isError || treeQ.isError) {
     return (
-      <div className="rounded-2xl border border-border/80 bg-card p-8 text-center">
+      <div className="rounded-2xl border border-border/80 bg-card p-8 text-center" role="alert">
+        {srHeading}
         <p className="text-sm text-foreground">
           We couldn't load this property's blocks and rooms. Please try again.
         </p>
@@ -232,8 +237,9 @@ export function RoomsBedsBoard({
 
   if (propertyQ.isLoading || treeQ.isLoading || !tenantId || !treeQ.data) {
     return (
-      <div className="space-y-5">
-        <Skeleton className="h-12 w-80" />
+      <div className="space-y-5" aria-busy="true" aria-label="Loading rooms and beds">
+        {srHeading}
+        {hideTitle ? null : <Skeleton className="h-12 w-full max-w-80" />}
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
           {Array.from({ length: 5 }).map((_, i) => (
             <Skeleton key={i} className="h-28 rounded-2xl" />
@@ -263,26 +269,50 @@ export function RoomsBedsBoard({
 
   return (
     <div className="w-full space-y-5 sm:space-y-6">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="truncate font-display text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">
-            Structure — {propertyQ.data?.name ?? ""}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Manage blocks, floors, rooms and bed allocation
-          </p>
-        </div>
-        {canCreate ? (
-          <div className="flex shrink-0 flex-wrap gap-2">
-            <Button variant="outline" className="h-10 rounded-xl" onClick={() => setCsvOpen(true)}>
-              <Download className="h-4 w-4" /> Import CSV
-            </Button>
-            <Button className="h-10 rounded-xl" onClick={() => setAddBlockOpen(true)}>
-              <Plus className="h-4 w-4" /> Add Block
-            </Button>
+      {hideTitle ? (
+        <>
+          {srHeading}
+          {canCreate ? (
+            <div className="flex flex-wrap gap-2 sm:justify-end">
+              <Button
+                variant="outline"
+                className="h-10 rounded-xl max-sm:grow"
+                onClick={() => setCsvOpen(true)}
+              >
+                <Download className="h-4 w-4" /> Import CSV
+              </Button>
+              <Button className="h-10 rounded-xl max-sm:grow" onClick={() => setAddBlockOpen(true)}>
+                <Plus className="h-4 w-4" /> Add Block
+              </Button>
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="truncate font-display text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">
+              Structure — {propertyQ.data?.name ?? ""}
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Manage blocks, floors, rooms and bed allocation
+            </p>
           </div>
-        ) : null}
-      </header>
+          {canCreate ? (
+            <div className="flex shrink-0 flex-wrap gap-2">
+              <Button
+                variant="outline"
+                className="h-10 rounded-xl"
+                onClick={() => setCsvOpen(true)}
+              >
+                <Download className="h-4 w-4" /> Import CSV
+              </Button>
+              <Button className="h-10 rounded-xl" onClick={() => setAddBlockOpen(true)}>
+                <Plus className="h-4 w-4" /> Add Block
+              </Button>
+            </div>
+          ) : null}
+        </header>
+      )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
         <StatTile icon={Building2} value={blocks.length} label={plural(blocks.length, "Block")} />
@@ -512,7 +542,7 @@ function BlockSection({
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
           aria-controls={bodyId}
-          className="flex min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-h-10 min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronDown
             className={cn(
@@ -553,7 +583,12 @@ function BlockSection({
 
         <div className="ml-auto flex items-center gap-1.5">
           {canCreate ? (
-            <Button variant="outline" size="sm" className="h-8 rounded-lg" onClick={onAddFloor}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-10 rounded-lg lg:h-8"
+              onClick={onAddFloor}
+            >
               <Plus className="h-3.5 w-3.5" /> Floor
             </Button>
           ) : null}
@@ -563,7 +598,7 @@ function BlockSection({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-8 w-8 rounded-lg"
+                  className="h-10 w-10 rounded-lg lg:h-8 lg:w-8"
                   aria-label={`More actions for ${title}`}
                 >
                   <MoreHorizontal className="h-4 w-4" />
@@ -652,7 +687,7 @@ function FloorSection({
             <Button
               variant="outline"
               size="sm"
-              className="h-8 rounded-lg bg-card"
+              className="h-10 rounded-lg bg-card lg:h-8"
               onClick={onAddRoom}
             >
               <Plus className="h-3.5 w-3.5" /> Room
@@ -661,7 +696,7 @@ function FloorSection({
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 rounded-lg"
+            className="h-10 w-10 rounded-lg lg:h-8 lg:w-8"
             onClick={onToggle}
             aria-expanded={open}
             aria-controls={bodyId}
@@ -825,7 +860,7 @@ function RoomCard({
                 aria-label={`${description}. Manage status`}
                 className={cn(
                   chipClass,
-                  "transition-shadow hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "min-h-10 transition-shadow hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0",
                 )}
               >
                 <meta.Icon className="h-3.5 w-3.5" aria-hidden="true" />

@@ -1,9 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
-import { Camera, CheckCircle2, Loader2, LogIn, LogOut, RotateCcw, XCircle } from "lucide-react";
+import {
+  Camera,
+  CameraOff,
+  CheckCircle2,
+  Loader2,
+  LogIn,
+  LogOut,
+  RotateCcw,
+  XCircle,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 
 type ScanState =
@@ -15,9 +24,13 @@ type ScanState =
   | "invalid"
   | "expired"
   | "already-used"
-  | "denied";
+  | "denied"
+  | "camera-error";
 
+/** Server / QR outcomes (the camera itself worked). */
 const ERROR_STATES: ScanState[] = ["invalid", "expired", "already-used", "denied"];
+/** States in which the <video> element is mounted. */
+const VIDEO_STATES: ScanState[] = ["requesting-camera", "scanning", "validating"];
 
 /**
  * Classifies scanGatePass's existing thrown messages into a friendly scan
@@ -46,6 +59,83 @@ const STATE_LABEL: Partial<Record<ScanState, string>> = {
   denied: "Access denied",
 };
 
+type CameraErrorKind =
+  "insecure" | "unsupported" | "permission" | "not-found" | "in-use" | "unknown";
+
+const CAMERA_ERROR: Record<CameraErrorKind, { title: string; body: string }> = {
+  insecure: {
+    title: "Camera needs a secure connection",
+    body: "Browsers only allow the camera on HTTPS pages. Open Hostylia over https:// and try again, or enter the pass manually below.",
+  },
+  unsupported: {
+    title: "Camera not available in this browser",
+    body: "This browser can't open the camera. Try Chrome or Safari, or enter the pass manually below.",
+  },
+  permission: {
+    title: "Camera permission is blocked",
+    body: "Allow camera access for this site (tap the lock or settings icon next to the address), then tap Try again.",
+  },
+  "not-found": {
+    title: "No camera found",
+    body: "This device has no camera we can use. Enter the pass manually below.",
+  },
+  "in-use": {
+    title: "Camera is busy",
+    body: "Another app or tab is using the camera. Close it, then tap Try again.",
+  },
+  unknown: {
+    title: "Couldn't start the camera",
+    body: "Something stopped the camera from starting. Tap Try again, or enter the pass manually below.",
+  },
+};
+
+function errorName(e: unknown): string {
+  if (typeof e === "object" && e !== null && "name" in e && typeof e.name === "string") {
+    return e.name;
+  }
+  return "";
+}
+
+function classifyCameraError(e: unknown): CameraErrorKind {
+  switch (errorName(e)) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+      return "permission";
+    case "SecurityError":
+      return "insecure";
+    case "NotFoundError":
+    case "DevicesNotFoundError":
+    case "OverconstrainedError":
+      return "not-found";
+    case "NotReadableError":
+    case "TrackStartError":
+    case "AbortError":
+      return "in-use";
+    default:
+      return "unknown";
+  }
+}
+
+/** Rear camera when there is one; any camera otherwise (laptops, desktop webcams). */
+async function openCamera(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+    });
+  } catch (e) {
+    if (errorName(e) !== "OverconstrainedError") throw e;
+    return navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+  }
+}
+
+/** jsQR is CPU-bound: decode a downscaled frame so phones stay smooth. */
+const MAX_DECODE_WIDTH = 640;
+
 export function CameraQrScanner({
   direction,
   onDirectionChange,
@@ -61,31 +151,95 @@ export function CameraQrScanner({
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
   const scanningRef = useRef(false);
+  const mountedRef = useRef(false);
+  /** Bumped by every start/stop so a slow getUserMedia can't revive a cancelled scan. */
+  const attemptRef = useRef(0);
+  // Latest props for the rAF loop, which outlives any single render.
+  const directionRef = useRef(direction);
+  const onDetectedRef = useRef(onDetected);
+  directionRef.current = direction;
+  onDetectedRef.current = onDetected;
+
   const [state, setState] = useState<ScanState>("idle");
   const [message, setMessage] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<CameraErrorKind | null>(null);
+  /** Autoplay was refused (e.g. iOS Low Power Mode): the preview needs one tap. */
+  const [needsTap, setNeedsTap] = useState(false);
 
-  function stop() {
+  const releaseCamera = useCallback(() => {
     scanningRef.current = false;
     if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
-  }
+    if (videoRef.current) videoRef.current.srcObject = null;
+  }, []);
 
-  useEffect(() => stop, []);
+  const handleDecoded = useCallback(
+    async (raw: string) => {
+      scanningRef.current = false;
+      setState("validating");
+      let payload: { id?: unknown; t?: unknown };
+      try {
+        payload = JSON.parse(raw) as { id?: unknown; t?: unknown };
+      } catch {
+        payload = {};
+      }
+      if (
+        typeof payload !== "object" ||
+        payload === null ||
+        typeof payload.id !== "string" ||
+        typeof payload.t !== "string" ||
+        !payload.id ||
+        !payload.t
+      ) {
+        setState("invalid");
+        setMessage("This QR code isn't a Hostylia gate pass.");
+        releaseCamera();
+        return;
+      }
+      // Narrowed copies: the checks above don't carry into the async call below.
+      const passId = payload.id;
+      const token = payload.t;
+      const scannedDirection = directionRef.current;
+      try {
+        await onDetectedRef.current({ pass_id: passId, token });
+        if (!mountedRef.current) return;
+        setState("success");
+        setMessage(`Checked ${scannedDirection === "OUT" ? "out" : "in"} successfully.`);
+      } catch (e) {
+        if (!mountedRef.current) return;
+        const msg = e instanceof Error ? e.message : "Could not validate this pass.";
+        setState(classifyScanError(msg));
+        setMessage(msg);
+      } finally {
+        releaseCamera();
+      }
+    },
+    [releaseCamera],
+  );
 
-  function tick() {
+  const tick = useCallback(() => {
     if (!scanningRef.current) return;
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA) {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext("2d");
+    if (
+      video &&
+      canvas &&
+      video.readyState >= video.HAVE_CURRENT_DATA &&
+      video.videoWidth > 0 &&
+      video.videoHeight > 0
+    ) {
+      const scale = Math.min(1, MAX_DECODE_WIDTH / video.videoWidth);
+      const width = Math.round(video.videoWidth * scale);
+      const height = Math.round(video.videoHeight * scale);
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
       if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const code = jsQR(imageData.data, imageData.width, imageData.height);
+        ctx.drawImage(video, 0, 0, width, height);
+        const imageData = ctx.getImageData(0, 0, width, height);
+        const code = jsQR(imageData.data, width, height, { inversionAttempts: "dontInvert" });
         if (code?.data) {
           void handleDecoded(code.data);
           return;
@@ -93,106 +247,220 @@ export function CameraQrScanner({
       }
     }
     rafRef.current = requestAnimationFrame(tick);
-  }
+  }, [handleDecoded]);
 
-  async function handleDecoded(raw: string) {
-    scanningRef.current = false;
-    setState("validating");
-    let payload: { id?: string; t?: string };
-    try {
-      payload = JSON.parse(raw);
-    } catch {
-      setState("invalid");
-      setMessage("This QR code isn't a Hostylia gate pass.");
-      stop();
-      return;
-    }
-    if (!payload.id || !payload.t) {
-      setState("invalid");
-      setMessage("This QR code isn't a Hostylia gate pass.");
-      stop();
-      return;
-    }
-    try {
-      await onDetected({ pass_id: payload.id, token: payload.t });
-      setState("success");
-      setMessage(`Checked ${direction === "OUT" ? "out" : "in"} successfully.`);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Could not validate this pass.";
-      setState(classifyScanError(msg));
-      setMessage(msg);
-    } finally {
-      stop();
-    }
-  }
+  const beginDecoding = useCallback(() => {
+    setNeedsTap(false);
+    if (scanningRef.current) return;
+    scanningRef.current = true;
+    rafRef.current = requestAnimationFrame(tick);
+  }, [tick]);
+
+  // Mount / unmount: always hand the camera back (tab switch, route change).
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      attemptRef.current += 1;
+      releaseCamera();
+    };
+  }, [releaseCamera]);
+
+  // Leaving the app (screen off, app switch) releases the camera too.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden" || !streamRef.current) return;
+      attemptRef.current += 1;
+      releaseCamera();
+      setNeedsTap(false);
+      // A pass already being checked keeps its own result; a live preview goes back to idle.
+      setState((s) => (s === "requesting-camera" || s === "scanning" ? "idle" : s));
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [releaseCamera]);
+
+  // The stream is attached only once the <video> is in the DOM. (The old version
+  // set srcObject while the element was still unmounted, so the preview stayed black.)
+  useEffect(() => {
+    if (state !== "scanning") return;
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!video || !stream) return;
+    let isCancelled = false;
+    // iOS Safari only plays inline, muted media without a gesture; set the
+    // properties as well as the attributes React renders.
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute("playsinline", "true");
+    if (video.srcObject !== stream) video.srcObject = stream;
+    video
+      .play()
+      .then(() => {
+        if (!isCancelled) beginDecoding();
+      })
+      .catch((e: unknown) => {
+        if (isCancelled) return;
+        if (errorName(e) === "NotAllowedError") {
+          setNeedsTap(true);
+          return;
+        }
+        // AbortError etc.: the element may still start once data arrives.
+        beginDecoding();
+      });
+    return () => {
+      isCancelled = true;
+    };
+  }, [state, beginDecoding]);
 
   async function start() {
-    setState("requesting-camera");
+    const attempt = ++attemptRef.current;
+    releaseCamera();
     setMessage(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-      setState("scanning");
-      scanningRef.current = true;
-      tick();
-    } catch {
-      setState("denied");
-      setMessage("Camera access denied. Use manual entry below instead.");
+    setNeedsTap(false);
+    setCameraError(null);
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      setCameraError("insecure");
+      setState("camera-error");
+      return;
     }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError("unsupported");
+      setState("camera-error");
+      return;
+    }
+    setState("requesting-camera");
+    let stream: MediaStream;
+    try {
+      stream = await openCamera();
+    } catch (e) {
+      if (!mountedRef.current || attempt !== attemptRef.current) return;
+      setCameraError(classifyCameraError(e));
+      setState("camera-error");
+      return;
+    }
+    if (!mountedRef.current || attempt !== attemptRef.current) {
+      // Cancelled (or unmounted) while the permission prompt was open.
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    streamRef.current = stream;
+    setState("scanning");
+  }
+
+  function cancel() {
+    attemptRef.current += 1;
+    releaseCamera();
+    setNeedsTap(false);
+    setState("idle");
+  }
+
+  function playAfterTap() {
+    const video = videoRef.current;
+    if (!video) return;
+    void video
+      .play()
+      .then(beginDecoding)
+      .catch(() => {
+        setNeedsTap(false);
+        setCameraError("unknown");
+        setState("camera-error");
+        releaseCamera();
+      });
   }
 
   const isError = ERROR_STATES.includes(state);
+  const isVideoShown = VIDEO_STATES.includes(state);
+  const isBusy = isVideoShown;
+  const cameraErrorCopy = cameraError ? CAMERA_ERROR[cameraError] : null;
 
   return (
     <div className="space-y-3">
-      <div className="flex gap-2">
+      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Scan direction">
         <Button
           type="button"
-          size="sm"
-          className="flex-1"
+          className="h-10 rounded-xl"
           variant={direction === "OUT" ? "default" : "outline"}
-          disabled={state === "scanning" || state === "validating"}
+          aria-pressed={direction === "OUT"}
+          disabled={isBusy}
           onClick={() => onDirectionChange("OUT")}
         >
-          <LogOut className="h-4 w-4" /> Check OUT
+          <LogOut className="h-4 w-4" aria-hidden="true" /> Check OUT
         </Button>
         <Button
           type="button"
-          size="sm"
-          className="flex-1"
+          className="h-10 rounded-xl"
           variant={direction === "IN" ? "default" : "outline"}
-          disabled={state === "scanning" || state === "validating"}
+          aria-pressed={direction === "IN"}
+          disabled={isBusy}
           onClick={() => onDirectionChange("IN")}
         >
-          <LogIn className="h-4 w-4" /> Check IN
+          <LogIn className="h-4 w-4" aria-hidden="true" /> Check IN
         </Button>
       </div>
 
-      {(state === "idle" || state === "denied") && (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border bg-muted/30 py-8 text-center">
-          <span className="grid h-11 w-11 place-items-center rounded-full bg-primary/10 text-primary">
-            <Camera className="h-5 w-5" aria-hidden="true" />
+      {(state === "idle" || state === "camera-error") && (
+        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 px-4 py-8 text-center">
+          <span
+            className={cn(
+              "grid h-11 w-11 place-items-center rounded-full",
+              state === "camera-error"
+                ? "bg-destructive/10 text-destructive"
+                : "bg-primary/10 text-primary",
+            )}
+          >
+            {state === "camera-error" ? (
+              <CameraOff className="h-5 w-5" aria-hidden="true" />
+            ) : (
+              <Camera className="h-5 w-5" aria-hidden="true" />
+            )}
           </span>
-          <p className="text-xs text-muted-foreground">Camera is off — start it to scan a pass</p>
+          <p className="text-xs text-muted-foreground">
+            {state === "camera-error" ? "Camera is off" : "Camera is off — start it to scan a pass"}
+          </p>
         </div>
       )}
 
-      {(state === "scanning" || state === "validating") && (
-        <div className="relative overflow-hidden rounded-md border border-border bg-black">
-          <video ref={videoRef} className="aspect-video w-full object-cover" muted playsInline />
-          <canvas ref={canvasRef} className="hidden" />
-          {state === "validating" && (
-            <div className="absolute inset-0 flex items-center justify-center bg-background/70">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      {isVideoShown && (
+        <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-border bg-muted sm:aspect-video">
+          <video
+            ref={videoRef}
+            className="absolute inset-0 h-full w-full object-cover"
+            autoPlay
+            muted
+            playsInline
+            aria-label="Camera preview"
+          />
+          <canvas ref={canvasRef} className="hidden" aria-hidden="true" />
+          {state === "scanning" && !needsTap && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 top-1/2 aspect-square h-3/5 -translate-x-1/2 -translate-y-1/2 rounded-2xl border-2 border-background/80"
+            />
+          )}
+          {state === "requesting-camera" && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 px-4 text-center">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
+              <p className="text-sm font-medium text-foreground">Starting camera…</p>
+              <p className="text-xs text-muted-foreground">
+                Allow camera access if your browser asks.
+              </p>
             </div>
           )}
-          {state === "scanning" && (
+          {state === "scanning" && needsTap && (
+            <div className="absolute inset-0 flex items-center justify-center bg-background/80 px-4">
+              <Button type="button" className="h-10 rounded-xl" onClick={playAfterTap}>
+                <Camera className="h-4 w-4" aria-hidden="true" /> Tap to show camera
+              </Button>
+            </div>
+          )}
+          {state === "validating" && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/70">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
+              <p className="text-sm font-medium text-foreground">Checking pass…</p>
+            </div>
+          )}
+          {state === "scanning" && !needsTap && (
             <p className="absolute inset-x-0 bottom-0 bg-background/80 p-1.5 text-center text-xs text-muted-foreground">
               Point the camera at the pass QR code
             </p>
@@ -216,25 +484,38 @@ export function CameraQrScanner({
         </Alert>
       )}
 
+      {state === "camera-error" && cameraErrorCopy && (
+        <Alert variant="destructive">
+          <CameraOff className="h-4 w-4" />
+          <AlertTitle>{cameraErrorCopy.title}</AlertTitle>
+          <AlertDescription>{cameraErrorCopy.body}</AlertDescription>
+        </Alert>
+      )}
+
       <div className="flex gap-2">
-        {(state === "idle" || state === "denied") && (
-          <Button type="button" size="sm" onClick={() => void start()}>
-            <Camera className="h-4 w-4" /> Start Camera
+        {state === "idle" && (
+          <Button type="button" className="h-10 rounded-xl" onClick={() => void start()}>
+            <Camera className="h-4 w-4" aria-hidden="true" /> Start Camera
           </Button>
         )}
-        {state === "requesting-camera" && (
-          <Button type="button" size="sm" disabled>
-            <Loader2 className="h-4 w-4 animate-spin" /> Requesting camera access…
+        {state === "camera-error" && (
+          <Button type="button" className="h-10 rounded-xl" onClick={() => void start()}>
+            <RotateCcw className="h-4 w-4" aria-hidden="true" /> Try again
           </Button>
         )}
-        {(state === "scanning" || state === "validating") && (
-          <Button type="button" size="sm" variant="outline" onClick={stop}>
+        {(state === "requesting-camera" || state === "scanning") && (
+          <Button type="button" variant="outline" className="h-10 rounded-xl" onClick={cancel}>
             Cancel
           </Button>
         )}
-        {(state === "success" || (isError && state !== "denied")) && (
-          <Button type="button" size="sm" variant="outline" onClick={() => void start()}>
-            <RotateCcw className="h-4 w-4" /> Scan Again
+        {(state === "success" || isError) && (
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 rounded-xl"
+            onClick={() => void start()}
+          >
+            <RotateCcw className="h-4 w-4" aria-hidden="true" /> Scan Again
           </Button>
         )}
       </div>

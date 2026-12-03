@@ -131,7 +131,14 @@ function FinanceKpiRow({
     (p.canViewCollections ? 1 : 0) + (p.canViewDues ? 2 : 0) + (p.canViewRefunds ? 1 : 0);
   if (count === 0) return null;
   return (
-    <div className={cn("grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4", KPI_XL_COLS[count])}>
+    <div
+      className={cn(
+        // Two-up from the smallest phones (tiles stack their icon when narrow); a lone tile stays full-width there.
+        "grid gap-3 sm:grid-cols-2 sm:gap-4",
+        count === 1 ? "grid-cols-1" : "grid-cols-2",
+        KPI_XL_COLS[count],
+      )}
+    >
       {p.canViewCollections ? <CollectionsKpi propertyId={propertyId} /> : null}
       {p.canViewDues ? <DuesKpis propertyId={propertyId} /> : null}
       {p.canViewRefunds ? <RefundsKpi propertyId={propertyId} /> : null}

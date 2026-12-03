@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowUpDown,
   Banknote,
   CalendarCheck,
   CircleEllipsis,
@@ -18,6 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { FilterChoiceGroup, FinanceFilterSheet } from "@/components/finance/FinanceFilterSheet";
 import { PaymentStatusPill, ResidentAvatar } from "@/components/finance/FinanceStatusPills";
 import { SortableHead, type SortDir } from "@/components/finance/SortableHead";
 import { PaginationBar } from "@/components/dashboard/PaginationBar";
@@ -116,11 +118,17 @@ export function PaymentHistoryPanel({
   propertyId,
   onlyCapturedToday,
   onClearToday,
+  filtersInSheet = false,
 }: {
   propertyId: string;
   /** Today's successful payments only (the Dashboard's "Today's Collection" tile). */
   onlyCapturedToday?: boolean;
   onClearToday?: () => void;
+  /**
+   * Phones (below md): status, method and sort move into a bottom "Filters" sheet next to the
+   * search box. Desktop is unchanged. Off by default (Admin, Warden).
+   */
+  filtersInSheet?: boolean;
 }) {
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState("ALL");
@@ -211,6 +219,11 @@ export function PaymentHistoryPanel({
   const rows = q.data?.rows ?? [];
   const total = q.data?.total ?? 0;
   const hasFilter = !!search || status !== "ALL" || mode !== "ALL" || !!onlyCapturedToday;
+  const currentSort = `${sortKey}:${sortDir}`;
+  const sheetActiveCount =
+    (status !== "ALL" && !onlyCapturedToday ? 1 : 0) +
+    (mode !== "ALL" ? 1 : 0) +
+    (currentSort === "date:desc" ? 0 : 1);
 
   return (
     <Card className="min-w-0 rounded-2xl border-border/80 shadow-card-ambient">
@@ -221,13 +234,24 @@ export function PaymentHistoryPanel({
           count={q.data ? total : null}
           description="Every payment received for this property"
         />
-        <div className="flex w-full flex-col gap-2 sm:flex-row xl:w-auto">
-          <div className="relative sm:min-w-0 sm:flex-1 xl:w-64 xl:flex-none">
+        <div
+          className={cn(
+            "flex w-full flex-col gap-2 sm:flex-row xl:w-auto",
+            filtersInSheet && "max-md:flex-row",
+          )}
+        >
+          <div
+            className={cn(
+              "relative sm:min-w-0 sm:flex-1 xl:w-64 xl:flex-none",
+              filtersInSheet && "min-w-0 flex-1",
+            )}
+          >
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
             />
             <Input
+              type={filtersInSheet ? "search" : undefined}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search payment # or resident…"
@@ -235,6 +259,69 @@ export function PaymentHistoryPanel({
               className="h-10 rounded-xl pl-9"
             />
           </div>
+          {filtersInSheet ? (
+            <FinanceFilterSheet
+              className="md:hidden"
+              title="Filter payments"
+              description="Narrow the history by status and method, and choose the order."
+              activeCount={sheetActiveCount}
+              resultsLabel="Show payments"
+              onReset={() => {
+                if (!onlyCapturedToday) setStatus("ALL");
+                setMode("ALL");
+                onSort("date", "desc");
+              }}
+            >
+              <FilterChoiceGroup
+                label="Status"
+                // Today-only mode always means successful payments, so show that as the
+                // (locked) choice rather than the hidden status state.
+                value={onlyCapturedToday ? "SUCCESSFUL" : status}
+                disabled={!!onlyCapturedToday}
+                hint={
+                  onlyCapturedToday
+                    ? "Showing today's successful payments only. Show all payments to change the status."
+                    : undefined
+                }
+                options={STATUS_FILTERS.map((f) => ({ value: f.value, label: f.label }))}
+                onChange={(v) => {
+                  setStatus(v);
+                  setPage(0);
+                }}
+              />
+              {onlyCapturedToday && onClearToday ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="-mt-2 h-10 rounded-xl"
+                  onClick={onClearToday}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" /> Show all payments
+                </Button>
+              ) : null}
+              <FilterChoiceGroup
+                label="Payment method"
+                value={mode}
+                options={MODE_FILTERS.map((m) => ({
+                  value: m,
+                  label: m === "ALL" ? "All methods" : (PAYMENT_MODE_META[m]?.label ?? humanize(m)),
+                }))}
+                onChange={(v) => {
+                  setMode(v);
+                  setPage(0);
+                }}
+              />
+              <FilterChoiceGroup
+                label="Sort by"
+                value={MOBILE_SORTS.some((o) => o.value === currentSort) ? currentSort : ""}
+                options={MOBILE_SORTS}
+                onChange={(v) => {
+                  const o = MOBILE_SORTS.find((x) => x.value === v);
+                  if (o) onSort(o.key, o.dir);
+                }}
+              />
+            </FinanceFilterSheet>
+          ) : null}
           <Select
             value={status}
             disabled={!!onlyCapturedToday}
@@ -243,7 +330,10 @@ export function PaymentHistoryPanel({
               setPage(0);
             }}
           >
-            <SelectTrigger className="h-10 rounded-xl sm:w-40" aria-label="Filter by status">
+            <SelectTrigger
+              className={cn("h-10 rounded-xl sm:w-40", filtersInSheet && "max-md:hidden")}
+              aria-label="Filter by status"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -262,7 +352,7 @@ export function PaymentHistoryPanel({
             }}
           >
             <SelectTrigger
-              className="h-10 rounded-xl sm:w-40"
+              className={cn("h-10 rounded-xl sm:w-40", filtersInSheet && "max-md:hidden")}
               aria-label="Filter by payment method"
             >
               <SelectValue />
@@ -292,7 +382,7 @@ export function PaymentHistoryPanel({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-8 rounded-lg"
+                className={cn("h-8 rounded-lg", filtersInSheet && "max-md:h-10 max-md:rounded-xl")}
                 onClick={onClearToday}
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" /> Show all
@@ -332,7 +422,47 @@ export function PaymentHistoryPanel({
           </div>
         ) : (
           <>
-            <div className={cn("overflow-x-auto", q.isFetching && "opacity-70")}>
+            {/* Phones: one card per payment (a nine-column table would only scroll sideways). */}
+            <div className={cn("space-y-3 md:hidden", q.isFetching && "opacity-70")}>
+              {filtersInSheet ? null : (
+                <Select
+                  value={
+                    MOBILE_SORTS.some((o) => o.value === `${sortKey}:${sortDir}`)
+                      ? `${sortKey}:${sortDir}`
+                      : undefined
+                  }
+                  onValueChange={(v) => {
+                    const o = MOBILE_SORTS.find((x) => x.value === v);
+                    if (o) onSort(o.key, o.dir);
+                  }}
+                >
+                  <SelectTrigger className="h-10 rounded-xl" aria-label="Sort payments">
+                    <span className="flex items-center gap-2">
+                      <ArrowUpDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                      <SelectValue placeholder="Sort" />
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MOBILE_SORTS.map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {o.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <ul className="space-y-3">
+                {rows.map((p) => (
+                  <PaymentCard
+                    key={p.id}
+                    p={p}
+                    isDownloading={downloadingId === p.id}
+                    onDownload={() => void download(p.id)}
+                  />
+                ))}
+              </ul>
+            </div>
+            <div className={cn("hidden overflow-x-auto md:block", q.isFetching && "opacity-70")}>
               <Table>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
@@ -397,6 +527,127 @@ export function PaymentHistoryPanel({
   );
 }
 
+const MOBILE_SORTS: ReadonlyArray<{
+  value: string;
+  label: string;
+  key: PaymentSortKey;
+  dir: SortDir;
+}> = [
+  { value: "date:desc", label: "Newest first", key: "date", dir: "desc" },
+  { value: "date:asc", label: "Oldest first", key: "date", dir: "asc" },
+  { value: "amount:desc", label: "Highest amount", key: "amount", dir: "desc" },
+  { value: "amount:asc", label: "Lowest amount", key: "amount", dir: "asc" },
+  { value: "number:asc", label: "Payment number", key: "number", dir: "asc" },
+];
+
+/** What a payment row / card shows besides the raw columns. */
+function paymentDisplay(p: PaymentRow) {
+  const modeMeta = PAYMENT_MODE_META[p.mode] ?? { label: humanize(p.mode), icon: CircleEllipsis };
+  const reference = p.offline_reference || p.provider_payment_ref;
+  const detail = [p.cheque_date ? `Cheque dated ${fullDate(p.cheque_date)}` : null, p.notes]
+    .filter(Boolean)
+    .join(" · ");
+  const hasReceipt = ["CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"].includes(p.status);
+  return { modeMeta, reference, detail, hasReceipt };
+}
+
+function ReceiptButton({
+  p,
+  isDownloading,
+  onDownload,
+  className,
+}: {
+  p: PaymentRow;
+  isDownloading: boolean;
+  onDownload: () => void;
+  className?: string;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      className={cn("h-8 w-8 rounded-lg", className)}
+      disabled={isDownloading}
+      onClick={onDownload}
+      aria-label={`Download receipt for ${p.payment_number}`}
+      title="Download receipt"
+    >
+      {isDownloading ? (
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      ) : (
+        <Download className="h-4 w-4" aria-hidden="true" />
+      )}
+    </Button>
+  );
+}
+
+/** One payment as a card (phones): number, status, resident, method, reference, date and amount. */
+function PaymentCard({
+  p,
+  isDownloading,
+  onDownload,
+}: {
+  p: PaymentRow;
+  isDownloading: boolean;
+  onDownload: () => void;
+}) {
+  const { modeMeta, reference, detail, hasReceipt } = paymentDisplay(p);
+  const ModeIcon = modeMeta.icon;
+  return (
+    <li className="space-y-3 rounded-2xl border border-border/80 bg-card p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="flex flex-wrap items-center gap-1.5 font-mono text-sm font-semibold text-foreground">
+            {p.payment_number}
+            {p.provider === "simulated" ? (
+              <Badge variant="warning" className="gap-1 px-1.5 py-0 text-[10px]">
+                <FlaskConical className="h-3 w-3" aria-hidden="true" /> Test
+              </Badge>
+            ) : null}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {fullDate(p.paid_at ?? p.created_at)}
+            {p.invoices?.invoice_number ? (
+              <>
+                {" · "}
+                <span className="font-mono">{p.invoices.invoice_number}</span>
+              </>
+            ) : null}
+          </p>
+        </div>
+        <PaymentStatusPill status={p.status} className="shrink-0" />
+      </div>
+      <ResidentAvatar id={p.student_id} name={p.students?.full_name ?? "Unknown resident"} />
+      {reference || detail ? (
+        <div className="min-w-0 text-xs">
+          {reference ? <p className="truncate text-foreground">Ref {reference}</p> : null}
+          {detail ? <p className="line-clamp-2 text-muted-foreground">{detail}</p> : null}
+        </div>
+      ) : null}
+      <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-3">
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-sm text-foreground">
+          <ModeIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="truncate">{modeMeta.label}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
+          <span className="font-display text-lg font-semibold tabular-nums text-foreground">
+            {formatInr(p.amount_paise)}
+          </span>
+          {hasReceipt ? (
+            <ReceiptButton
+              p={p}
+              isDownloading={isDownloading}
+              onDownload={onDownload}
+              className="h-10 w-10 rounded-xl"
+            />
+          ) : null}
+        </span>
+      </div>
+    </li>
+  );
+}
+
 function PaymentTableRow({
   p,
   isDownloading,
@@ -406,13 +657,8 @@ function PaymentTableRow({
   isDownloading: boolean;
   onDownload: () => void;
 }) {
-  const modeMeta = PAYMENT_MODE_META[p.mode] ?? { label: humanize(p.mode), icon: CircleEllipsis };
+  const { modeMeta, reference, detail, hasReceipt } = paymentDisplay(p);
   const ModeIcon = modeMeta.icon;
-  const reference = p.offline_reference || p.provider_payment_ref;
-  const detail = [p.cheque_date ? `Cheque dated ${fullDate(p.cheque_date)}` : null, p.notes]
-    .filter(Boolean)
-    .join(" · ");
-  const hasReceipt = ["CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"].includes(p.status);
   return (
     <TableRow>
       <TableCell>
@@ -458,22 +704,7 @@ function PaymentTableRow({
       </TableCell>
       <TableCell className="text-right">
         {hasReceipt ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="h-8 w-8 rounded-lg"
-            disabled={isDownloading}
-            onClick={onDownload}
-            aria-label={`Download receipt for ${p.payment_number}`}
-            title="Download receipt"
-          >
-            {isDownloading ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Download className="h-4 w-4" aria-hidden="true" />
-            )}
-          </Button>
+          <ReceiptButton p={p} isDownloading={isDownloading} onDownload={onDownload} />
         ) : null}
       </TableCell>
     </TableRow>

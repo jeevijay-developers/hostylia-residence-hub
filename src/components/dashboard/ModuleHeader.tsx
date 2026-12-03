@@ -1,11 +1,16 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
+import { usePageChrome } from "./PageChromeContext";
+
 /**
  * Page title row shared by every module page (Finance, Complaints, Notices,
  * Support, Staff, Reports, Settings). Same size and layout as the Attendance and
  * Room Allocation headers: icon tile, 28px display title, one-line subtitle,
  * actions on the right (wrapping under the title on small screens).
+ *
+ * Inside a `PageChromeProvider hideTitle` (Warden) it renders only an sr-only
+ * <h1> plus the actions row — the top bar shows the visible title.
  */
 export function ModulePageHeader({
   icon: Icon,
@@ -18,6 +23,22 @@ export function ModulePageHeader({
   description: string;
   actions?: ReactNode;
 }) {
+  const { hideTitle } = usePageChrome();
+  if (hideTitle) {
+    // The shell's top bar shows the title (Warden): keep one sr-only <h1> for
+    // screen readers and only the actions row. A fragment, so the hidden title
+    // never adds a gap inside the page's space-y stack.
+    return (
+      <>
+        <h1 className="sr-only">{title}</h1>
+        {actions ? (
+          <div className="flex flex-wrap items-center gap-2 empty:hidden sm:gap-3 lg:justify-end">
+            {actions}
+          </div>
+        ) : null}
+      </>
+    );
+  }
   return (
     <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
       <div className="flex min-w-0 items-center gap-3 sm:gap-4">

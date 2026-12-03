@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -35,6 +35,7 @@ import {
   type StatusTarget,
 } from "@/components/hostel/complaints/complaint-display";
 import { ComplaintDetailsSheet } from "@/components/hostel/complaints/ComplaintDetailsSheet";
+import { ComplaintFilterSheet } from "@/components/hostel/complaints/ComplaintFilterSheet";
 import { ComplaintFormDialog } from "@/components/hostel/complaints/ComplaintFormDialog";
 import {
   ComplaintInsightsCard,
@@ -46,7 +47,9 @@ import {
   type BoardActions,
   type ComplaintsView,
 } from "@/components/hostel/complaints/ComplaintsBoardCard";
+import { useStagedComplaintsRefresh } from "@/components/hostel/complaints/use-staged-complaints-refresh";
 import { ModulePageHeader } from "@/components/dashboard/ModuleHeader";
+import { FilterChoiceGroup, type FilterChoice } from "@/components/finance/FinanceFilterSheet";
 import { FinanceKpiTile } from "@/components/hostel/finance/FinanceKpiTile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,6 +70,7 @@ import {
 import { downloadCsv } from "@/lib/csv-export";
 import {
   DEFAULT_COMPLAINT_SORT,
+  SORT_PRESETS,
   STATUS_FILTERS,
   complaintSla,
   complaintStatusFromSearch,
@@ -75,7 +79,6 @@ import {
   useComplaintById,
   useComplaintGroupCounts,
   useComplaintStats,
-  useComplaintsRealtime,
   usePriorityQueue,
   usePropertyBlocks,
   usePropertyWardens,
@@ -111,6 +114,14 @@ const PRIORITY_OPTIONS = [...complaintPriorityEnum.options].reverse();
 const isPriority = (v: string): v is ComplaintPriority =>
   (complaintPriorityEnum.options as readonly string[]).includes(v);
 
+/** The phone filter sheet's "Show" group: the urgent / not-resolved quick views as one choice. */
+type ScopeChoice = "ALL" | "UNRESOLVED" | "URGENT";
+const SCOPE_OPTIONS: FilterChoice<ScopeChoice>[] = [
+  { value: "ALL", label: "Everything" },
+  { value: "UNRESOLVED", label: "Not resolved yet" },
+  { value: "URGENT", label: "Open urgent & high" },
+];
+
 const clip = (s: string, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 type FormState = { mode: "new" } | { mode: "edit"; complaint: PropertyComplaint } | null;
@@ -134,6 +145,17 @@ export interface ComplaintsWorkspaceProps {
   showTitle?: boolean;
   /** Rendered with the header actions, e.g. the Warden's property name. */
   headerExtra?: ReactNode;
+  /**
+   * Optional compact KPI block for phones (Warden and Accountant). When set it replaces the four
+   * KPI tiles below md; from md the tiles render exactly as before.
+   */
+  phoneKpis?: ReactNode;
+  /**
+   * Phone layout opt-in (the Warden): Export on the right of its row, search + one Filter button
+   * whose bottom sheet holds every sort and filter, compact list rows and a pager in the card
+   * header. md+ and every other caller are unchanged.
+   */
+  mobileFirst?: boolean;
 }
 
 /**
@@ -153,6 +175,8 @@ export function ComplaintsWorkspace({
   initialComplaintId,
   showTitle = false,
   headerExtra,
+  phoneKpis,
+  mobileFirst = false,
 }: ComplaintsWorkspaceProps) {
   const qc = useQueryClient();
   const role = useResolvedRole();
@@ -183,12 +207,20 @@ export function ComplaintsWorkspace({
   const [assignOpen, setAssignOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  useComplaintsRealtime(propertyId);
+  // Realtime changes and saves refresh the list first, then the side cards (one at a time).
+  const refreshStaged = useStagedComplaintsRefresh(propertyId);
   const statsQ = useComplaintStats(propertyId);
-  // Side cards wait for the KPI numbers (one request): the list, tiles and chips load first.
-  const sideReady = statsQ.isFetched || statsQ.isError;
+  // Side cards hold their requests (several v_complaints_feed reads) until the KPI numbers and
+  // the main list have loaded, then go one after another: priority queue, then activity. Fired
+  // together with the list they ran past the database's statement timeout.
+  const [listLoaded, setListLoaded] = useState(false);
+  const markListLoaded = useCallback(() => setListLoaded(true), []);
+  const sideReady = (statsQ.isFetched || statsQ.isError) && listLoaded;
   const queueQ = usePriorityQueue(propertyId, sideReady);
-  const activityQ = useComplaintActivity(propertyId, sideReady);
+  const activityQ = useComplaintActivity(
+    propertyId,
+    sideReady && (queueQ.isFetched || queueQ.isError),
+  );
   const categoriesQ = useComplaintCategories(propertyId);
   const blocksQ = usePropertyBlocks(propertyId);
   // The warden list (and its names) comes from an Admin-only server function.
@@ -238,7 +270,7 @@ export function ComplaintsWorkspace({
   const chipCountsQ = useComplaintGroupCounts(filters);
 
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["property-complaints", propertyId] });
+    void refreshStaged();
     qc.invalidateQueries({ queryKey: ["complaints"] });
     qc.invalidateQueries({ queryKey: ["complaints-paged"] });
   };
@@ -368,132 +400,262 @@ export function ComplaintsWorkspace({
   };
   const count = (n: number | undefined) => (n ?? 0).toLocaleString("en-IN");
 
+  const searchField = (className: string) => (
+    <div className={cn("relative", className)}>
+      <Search
+        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <Input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Search complaints…"
+        aria-label="Search complaints by number, title, student or room"
+        className="h-9 rounded-xl pl-9 text-sm max-md:h-10"
+      />
+    </div>
+  );
+
+  // Phone filter sheet (mobileFirst): every sort and filter in one place, same state as the
+  // md+ selects and chips.
+  const scope: ScopeChoice = urgentOnly ? "URGENT" : unresolvedOnly ? "UNRESOLVED" : "ALL";
+  const sortPreset =
+    SORT_PRESETS.find((p) => p.sort.key === sort.key && p.sort.dir === sort.dir)?.value ??
+    "raised-desc";
+  const isDefaultSort =
+    sort.key === DEFAULT_COMPLAINT_SORT.key && sort.dir === DEFAULT_COMPLAINT_SORT.dir;
+  const activeFilterCount = [
+    !isDefaultSort,
+    status !== "ALL",
+    scope !== "ALL",
+    categoryId !== "ALL",
+    blockId !== "ALL",
+    isStaff && priority !== "ALL",
+    isWarden && mineOnly,
+  ].filter(Boolean).length;
+  const clearAllFilters = () => {
+    setSort(DEFAULT_COMPLAINT_SORT);
+    setStatus("ALL");
+    setUrgentOnly(false);
+    setUnresolvedOnly(false);
+    setCategoryId("ALL");
+    setBlockId("ALL");
+    setPriority("ALL");
+    setMineOnly(false);
+  };
+  const phoneToolbar = mobileFirst ? (
+    <div className="flex items-center gap-2 md:hidden">
+      {searchField("min-w-0 flex-1")}
+      <ComplaintFilterSheet
+        className="md:hidden"
+        activeCount={activeFilterCount}
+        onClearAll={clearAllFilters}
+        resultCount={chipCountsQ.data?.[status]}
+      >
+        <FilterChoiceGroup
+          label="Sort by"
+          value={sortPreset}
+          options={SORT_PRESETS.map((p) => ({ value: p.value, label: p.label }))}
+          onChange={(v) => {
+            const next = SORT_PRESETS.find((p) => p.value === v);
+            if (next) setSort(next.sort);
+          }}
+        />
+        <FilterChoiceGroup<StatusFilter>
+          label="Status"
+          value={status}
+          options={STATUS_FILTERS.map((s) => ({
+            value: s,
+            label: s === "ALL" ? "All" : (STATUS_META[s]?.label ?? s),
+            count: chipCountsQ.data?.[s],
+          }))}
+          onChange={setStatus}
+        />
+        <FilterChoiceGroup<ScopeChoice>
+          label="Show"
+          value={scope}
+          options={SCOPE_OPTIONS}
+          onChange={(v) => {
+            setUrgentOnly(v === "URGENT");
+            setUnresolvedOnly(v === "UNRESOLVED");
+          }}
+        />
+        {isStaff ? (
+          <FilterChoiceGroup<ComplaintPriority | "ALL">
+            label="Priority"
+            value={priority}
+            options={[
+              { value: "ALL", label: "All priorities" },
+              ...PRIORITY_OPTIONS.map((p) => ({ value: p, label: PRIORITY_META[p]?.label ?? p })),
+            ]}
+            onChange={setPriority}
+          />
+        ) : null}
+        <FilterChoiceGroup
+          label="Category"
+          value={categoryId}
+          options={[
+            { value: "ALL", label: "All categories" },
+            ...(categoriesQ.data ?? []).map((c) => ({ value: c.id, label: c.name })),
+          ]}
+          onChange={setCategoryId}
+          hint={categoriesQ.isError ? "Couldn't load categories." : undefined}
+        />
+        {blocks.length > 0 ? (
+          <FilterChoiceGroup
+            label="Block"
+            value={blockId}
+            options={[
+              { value: "ALL", label: "All blocks" },
+              ...blocks.map((b) => ({ value: b.id, label: b.name })),
+              { value: "none", label: "No block" },
+            ]}
+            onChange={setBlockId}
+          />
+        ) : null}
+        {isWarden ? (
+          <FilterChoiceGroup<"ALL" | "MINE">
+            label="Assigned to"
+            value={mineOnly ? "MINE" : "ALL"}
+            options={[
+              { value: "ALL", label: "Everyone's" },
+              { value: "MINE", label: "Mine & unassigned" },
+            ]}
+            onChange={(v) => setMineOnly(v === "MINE")}
+          />
+        ) : null}
+      </ComplaintFilterSheet>
+    </div>
+  ) : null;
+
+  const hasHeaderActions =
+    !!headerExtra || permissions.canAssign || permissions.canExport || permissions.canCreate;
+
   // Search and filters, shown inside the complaints card header.
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-2 @[72rem]:flex-nowrap">
-      <div className="relative w-full @[30rem]:w-60 @[72rem]:w-auto @[72rem]:min-w-32 @[72rem]:max-w-56 @[72rem]:flex-1">
-        <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-          aria-hidden="true"
-        />
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search complaints…"
-          aria-label="Search complaints by number, title, student or room"
-          className="h-9 rounded-xl pl-9 text-sm"
-        />
-      </div>
+    <>
+      {phoneToolbar}
       <div
-        className="order-last flex w-full flex-wrap gap-1 rounded-xl border border-border/80 bg-card p-1 @[72rem]:order-none @[72rem]:w-auto @[72rem]:shrink-0 @[72rem]:flex-nowrap"
-        role="radiogroup"
-        aria-label="Filter complaints by status"
+        className={cn(
+          "flex flex-wrap items-center gap-2 @[72rem]:flex-nowrap",
+          mobileFirst && "max-md:hidden",
+        )}
       >
-        {STATUS_FILTERS.map((s) => {
-          const on = status === s;
-          const n = chipCountsQ.data?.[s];
-          return (
-            <button
-              key={s}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => setStatus(s)}
-              className={cn(
-                "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                on
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
-            >
-              {s !== "ALL" ? (
-                <span className={cn("h-2 w-2 rounded-full", CHIP_DOT[s])} aria-hidden="true" />
-              ) : null}
-              {s === "ALL" ? "All" : (STATUS_META[s]?.label ?? s)}
-              {n !== undefined ? (
-                <span className="tabular-nums opacity-70">{n.toLocaleString("en-IN")}</span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-      <Select value={categoryId} onValueChange={setCategoryId}>
-        <SelectTrigger
-          className="h-9 w-auto min-w-24 max-w-40 gap-2 rounded-xl text-sm"
-          aria-label="Category"
+        {searchField(
+          "w-full @[30rem]:w-60 @[72rem]:w-auto @[72rem]:min-w-32 @[72rem]:max-w-56 @[72rem]:flex-1",
+        )}
+        <div
+          className="order-last flex w-full flex-wrap gap-1 rounded-xl border border-border/80 bg-card p-1 max-md:flex-nowrap max-md:overflow-x-auto max-md:[scrollbar-width:none] @[72rem]:order-none @[72rem]:w-auto @[72rem]:shrink-0 @[72rem]:flex-nowrap max-md:[&::-webkit-scrollbar]:hidden"
+          role="radiogroup"
+          aria-label="Filter complaints by status"
         >
-          {/* Short label for "All", like the mockup; otherwise the chosen item's text. */}
-          <SelectValue>{categoryId === "ALL" ? "Category" : undefined}</SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="ALL">All categories</SelectItem>
-          {(categoriesQ.data ?? []).map((c) => (
-            <SelectItem key={c.id} value={c.id}>
-              {c.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {blocks.length > 0 ? (
-        <Select value={blockId} onValueChange={setBlockId}>
+          {STATUS_FILTERS.map((s) => {
+            const on = status === s;
+            const n = chipCountsQ.data?.[s];
+            return (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => setStatus(s)}
+                className={cn(
+                  "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:px-3 max-md:focus-visible:ring-inset",
+                  on
+                    ? "bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                {s !== "ALL" ? (
+                  <span className={cn("h-2 w-2 rounded-full", CHIP_DOT[s])} aria-hidden="true" />
+                ) : null}
+                {s === "ALL" ? "All" : (STATUS_META[s]?.label ?? s)}
+                {n !== undefined ? (
+                  <span className="tabular-nums opacity-70">{n.toLocaleString("en-IN")}</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+        <Select value={categoryId} onValueChange={setCategoryId}>
           <SelectTrigger
-            className="h-9 w-auto min-w-24 max-w-36 gap-2 rounded-xl text-sm"
-            aria-label="Block"
+            className="h-9 w-auto min-w-24 max-md:h-10 max-w-40 gap-2 rounded-xl text-sm"
+            aria-label="Category"
           >
-            <SelectValue>{blockId === "ALL" ? "Block" : undefined}</SelectValue>
+            {/* Short label for "All", like the mockup; otherwise the chosen item's text. */}
+            <SelectValue>{categoryId === "ALL" ? "Category" : undefined}</SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="ALL">All blocks</SelectItem>
-            {blocks.map((b) => (
-              <SelectItem key={b.id} value={b.id}>
-                {b.name}
+            <SelectItem value="ALL">All categories</SelectItem>
+            {(categoriesQ.data ?? []).map((c) => (
+              <SelectItem key={c.id} value={c.id}>
+                {c.name}
               </SelectItem>
             ))}
-            <SelectItem value="none">No block</SelectItem>
           </SelectContent>
         </Select>
-      ) : null}
-      {isStaff ? (
-        <>
-          {/* The Warden's former complaints page filtered by priority and showed their own
-                    queue (unassigned + assigned to them); both stay available here. Complaints are
-                    only ever assigned to Wardens, so an Accountant gets the priority filter only. */}
-          <Select value={priority} onValueChange={(v) => setPriority(isPriority(v) ? v : "ALL")}>
+        {blocks.length > 0 ? (
+          <Select value={blockId} onValueChange={setBlockId}>
             <SelectTrigger
-              className="h-9 w-auto min-w-24 max-w-36 gap-2 rounded-xl text-sm"
-              aria-label="Priority"
+              className="h-9 w-auto min-w-24 max-md:h-10 max-w-36 gap-2 rounded-xl text-sm"
+              aria-label="Block"
             >
-              <SelectValue>{priority === "ALL" ? "Priority" : undefined}</SelectValue>
+              <SelectValue>{blockId === "ALL" ? "Block" : undefined}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="ALL">All priorities</SelectItem>
-              {PRIORITY_OPTIONS.map((p) => (
-                <SelectItem key={p} value={p}>
-                  {PRIORITY_META[p]?.label ?? p}
+              <SelectItem value="ALL">All blocks</SelectItem>
+              {blocks.map((b) => (
+                <SelectItem key={b.id} value={b.id}>
+                  {b.name}
                 </SelectItem>
               ))}
+              <SelectItem value="none">No block</SelectItem>
             </SelectContent>
           </Select>
-          {isWarden ? (
-            <Select
-              value={mineOnly ? "MINE" : "ALL"}
-              onValueChange={(v) => setMineOnly(v === "MINE")}
-            >
+        ) : null}
+        {isStaff ? (
+          <>
+            {/* The Warden's former complaints page filtered by priority and showed their own
+                    queue (unassigned + assigned to them); both stay available here. Complaints are
+                    only ever assigned to Wardens, so an Accountant gets the priority filter only. */}
+            <Select value={priority} onValueChange={(v) => setPriority(isPriority(v) ? v : "ALL")}>
               <SelectTrigger
-                className="h-9 w-auto min-w-24 max-w-48 gap-2 rounded-xl text-sm"
-                aria-label="Assignee"
+                className="h-9 w-auto min-w-24 max-md:h-10 max-w-36 gap-2 rounded-xl text-sm"
+                aria-label="Priority"
               >
-                <SelectValue />
+                <SelectValue>{priority === "ALL" ? "Priority" : undefined}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="ALL">Everyone's</SelectItem>
-                <SelectItem value="MINE">Mine &amp; unassigned</SelectItem>
+                <SelectItem value="ALL">All priorities</SelectItem>
+                {PRIORITY_OPTIONS.map((p) => (
+                  <SelectItem key={p} value={p}>
+                    {PRIORITY_META[p]?.label ?? p}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
-          ) : null}
-        </>
-      ) : null}
-    </div>
+            {isWarden ? (
+              <Select
+                value={mineOnly ? "MINE" : "ALL"}
+                onValueChange={(v) => setMineOnly(v === "MINE")}
+              >
+                <SelectTrigger
+                  className="h-9 w-auto min-w-24 max-md:h-10 max-w-48 gap-2 rounded-xl text-sm"
+                  aria-label="Assignee"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Everyone's</SelectItem>
+                  <SelectItem value="MINE">Mine &amp; unassigned</SelectItem>
+                </SelectContent>
+              </Select>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </>
   );
 
   return (
@@ -508,42 +670,52 @@ export function ComplaintsWorkspace({
               : "Track, assign and resolve residents' complaints"
           }
           actions={
-            <>
-              {headerExtra}
-              {permissions.canAssign ? (
-                <Button
-                  variant="outline"
-                  className="h-10 gap-2 rounded-xl"
-                  onClick={() => setAssignOpen(true)}
-                >
-                  <UserPlus className="h-4 w-4" aria-hidden="true" /> Assign warden
-                </Button>
-              ) : null}
-              {permissions.canExport ? (
-                <Button
-                  variant="outline"
-                  className="h-10 gap-2 rounded-xl"
-                  onClick={exportCsv}
-                  disabled={exporting}
-                  title="Download the complaints matching the current filters as CSV"
-                >
-                  {exporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  Export
-                </Button>
-              ) : null}
-              {permissions.canCreate ? (
-                <Button
-                  className="h-10 gap-2 rounded-xl px-4 font-semibold"
-                  onClick={() => setForm({ mode: "new" })}
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" /> New complaint
-                </Button>
-              ) : null}
-            </>
+            !hasHeaderActions ? undefined : (
+              // mobileFirst phones: the actions sit on the right of their row (md+ unchanged:
+              // `contents` keeps them as direct items of the header's own actions row).
+              <div
+                className={cn(
+                  "contents",
+                  mobileFirst &&
+                    "max-md:ml-auto max-md:flex max-md:flex-wrap max-md:items-center max-md:justify-end max-md:gap-2",
+                )}
+              >
+                {headerExtra}
+                {permissions.canAssign ? (
+                  <Button
+                    variant="outline"
+                    className="h-10 gap-2 rounded-xl"
+                    onClick={() => setAssignOpen(true)}
+                  >
+                    <UserPlus className="h-4 w-4" aria-hidden="true" /> Assign warden
+                  </Button>
+                ) : null}
+                {permissions.canExport ? (
+                  <Button
+                    variant="outline"
+                    className="h-10 gap-2 rounded-xl"
+                    onClick={exportCsv}
+                    disabled={exporting}
+                    title="Download the complaints matching the current filters as CSV"
+                  >
+                    {exporting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    Export
+                  </Button>
+                ) : null}
+                {permissions.canCreate ? (
+                  <Button
+                    className="h-10 gap-2 rounded-xl px-4 font-semibold"
+                    onClick={() => setForm({ mode: "new" })}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" /> New complaint
+                  </Button>
+                ) : null}
+              </div>
+            )
           }
         />
       ) : null}
@@ -551,7 +723,13 @@ export function ComplaintsWorkspace({
       <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_400px]">
         {/* Sized by this column, not the viewport: from 2xl the side column takes 400px of it. */}
         <div className="@container flex min-w-0 flex-col gap-4">
-          <div className="grid grid-cols-1 gap-3 @[30rem]:grid-cols-2 @[30rem]:gap-4 @[56rem]:grid-cols-4">
+          {phoneKpis ? <div className="md:hidden">{phoneKpis}</div> : null}
+          <div
+            className={cn(
+              "grid grid-cols-1 gap-3 @[30rem]:grid-cols-2 @[30rem]:gap-4 @[56rem]:grid-cols-4",
+              phoneKpis && "max-md:hidden",
+            )}
+          >
             <FinanceKpiTile
               {...kpiState}
               icon={TriangleAlert}
@@ -593,6 +771,8 @@ export function ComplaintsWorkspace({
             onClearUnresolved={() => setUnresolvedOnly(false)}
             actions={actions}
             permissions={permissions}
+            onFirstLoad={markListLoaded}
+            mobileFirst={mobileFirst}
           />
         </div>
 

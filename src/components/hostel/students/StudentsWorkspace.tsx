@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { usePageChrome } from "@/components/dashboard/PageChromeContext";
 import { KpiTile } from "@/components/hostel/overview/KpiTile";
 import { KycApprovalsCard } from "@/components/hostel/students/KycApprovalsCard";
 import { MoveOutNoticesCard } from "@/components/hostel/students/MoveOutNoticesCard";
@@ -68,6 +69,7 @@ export function StudentsWorkspace({
   headerExtra,
 }: StudentsWorkspaceProps) {
   const qc = useQueryClient();
+  const { hideTitle } = usePageChrome();
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const countsQ = useStudentCounts(propertyId);
@@ -89,52 +91,73 @@ export function StudentsWorkspace({
     }
   };
 
+  // Under a shell that shows the screen title in its top bar (Warden), the
+  // buttons stretch to share full rows on phones; elsewhere they look as before.
+  const actionClass = cn("h-10 rounded-xl lg:h-9", hideTitle && "max-sm:grow");
+  const actions = (
+    <div className="flex flex-wrap gap-2">
+      <Button
+        variant="outline"
+        className={actionClass}
+        onClick={shareAdmissionLink}
+        disabled={!isPropertyActive}
+        title={
+          isPropertyActive
+            ? "Copy the public admission form link"
+            : "The admission form only works while the property is active"
+        }
+      >
+        <Link2 className="h-4 w-4" aria-hidden="true" /> Share public form
+      </Button>
+      {permissions.canImport ? (
+        <Button variant="outline" className={actionClass} onClick={() => setImportOpen(true)}>
+          <Upload className="h-4 w-4" aria-hidden="true" /> Bulk import
+        </Button>
+      ) : null}
+      {permissions.canCreate ? (
+        <Button className={actionClass} onClick={() => setAddOpen(true)}>
+          <UserPlus className="h-4 w-4" aria-hidden="true" /> Add student
+        </Button>
+      ) : null}
+    </div>
+  );
+
   return (
     <div className="w-full space-y-4 sm:space-y-5">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="min-w-0">
-            <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
-              Students
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              Manage admissions, active students, KYC and move-outs
-            </p>
-          </div>
-          {headerExtra}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            className="h-9 rounded-xl"
-            onClick={shareAdmissionLink}
-            disabled={!isPropertyActive}
-            title={
-              isPropertyActive
-                ? "Copy the public admission form link"
-                : "The admission form only works while the property is active"
-            }
+      {hideTitle ? (
+        // The top bar shows "Students": keep one sr-only <h1> plus the actions row.
+        <>
+          <h1 className="sr-only">Students</h1>
+          <div
+            className={cn(
+              "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between",
+              // Only the actions: keep them right-aligned like the other Warden headers.
+              !headerExtra && "lg:justify-end",
+            )}
           >
-            <Link2 className="h-4 w-4" aria-hidden="true" /> Share public form
-          </Button>
-          {permissions.canImport ? (
-            <Button
-              variant="outline"
-              className="h-9 rounded-xl"
-              onClick={() => setImportOpen(true)}
-            >
-              <Upload className="h-4 w-4" aria-hidden="true" /> Bulk import
-            </Button>
-          ) : null}
-          {permissions.canCreate ? (
-            <Button className="h-9 rounded-xl" onClick={() => setAddOpen(true)}>
-              <UserPlus className="h-4 w-4" aria-hidden="true" /> Add student
-            </Button>
-          ) : null}
+            {headerExtra ? <div className="min-w-0">{headerExtra}</div> : null}
+            {actions}
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="min-w-0">
+              <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
+                Students
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Manage admissions, active students, KYC and move-outs
+              </p>
+            </div>
+            {headerExtra}
+          </div>
+          {actions}
         </div>
-      </div>
+      )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 2xl:grid-cols-5">
+      {/* Phones: one swipeable row of KPIs (the directory filter also shows each count). */}
+      <div className="flex snap-x gap-3 overflow-x-auto pb-1 [scrollbar-width:none] sm:grid sm:grid-cols-2 sm:gap-4 sm:overflow-visible sm:pb-0 lg:grid-cols-3 2xl:grid-cols-5 *:max-sm:w-60 *:max-sm:shrink-0 *:max-sm:snap-start">
         <KpiTile
           icon={Users}
           label="Total students"
@@ -207,6 +230,7 @@ export function StudentsWorkspace({
             propertyId={propertyId}
             area={area}
             canMoveOut={permissions.canMoveOut}
+            canOpenDetail={permissions.canOpenDetail}
           />
         </div>
       </div>

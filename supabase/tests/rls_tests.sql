@@ -1655,4 +1655,62 @@ SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id =
 SELECT pg_temp.assert_eq((SELECT count(*) FROM storage.objects WHERE bucket_id = 'complaint-media' AND name LIKE '11111111-1111-1111-1111-111111111111/%'), 0, 'complaint-media: Tenant B admin cannot see Tenant A media');
 ROLLBACK;
 
+-- =============================================================================
+-- Parent portal access gate (20261206100000_parent_portal_access_enforced.sql)
+-- Parent 01 (profile ..040, guardian d001) is linked to Student 01 with every view
+-- flag on. Turning the link's portal_access_enabled off must hide the child's
+-- students row, complaints, gate events, payments and attendance; with it on
+-- (seed default) the parent reads them as before.
+-- =============================================================================
+CREATE OR REPLACE FUNCTION pg_temp.parent_portal_fixtures() RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO public.gate_events (tenant_id, property_id, block_id, student_id, direction, recorded_by, idempotency_key)
+  VALUES ('11111111-1111-1111-1111-111111111111','11111111-1111-1111-1111-11111111a001','11111111-1111-1111-1111-11111111b001',
+          '11111111-1111-1111-1111-111111110001','OUT','00000000-0000-0000-0000-000000000011','rls-test-parent-portal-ge-1');
+END $$;
+
+-- Portal access ON (seed default): linked parent reads the child as before.
+BEGIN;
+SELECT pg_temp.parent_portal_fixtures();
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000040'); -- Parent 01
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.students WHERE id='11111111-1111-1111-1111-111111110001'), 1, 'portal on: parent reads child students row');
+SELECT pg_temp.assert_ge((SELECT count(*) FROM public.complaints WHERE student_id='11111111-1111-1111-1111-111111110001'), 1, 'portal on: parent reads child complaints');
+SELECT pg_temp.assert_ge((SELECT count(*) FROM public.gate_events WHERE student_id='11111111-1111-1111-1111-111111110001'), 1, 'portal on: parent reads child gate events');
+SELECT pg_temp.assert_ge((SELECT count(*) FROM public.payments WHERE student_id='11111111-1111-1111-1111-111111110001'), 1, 'portal on: parent reads child payments');
+SELECT pg_temp.assert_ge((SELECT count(*) FROM public.attendance WHERE student_id='11111111-1111-1111-1111-111111110001'), 1, 'portal on: parent reads child attendance');
+ROLLBACK;
+
+-- Portal access OFF: link still exists (unlinked_at IS NULL, flags on) but every read is denied.
+BEGIN;
+SELECT pg_temp.parent_portal_fixtures();
+UPDATE public.student_guardians SET portal_access_enabled = false
+ WHERE student_id='11111111-1111-1111-1111-111111110001' AND guardian_id='11111111-1111-1111-1111-11111111d001';
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000040'); -- Parent 01
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.students WHERE id='11111111-1111-1111-1111-111111110001'), 0, 'portal off: parent cannot read child students row');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.complaints WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'portal off: parent cannot read child complaints');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.gate_events WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'portal off: parent cannot read child gate events');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.payments WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'portal off: parent cannot read child payments');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.attendance WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'portal off: parent cannot read child attendance');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'portal off: parent cannot read child invoices');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.gate_passes WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'portal off: parent cannot read child gate passes');
+-- The link row itself stays visible to the parent (student_guardians_select_scoped is unchanged).
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.student_guardians WHERE student_id='11111111-1111-1111-1111-111111110001' AND guardian_id='11111111-1111-1111-1111-11111111d001'), 1, 'portal off: parent still sees own link row');
+ROLLBACK;
+
+-- Account-level portal access OFF (guardians.portal_access_enabled): the link stays on,
+-- but switching the guardian account off must deny the same reads.
+BEGIN;
+SELECT pg_temp.parent_portal_fixtures();
+UPDATE public.guardians SET portal_access_enabled = false
+ WHERE id='11111111-1111-1111-1111-11111111d001';
+SELECT pg_temp.assume('00000000-0000-0000-0000-000000000040'); -- Parent 01
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.students WHERE id='11111111-1111-1111-1111-111111110001'), 0, 'account off: parent cannot read child students row');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.complaints WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'account off: parent cannot read child complaints');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.gate_events WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'account off: parent cannot read child gate events');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.payments WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'account off: parent cannot read child payments');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.attendance WHERE student_id='11111111-1111-1111-1111-111111110001'), 0, 'account off: parent cannot read child attendance');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.fn_parent_linked_children()), 0, 'account off: child list is empty');
+ROLLBACK;
+
 SELECT '=== RLS TESTS COMPLETED ===' AS status;

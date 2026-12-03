@@ -136,3 +136,69 @@ export function NumberedPagination({
     </div>
   );
 }
+
+/**
+ * One-row pager for phone card lists: "1 – 10 of 442" with previous / next
+ * (40px tap targets) around "2 / 45". Same server-side paging as
+ * NumberedPagination.
+ */
+export function CompactPagination({
+  page,
+  pageSize,
+  total,
+  onPageChange,
+  className,
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPageChange: (page: number) => void;
+  className?: string;
+}) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total === 0 ? 0 : page * pageSize + 1;
+  const to = Math.min(total, (page + 1) * pageSize);
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-between gap-2 text-sm text-muted-foreground",
+        className,
+      )}
+    >
+      <p className="min-w-0 truncate tabular-nums">
+        <span className="font-medium text-foreground">
+          {from.toLocaleString("en-IN")} – {to.toLocaleString("en-IN")}
+        </span>{" "}
+        of {total.toLocaleString("en-IN")}
+      </p>
+      {pages > 1 ? (
+        <nav aria-label="Pagination" className="flex shrink-0 items-center gap-1">
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-10 w-10 rounded-xl"
+            disabled={page === 0}
+            onClick={() => onPageChange(page - 1)}
+            aria-label="Previous page"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <span className="min-w-14 text-center text-xs tabular-nums" aria-live="polite">
+            <span className="sr-only">Page </span>
+            {page + 1} / {pages}
+          </span>
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-10 w-10 rounded-xl"
+            disabled={page + 1 >= pages}
+            onClick={() => onPageChange(page + 1)}
+            aria-label="Next page"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+        </nav>
+      ) : null}
+    </div>
+  );
+}

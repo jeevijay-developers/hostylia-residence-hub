@@ -261,7 +261,7 @@ export function RecordPropertyPaymentDialog({
   return (
     <Dialog open={open} onOpenChange={(o) => (!o && isBusy ? undefined : onOpenChange(o))}>
       <DialogContent className="flex max-h-[100dvh] w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:max-h-[90vh] sm:w-[calc(100%-2rem)] sm:max-w-lg sm:rounded-2xl">
-        <DialogHeader className="border-b border-border px-6 pb-4 pt-6">
+        <DialogHeader className="border-b border-border px-4 pb-4 pt-6 text-left sm:px-6">
           <DialogTitle className="flex items-center gap-2">
             <ReceiptIndianRupee aria-hidden="true" className="h-5 w-5 text-primary" />
             Record payment
@@ -272,7 +272,7 @@ export function RecordPropertyPaymentDialog({
         </DialogHeader>
 
         <form noValidate onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
             <StudentField
               id="property-payment-invoice"
               label="Invoice"
@@ -310,7 +310,10 @@ export function RecordPropertyPaymentDialog({
                         />
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                    <PopoverContent
+                      className="w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] p-0"
+                      align="start"
+                    >
                       <Command>
                         <CommandInput placeholder="Search resident or invoice #…" />
                         <CommandList>
@@ -417,7 +420,7 @@ export function RecordPropertyPaymentDialog({
             </StudentField>
           </div>
 
-          <DialogFooter className="gap-2 border-t border-border bg-card px-6 py-4">
+          <DialogFooter className="gap-2 border-t border-border bg-card px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-4">
             <Button
               type="button"
               variant="ghost"

@@ -7,7 +7,11 @@ import {
   NoticeWhen,
   PriorityFlag,
 } from "@/components/hostel/notices/NoticeBadges";
-import { archivedReason } from "@/components/hostel/notices/notice-meta";
+import {
+  NOTICE_DIALOG_MOBILE_FOOTER,
+  NOTICE_DIALOG_MOBILE_SHEET,
+  archivedReason,
+} from "@/components/hostel/notices/notice-meta";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useNowTick } from "@/lib/notice-time";
+import { cn } from "@/lib/utils";
 import { noticePhase, type PropertyNotice } from "@/lib/property-notices";
 
 /**
@@ -36,7 +41,9 @@ export function NoticeViewDialog({
 
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent
+        className={cn("max-h-[92vh] overflow-y-auto sm:max-w-2xl", NOTICE_DIALOG_MOBILE_SHEET)}
+      >
         <DialogHeader>
           <DialogTitle className="break-words pr-6">{notice.title}</DialogTitle>
           <DialogDescription className="sr-only">Notice details</DialogDescription>
@@ -60,7 +67,7 @@ export function NoticeViewDialog({
             Only the notice&apos;s author or a Hostel Admin can change it.
           </p>
         </div>
-        <DialogFooter>
+        <DialogFooter className={NOTICE_DIALOG_MOBILE_FOOTER}>
           <Button variant="ghost" onClick={onClose}>
             Close
           </Button>

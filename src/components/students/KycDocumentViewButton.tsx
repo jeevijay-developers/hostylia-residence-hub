@@ -15,6 +15,8 @@ interface Props {
   documentId: string;
   /** Shown in the modal title, e.g. "AADHAAR". */
   documentType: string;
+  /** Extra classes for the trigger, e.g. a taller touch target on phones. */
+  className?: string;
 }
 
 interface Loaded {
@@ -32,7 +34,7 @@ const SIGNED_URL_SECONDS = 60;
  * property). The bucket stays private; the file is fetched into a blob so the
  * signed URL is never embedded in the page or left in browser history.
  */
-export function KycDocumentViewButton({ documentId, documentType }: Props) {
+export function KycDocumentViewButton({ documentId, documentType, className }: Props) {
   const [open, setOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -98,7 +100,7 @@ export function KycDocumentViewButton({ documentId, documentType }: Props) {
 
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+      <Button size="sm" variant="outline" className={className} onClick={() => setOpen(true)}>
         <Eye className="h-4 w-4" /> View
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>

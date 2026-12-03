@@ -2,9 +2,10 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { Building2, CalendarRange, Layers, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Building2, CalendarRange, Layers, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 
 import { FeePlanForm } from "@/components/finance/FeePlanForm";
+import { FilterChoiceGroup, FinanceFilterSheet } from "@/components/finance/FinanceFilterSheet";
 import { FeePlanStatusPill } from "@/components/finance/FinanceStatusPills";
 import { FinanceCardTitle, FinancePageHeader } from "@/components/hostel/finance/FinancePageHeader";
 import {
@@ -53,6 +54,15 @@ import {
 const STATUS_FILTERS = ["ALL", "ACTIVE", "DRAFT", "INACTIVE", "ARCHIVED"] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
 
+// Phone sort choices (filter sheet only); "newest" keeps the query's own order.
+const SORTS = [
+  { value: "newest", label: "Newest first" },
+  { value: "name", label: "Name A–Z" },
+  { value: "total_desc", label: "Highest total" },
+  { value: "total_asc", label: "Lowest total" },
+] as const;
+type PlanSort = (typeof SORTS)[number]["value"];
+
 interface FeePlanRow {
   id: string;
   property_id: string;
@@ -86,6 +96,10 @@ function activeComponents(p: FeePlanRow) {
   return (p.fee_plan_components ?? [])
     .filter((c) => c.is_active !== false)
     .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
+}
+
+function planTotal(p: FeePlanRow) {
+  return activeComponents(p).reduce((s, c) => s + c.amount_paise, 0);
 }
 
 /** A saved row -> the exact values the Create / Edit form edits. */
@@ -132,10 +146,28 @@ export function FeePlansPanel({
   propertyId,
   canCreate = true,
   canEdit = true,
+  filtersInSheet = false,
+  collapseFormOnPhone = false,
+  title = "Fee Templates",
 }: {
   propertyId: string;
   canCreate?: boolean;
   canEdit?: boolean;
+  /**
+   * Phones (below md): the status filter (plus a sort choice) moves into a bottom "Filters"
+   * sheet next to the search box. Desktop is unchanged. Off by default (Admin, Warden).
+   */
+  filtersInSheet?: boolean;
+  /**
+   * Phones (below md): keep the create form closed until "Create fee template" (or a card's
+   * Edit) opens it, so the saved list comes first. Desktop is unchanged. Off by default.
+   */
+  collapseFormOnPhone?: boolean;
+  /**
+   * The page heading (an sr-only h1 under a hidden-title page chrome). Defaults to "Fee Templates"
+   * (Admin, Warden); pass the name the role's nav and top bar use so all three match.
+   */
+  title?: string;
 }) {
   const qc = useQueryClient();
   const deleteFn = useServerFn(deleteOrDeactivateFeePlan);
@@ -145,6 +177,8 @@ export function FeePlansPanel({
   const [focusKey, setFocusKey] = useState(0);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<StatusFilter>("ALL");
+  const [sort, setSort] = useState<PlanSort>("newest");
+  const [isPhoneFormOpen, setIsPhoneFormOpen] = useState(false);
 
   const q = useQuery({
     queryKey: ["fee_plans", propertyId],
@@ -180,14 +214,32 @@ export function FeePlansPanel({
   const rows = useMemo(() => q.data ?? [], [q.data]);
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return rows.filter(
+    const matching = rows.filter(
       (p) =>
         (status === "ALL" || p.status === status) &&
         (!needle || p.name.toLowerCase().includes(needle) || p.code.toLowerCase().includes(needle)),
     );
-  }, [rows, search, status]);
+    if (sort === "newest") return matching;
+    return [...matching].sort((a, b) =>
+      sort === "name"
+        ? a.name.localeCompare(b.name, "en-IN")
+        : sort === "total_desc"
+          ? planTotal(b) - planTotal(a)
+          : planTotal(a) - planTotal(b),
+    );
+  }, [rows, search, status, sort]);
+  const sheetActiveCount = (status === "ALL" ? 0 : 1) + (sort === "newest" ? 0 : 1);
+  // Phones with collapseFormOnPhone: the form shows only once opened (or while editing).
+  const isFormHiddenOnPhone = collapseFormOnPhone && !editingPlan && !isPhoneFormOpen;
 
   const showForm = editingPlan ? canEdit : canCreate;
+
+  // After a save / cancel the form goes back to its resting state; on phones with
+  // collapseFormOnPhone that is closed, so the saved list comes first again.
+  function closeForm() {
+    setEditingPlan(null);
+    if (collapseFormOnPhone) setIsPhoneFormOpen(false);
+  }
 
   function scrollToForm() {
     requestAnimationFrame(() =>
@@ -201,7 +253,7 @@ export function FeePlansPanel({
     <div className="w-full space-y-4 sm:space-y-5">
       <FinancePageHeader
         icon={Layers}
-        title="Fee Templates"
+        title={title}
         description="Create reusable billing templates for hostel fees and charges."
         actions={
           canCreate ? (
@@ -209,6 +261,7 @@ export function FeePlansPanel({
               className="h-10 gap-2 rounded-xl px-4 font-semibold"
               onClick={() => {
                 setEditingPlan(null);
+                setIsPhoneFormOpen(true);
                 setFocusKey((k) => k + 1);
                 scrollToForm();
               }}
@@ -220,13 +273,28 @@ export function FeePlansPanel({
       />
 
       {showForm ? (
-        <FeePlanForm
-          propertyId={propertyId}
-          plan={editingPlan ?? undefined}
-          focusKey={focusKey}
-          onSaved={() => setEditingPlan(null)}
-          onCancelEdit={() => setEditingPlan(null)}
-        />
+        <div className={cn("space-y-3", isFormHiddenOnPhone && "max-md:hidden")}>
+          {collapseFormOnPhone && !editingPlan ? (
+            <div className="flex justify-end md:hidden">
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-10 gap-2 rounded-xl"
+                onClick={() => setIsPhoneFormOpen(false)}
+              >
+                <X className="h-4 w-4" aria-hidden="true" /> Close form
+              </Button>
+            </div>
+          ) : null}
+          <FeePlanForm
+            propertyId={propertyId}
+            plan={editingPlan ?? undefined}
+            focusKey={focusKey}
+            onSaved={closeForm}
+            onCancelEdit={closeForm}
+            onCreated={collapseFormOnPhone ? () => setIsPhoneFormOpen(false) : undefined}
+          />
+        </div>
       ) : null}
 
       <Card className="rounded-2xl border-border/80 shadow-card-ambient">
@@ -241,13 +309,21 @@ export function FeePlansPanel({
                 : "All fee templates in this property."
             }
           />
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-            <div className="relative sm:w-64">
+          <div
+            className={cn(
+              "flex w-full flex-col gap-2 sm:w-auto sm:flex-row",
+              filtersInSheet && "max-md:flex-row",
+            )}
+          >
+            <div
+              className={cn("relative sm:w-64", filtersInSheet && "max-md:min-w-0 max-md:flex-1")}
+            >
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
               />
               <Input
+                type={filtersInSheet ? "search" : undefined}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search templates…"
@@ -255,11 +331,43 @@ export function FeePlansPanel({
                 className="h-10 rounded-xl pl-9"
               />
             </div>
+            {filtersInSheet ? (
+              <FinanceFilterSheet
+                className="md:hidden"
+                title="Filter fee templates"
+                description="Narrow the list by status and choose the order."
+                activeCount={sheetActiveCount}
+                resultsLabel="Show templates"
+                onReset={() => {
+                  setStatus("ALL");
+                  setSort("newest");
+                }}
+              >
+                <FilterChoiceGroup
+                  label="Status"
+                  value={status}
+                  options={STATUS_FILTERS.map((s) => ({
+                    value: s,
+                    label: s === "ALL" ? "All statuses" : FEE_PLAN_STATUS_LABEL[s],
+                  }))}
+                  onChange={setStatus}
+                />
+                <FilterChoiceGroup
+                  label="Sort by"
+                  value={sort}
+                  options={SORTS}
+                  onChange={setSort}
+                />
+              </FinanceFilterSheet>
+            ) : null}
             <Select
               value={status}
               onValueChange={(v) => setStatus(STATUS_FILTERS.find((s) => s === v) ?? "ALL")}
             >
-              <SelectTrigger className="h-10 rounded-xl sm:w-40" aria-label="Filter by status">
+              <SelectTrigger
+                className={cn("h-10 rounded-xl sm:w-40", filtersInSheet && "max-md:hidden")}
+                aria-label="Filter by status"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -305,48 +413,71 @@ export function FeePlansPanel({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead>Template</TableHead>
-                    <TableHead>Frequency</TableHead>
-                    <TableHead>Due day</TableHead>
-                    <TableHead>Grace</TableHead>
-                    <TableHead>Starts from</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Components</TableHead>
-                    <TableHead className="text-right">Total</TableHead>
-                    {canEdit || canDelete ? (
-                      <TableHead className="w-[1%] text-right">
-                        <span className="sr-only">Actions</span>
-                      </TableHead>
-                    ) : null}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filtered.map((p) => (
-                    <FeePlanTableRow
-                      key={p.id}
-                      plan={p}
-                      hasActions={canEdit || canDelete}
-                      isEditing={editingPlan?.id === p.id}
-                      onEdit={
-                        canEdit
-                          ? () => {
-                              setEditingPlan(toFormInput(p));
-                              scrollToForm();
-                            }
-                          : undefined
-                      }
-                      onDelete={
-                        canDelete ? () => setPendingDelete({ id: p.id, name: p.name }) : undefined
-                      }
-                    />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+            <>
+              {/* Phones: one card per template (an eight-column table would only scroll sideways). */}
+              <ul className="space-y-3 md:hidden">
+                {filtered.map((p) => (
+                  <FeePlanCard
+                    key={p.id}
+                    plan={p}
+                    isEditing={editingPlan?.id === p.id}
+                    onEdit={
+                      canEdit
+                        ? () => {
+                            setEditingPlan(toFormInput(p));
+                            scrollToForm();
+                          }
+                        : undefined
+                    }
+                    onDelete={
+                      canDelete ? () => setPendingDelete({ id: p.id, name: p.name }) : undefined
+                    }
+                  />
+                ))}
+              </ul>
+              <div className="hidden overflow-x-auto md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead>Template</TableHead>
+                      <TableHead>Frequency</TableHead>
+                      <TableHead>Due day</TableHead>
+                      <TableHead>Grace</TableHead>
+                      <TableHead>Starts from</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Components</TableHead>
+                      <TableHead className="text-right">Total</TableHead>
+                      {canEdit || canDelete ? (
+                        <TableHead className="w-[1%] text-right">
+                          <span className="sr-only">Actions</span>
+                        </TableHead>
+                      ) : null}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filtered.map((p) => (
+                      <FeePlanTableRow
+                        key={p.id}
+                        plan={p}
+                        hasActions={canEdit || canDelete}
+                        isEditing={editingPlan?.id === p.id}
+                        onEdit={
+                          canEdit
+                            ? () => {
+                                setEditingPlan(toFormInput(p));
+                                scrollToForm();
+                              }
+                            : undefined
+                        }
+                        onDelete={
+                          canDelete ? () => setPendingDelete({ id: p.id, name: p.name }) : undefined
+                        }
+                      />
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -377,6 +508,107 @@ export function FeePlansPanel({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+/** One saved template as a card (phones): the same attributes as the table row. */
+function FeePlanCard({
+  plan: p,
+  isEditing,
+  onEdit,
+  onDelete,
+}: {
+  plan: FeePlanRow;
+  isEditing: boolean;
+  onEdit?: () => void;
+  onDelete?: () => void;
+}) {
+  const comps = activeComponents(p);
+  const total = comps.reduce((s, c) => s + c.amount_paise, 0);
+  return (
+    <li
+      className={cn(
+        "space-y-3 rounded-2xl border border-border/80 bg-card p-4",
+        isEditing && "border-primary/40 bg-primary/5",
+      )}
+    >
+      <div className="flex items-start gap-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+          <Building2 className="h-5 w-5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-semibold text-foreground" title={p.name}>
+            {p.name}
+          </p>
+          <p className="font-mono text-xs text-muted-foreground">{p.code}</p>
+        </div>
+        <FeePlanStatusPill status={p.status} className="shrink-0" />
+      </div>
+      {comps.length > 0 ? (
+        <ul className="space-y-1 rounded-xl bg-muted/50 p-2.5 text-sm" aria-label="Components">
+          {comps.map((c) => (
+            <li key={c.id} className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 truncate text-muted-foreground">{c.name}</span>
+              <span className="shrink-0 tabular-nums text-foreground">
+                {formatInr(c.amount_paise)}
+              </span>
+            </li>
+          ))}
+          <li className="flex items-baseline justify-between gap-3 border-t border-border/60 pt-1 font-semibold">
+            <span className="text-foreground">Total</span>
+            <span className="tabular-nums text-foreground">{formatInr(total)}</span>
+          </li>
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">No components</p>
+      )}
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+        <div>
+          <dt className="text-muted-foreground">Frequency</dt>
+          <dd className="text-foreground">{billingFrequencyLabel(p.billing_frequency)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Starts from</dt>
+          <dd className="text-foreground">{fullDate(p.effective_from)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Due day</dt>
+          <dd className="tabular-nums text-foreground">{p.due_day}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Grace</dt>
+          <dd className="tabular-nums text-foreground">
+            {p.grace_period_days} day{p.grace_period_days === 1 ? "" : "s"}
+          </dd>
+        </div>
+      </dl>
+      {onEdit || onDelete ? (
+        <div className="flex gap-2 border-t border-border/60 pt-3">
+          {onEdit ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 flex-1 rounded-xl"
+              onClick={onEdit}
+              aria-label={`Edit ${p.name}`}
+            >
+              <Pencil className="h-4 w-4" aria-hidden="true" /> Edit
+            </Button>
+          ) : null}
+          {onDelete ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 flex-1 rounded-xl border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              onClick={onDelete}
+              aria-label={`Delete ${p.name}`}
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" /> Delete
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
   );
 }
 

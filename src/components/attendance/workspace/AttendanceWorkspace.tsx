@@ -14,6 +14,7 @@ import { LeaveReviewPanel } from "@/components/attendance/LeaveReviewPanel";
 import { OverdueOutPassAlerts } from "@/components/attendance/OverdueOutPassAlerts";
 import { ALL_ROOMS } from "@/components/attendance/RoomSelector";
 import { lazyChart } from "@/components/charts/lazy-chart";
+import { AttendanceDaySummaryBar } from "@/components/attendance/workspace/AttendanceDaySummaryBar";
 import { AttendancePageHeader } from "@/components/attendance/workspace/AttendancePageHeader";
 import {
   ALL,
@@ -135,14 +136,25 @@ export function AttendanceWorkspace({
   permissions,
   initialStatus,
   headerExtra,
+  mobileFirst = false,
 }: {
   area: AttendanceArea;
   propertyId: string;
   permissions: AttendancePermissions;
   /** Preselected status filter (e.g. /warden/attendance?status=ABSENT from the daily brief). */
   initialStatus?: TodayStatus;
-  /** Extra header content (the Warden's property name). */
+  /** Optional extra content shown with the header actions. */
   headerExtra?: ReactNode;
+  /**
+   * Phone-first layout (Warden and Accountant staff screens): below lg a day
+   * summary card (counts that double as status filters; it scrolls with the
+   * page, not sticky) sits above the roster, and the roster, leave review and
+   * alerts come before the trend chart; the KPI tiles and today's donut (both
+   * repeat the summary card) are lg+ only, and the header / roster filters use
+   * compact phone rows. From lg the page is exactly the default layout. Admin
+   * leaves this off.
+   */
+  mobileFirst?: boolean;
 }) {
   // "Today" is the property's local date, not UTC (UTC is still yesterday
   // between 00:00 and 05:30 IST). Starts on the IST date (the DB default zone)
@@ -329,8 +341,25 @@ export function AttendanceWorkspace({
     }
   };
 
+  // Below lg, `mobileFirst` reorders sections with flex `order`; from lg every
+  // order resets to 0, i.e. DOM order — the same page as the default layout.
+  const order = (n: string) => (mobileFirst ? n : undefined);
+  const donutCard = (
+    <TodayAttendanceDonutCard
+      summary={todayQ.data}
+      isLoading={todayQ.isLoading}
+      isError={todayQ.isError}
+      onRetry={() => void todayQ.refetch()}
+    />
+  );
+
   return (
-    <div className="w-full space-y-4 pb-10 sm:space-y-5">
+    <div
+      className={cn(
+        "w-full pb-10",
+        mobileFirst ? "flex flex-col gap-4 sm:gap-5" : "space-y-4 sm:space-y-5",
+      )}
+    >
       <AttendancePageHeader
         month={month}
         maxMonth={today.slice(0, 7)}
@@ -341,8 +370,30 @@ export function AttendanceWorkspace({
         extra={headerExtra}
       />
 
-      {/* KPIs — today (property-local) and the last 30 days. */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+      {mobileFirst ? (
+        <AttendanceDaySummaryBar
+          className="lg:hidden"
+          dayLabel={dayLabel}
+          isToday={date === today}
+          students={daySummaryQ.data?.students ?? 0}
+          counts={daySummaryQ.data?.counts}
+          isLoading={daySummaryQ.isLoading}
+          isError={daySummaryQ.isError}
+          onRetry={() => void daySummaryQ.refetch()}
+          activeStatus={filters.status}
+          onStatusChange={(status) => setFilters((f) => ({ ...f, status }))}
+        />
+      ) : null}
+
+      {/* KPIs — today (property-local) and the last 30 days. Under `mobileFirst`
+          they are lg+ only: below lg the day summary card above already shows the
+          day's students and status counts, and the trend chart the recent rate. */}
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4",
+          mobileFirst && "max-lg:hidden",
+        )}
+      >
         <KpiTile
           icon={Users}
           label="Total Students"
@@ -401,7 +452,12 @@ export function AttendanceWorkspace({
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]",
+          order("max-lg:order-6"),
+        )}
+      >
         <AttendanceTrendWindowCard
           range={trendRange}
           onRangeChange={setTrendRange}
@@ -412,12 +468,12 @@ export function AttendanceWorkspace({
           isError={windowQ.isError}
           onRetry={() => void windowQ.refetch()}
         />
-        <TodayAttendanceDonutCard
-          summary={todayQ.data}
-          isLoading={todayQ.isLoading}
-          isError={todayQ.isError}
-          onRetry={() => void todayQ.refetch()}
-        />
+        {mobileFirst ? (
+          // Below lg the day summary card shows the same status split: lg+ only.
+          <div className="max-lg:hidden lg:contents">{donutCard}</div>
+        ) : (
+          donutCard
+        )}
       </div>
 
       {/* Both render nothing when there is nothing to act on. */}
@@ -443,11 +499,12 @@ export function AttendanceWorkspace({
         isStructureError={structureQ.isError}
         onStructureRetry={() => void structureQ.refetch()}
         studentTotal={daySummaryQ.data?.students ?? students}
+        mobileFirst={mobileFirst}
       />
 
       {/* Monthly summary — follows the month picker in the header. */}
       {permissions.canViewReports ? (
-        <section className="border-t border-border/60 pt-6">
+        <section className={cn("border-t border-border/60 pt-6", order("max-lg:order-7"))}>
           <AttendanceReportPanel
             propertyId={propertyId}
             totalStudentsTile

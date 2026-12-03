@@ -1,4 +1,4 @@
-import { studentDetailLink } from "@/lib/students-access";
+import { accountantCanOpenStudentProfile, studentDetailLink } from "@/lib/students-access";
 
 /**
  * Which app section the shared Complaints workspace (src/components/hostel/complaints/*) is
@@ -93,8 +93,9 @@ export function wardenComplaintsPermissions(
  * can_manage_complaints ("complaints warden update", used by setStaffComplaintStatus) — but for an
  * Accountant it is off unless Admin granted it explicitly (has_operational_permission_*: explicit
  * `true` only). Create / edit / assign / reopen override stay Hostel-Admin-only. Student names link
- * to the profile without a key: "students accountant read" lets every Accountant of the tenant read
- * students. Anonymous complaints keep the strict identity view (no room / block).
+ * to the profile only with a student key (accountantCanOpenStudentProfile), the same check the
+ * /accountant/students/$id route makes. Anonymous complaints keep the strict identity view (no
+ * room / block).
  */
 export function accountantComplaintsPermissions(
   can: (key: string) => boolean,
@@ -108,7 +109,7 @@ export function accountantComplaintsPermissions(
     canChangeStatus: canManage,
     canReopenOverride: false,
     canExport: canManage,
-    canViewStudents: true,
+    canViewStudents: accountantCanOpenStudentProfile(can),
     manageBlockId: blockId,
     hideAnonymousLocation: true,
   };

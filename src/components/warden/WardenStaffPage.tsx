@@ -1,23 +1,23 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   Building2,
   CalendarCheck,
   CalendarClock,
+  CircleCheck,
+  Eye,
   UserCog,
   UserRoundCheck,
   Users,
 } from "lucide-react";
 
-import { ModulePageHeader } from "@/components/dashboard/ModuleHeader";
-import { FinanceKpiTile } from "@/components/hostel/finance/FinanceKpiTile";
 import { StaffAttendanceRegister } from "@/components/hostel/staff/StaffAttendanceRegister";
 import { StaffDetailsSheet } from "@/components/hostel/staff/StaffDetailsSheet";
 import { StaffDirectoryCard } from "@/components/hostel/staff/StaffDirectoryCard";
 import { StaffByRoleCard } from "@/components/hostel/staff/StaffSideCards";
-import { Button } from "@/components/ui/button";
+import { IconTile, StatTile, TonePill, softCardClasses } from "@/components/student/ui";
+import { useWardenPropertyRow } from "@/components/warden/brief/useWardenPropertyRow";
+import { WardenErrorState, WardenScreen } from "@/components/warden/ui";
 import { Skeleton } from "@/components/ui/skeleton";
-import { supabase } from "@/integrations/supabase/client";
 import { localDateInTimezone, usePropertyTimezone } from "@/lib/ops";
 import {
   staffKpis,
@@ -28,6 +28,7 @@ import {
 } from "@/lib/property-staff";
 import { useMyStaffProperty } from "@/lib/staff-scope";
 import { useResolvedRole } from "@/lib/user-role";
+import { cn } from "@/lib/utils";
 
 /**
  * /warden/staff — a read-only view of the Warden's own property staff roster: who works there,
@@ -41,100 +42,71 @@ export function WardenStaffPage() {
   const userId = roleQ.data?.userId ?? null;
   const propQ = useMyStaffProperty(userId, undefined, tenantId);
   const propertyId = propQ.data ?? null;
-
-  const propertyRowQ = useQuery({
-    queryKey: ["warden-own-property-row", propertyId, "name"],
-    enabled: !!propertyId,
-    staleTime: 5 * 60_000,
-    queryFn: async () => {
-      if (!propertyId) return null;
-      const { data, error } = await supabase
-        .from("properties")
-        .select("id, name")
-        .eq("id", propertyId)
-        .is("deleted_at", null)
-        .maybeSingle();
-      if (error) throw new Error("We couldn't load your property. Please try again.");
-      return data;
-    },
-  });
-
-  const header = (
-    <ModulePageHeader
-      icon={UserCog}
-      title="Staff"
-      description="Who works at your property — view only. Your Hostel Admin manages the roster."
-      actions={
-        propertyRowQ.data ? (
-          <span className="inline-flex h-9 items-center gap-2 rounded-xl border border-border/80 px-3 text-sm text-muted-foreground">
-            <Building2 className="h-4 w-4" aria-hidden="true" />
-            {propertyRowQ.data.name}
-          </span>
-        ) : null
-      }
-    />
-  );
+  const propertyRowQ = useWardenPropertyRow(propertyId);
 
   const isLoading =
     roleQ.isLoading || (!!userId && propQ.isLoading) || (!!propertyId && propertyRowQ.isLoading);
   if (isLoading) {
     return (
-      <div className="w-full space-y-4 sm:space-y-5" aria-busy="true" aria-label="Loading staff">
-        {header}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-28 rounded-2xl" />
-          ))}
+      <WardenScreen title="Staff">
+        <div aria-busy="true" className="space-y-5">
+          <span className="sr-only">Loading staff</span>
+          <Skeleton className="h-8 w-56 rounded-full" />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-32 rounded-2xl" />
+            ))}
+          </div>
+          <Skeleton className="h-96 rounded-2xl" />
         </div>
-        <Skeleton className="h-96 rounded-2xl" />
-      </div>
+      </WardenScreen>
     );
   }
 
   if (roleQ.isError || propQ.isError || propertyRowQ.isError) {
     return (
-      <div className="w-full space-y-4 sm:space-y-5">
-        {header}
-        <div className="rounded-2xl border border-border/80 bg-card p-8 text-center" role="alert">
-          <p className="text-sm text-foreground">
-            We couldn't load your property. Please try again.
-          </p>
-          <Button
-            variant="outline"
-            className="mt-4"
-            onClick={() => {
-              if (roleQ.isError) void roleQ.refetch();
-              if (propQ.isError) void propQ.refetch();
-              if (propertyRowQ.isError) void propertyRowQ.refetch();
-            }}
-          >
-            Try again
-          </Button>
-        </div>
-      </div>
+      <WardenScreen title="Staff">
+        <WardenErrorState
+          title="We couldn't load your property"
+          onRetry={() => {
+            if (roleQ.isError) void roleQ.refetch();
+            if (propQ.isError) void propQ.refetch();
+            if (propertyRowQ.isError) void propertyRowQ.refetch();
+          }}
+          isRetrying={roleQ.isFetching || propQ.isFetching || propertyRowQ.isFetching}
+        />
+      </WardenScreen>
     );
   }
 
   if (!tenantId || !propertyRowQ.data) {
     return (
-      <div className="w-full space-y-4 sm:space-y-5">
-        {header}
-        <div className="rounded-2xl border border-dashed border-border/80 bg-card p-8 text-center">
-          <Building2 className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden="true" />
-          <p className="mt-3 text-sm text-foreground">
+      <WardenScreen title="Staff">
+        <div
+          className={cn(softCardClasses, "flex flex-col items-center gap-3 px-6 py-10 text-center")}
+        >
+          <IconTile icon={Building2} tone="muted" size="lg" shape="circle" />
+          <p className="max-w-sm text-sm text-muted-foreground">
             No property is assigned to your account yet — contact your Hostel Admin.
           </p>
         </div>
-      </div>
+      </WardenScreen>
     );
   }
 
   return (
-    <div className="w-full space-y-4 sm:space-y-5">
-      {header}
+    <WardenScreen title="Staff">
+      {/* Context instead of a page subtitle: the roster is read-only. (No property chip: a
+          Warden works in one property, so its name would only repeat on every screen.) */}
+      <div className="flex flex-wrap items-center gap-2">
+        <TonePill tone="info" icon={Eye} size="md">
+          View only
+          <span className="sr-only sm:not-sr-only"> · managed by your Hostel Admin</span>
+        </TonePill>
+      </div>
       {/* Remount per property so filters, pages and the open panel never leak across. */}
       <WardenStaffRoster key={propertyRowQ.data.id} propertyId={propertyRowQ.data.id} />
-    </div>
+    </WardenScreen>
   );
 }
 
@@ -171,42 +143,52 @@ function WardenStaffRoster({ propertyId }: { propertyId: string }) {
   const kpi = {
     isLoading: summaryQ.isLoading,
     isError: summaryFailed,
-    onRetry: () => summaryQ.refetch(),
+    onRetry: () => void summaryQ.refetch(),
   };
   const n = (v: number) => v.toLocaleString("en-IN");
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
-        <FinanceKpiTile
-          {...kpi}
-          icon={Users}
-          label="Total staff"
-          value={n(kpis.total)}
-          caption="On your property's roster"
-        />
-        <FinanceKpiTile
-          {...kpi}
-          icon={UserRoundCheck}
-          label="Active"
-          value={n(kpis.active)}
-          caption="Working, not on leave"
-        />
-        <FinanceKpiTile
-          {...kpi}
-          icon={CalendarCheck}
-          label="On duty today"
-          value={n(kpis.onDutyToday)}
-          caption="Marked present today"
-        />
-        <FinanceKpiTile
-          {...kpi}
-          icon={CalendarClock}
-          label="On leave"
-          value={n(kpis.onLeave)}
-          caption="On leave today"
-        />
-      </div>
+      <section aria-label="Staff at a glance">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+          <StatTile
+            {...kpi}
+            icon={Users}
+            tone="primary"
+            label="Total staff"
+            value={n(kpis.total)}
+            caption="On the roster"
+            captionIcon={UserCog}
+          />
+          <StatTile
+            {...kpi}
+            icon={UserRoundCheck}
+            tone="success"
+            label="Active"
+            value={n(kpis.active)}
+            caption="Not on leave"
+            captionIcon={CircleCheck}
+          />
+          <StatTile
+            {...kpi}
+            icon={CalendarCheck}
+            tone="info"
+            label="On duty today"
+            value={n(kpis.onDutyToday)}
+            caption="Marked present"
+            captionIcon={CircleCheck}
+          />
+          <StatTile
+            {...kpi}
+            icon={CalendarClock}
+            tone="warning"
+            label="On leave"
+            value={n(kpis.onLeave)}
+            caption="Today"
+            captionIcon={CalendarClock}
+          />
+        </div>
+      </section>
 
       <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_380px]">
         <StaffDirectoryCard

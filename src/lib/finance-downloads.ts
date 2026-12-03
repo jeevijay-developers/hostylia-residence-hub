@@ -17,13 +17,14 @@ const downloadInvoicePdf = async (id: string) =>
  */
 function useDownloader(run: (id: string) => Promise<void>, fallback: string) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const download = async (id: string) => {
+  /** `errorMessage` overrides the toast text (e.g. a translated string); default is the server message. */
+  const download = async (id: string, errorMessage?: string) => {
     if (downloadingId) return;
     setDownloadingId(id);
     try {
       await run(id);
     } catch (e) {
-      toast.error(getErrorMessage(e, fallback));
+      toast.error(errorMessage ?? getErrorMessage(e, fallback));
     } finally {
       setDownloadingId(null);
     }

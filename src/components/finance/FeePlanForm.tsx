@@ -113,14 +113,18 @@ export function FeePlanForm({
   focusKey,
   onSaved,
   onCancelEdit,
+  onCreated,
 }: {
   propertyId: string;
   /** Present in edit mode — prefills the form and edits this plan in place. */
   plan?: FeePlanFormInput;
   /** Changing it focuses the name field (the header's "Create fee template" button). */
   focusKey?: number;
+  /** Called after an edit is saved. */
   onSaved?: () => void;
   onCancelEdit?: () => void;
+  /** Optional: called after a new template is created (the form has already been cleared). */
+  onCreated?: () => void;
 }) {
   const qc = useQueryClient();
   const submit = useServerFn(upsertFeePlan);
@@ -161,7 +165,10 @@ export function FeePlanForm({
       qc.invalidateQueries({ queryKey: ["fee_plans"] });
       setAmountText({});
       if (isEdit) onSaved?.();
-      else form.reset(blankValues(propertyId));
+      else {
+        form.reset(blankValues(propertyId));
+        onCreated?.();
+      }
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save the fee template"),
   });

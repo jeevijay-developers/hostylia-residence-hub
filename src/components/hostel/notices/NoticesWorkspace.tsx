@@ -114,8 +114,8 @@ export function NoticesWorkspace({
     onSuccess: (r) => {
       toast.success(
         r.archived_as === "CANCELLED"
-          ? "Notice cancelled and archived â€” it won't be sent"
-          : "Notice archived â€” it no longer shows in feeds",
+          ? "Notice cancelled and archived — it won't be sent"
+          : "Notice archived — it no longer shows in feeds",
       );
       refresh();
     },
@@ -144,7 +144,7 @@ export function NoticesWorkspace({
   };
   const openNotice = (n: PropertyNotice) => (access(n).canEdit ? actions.onEdit(n) : setViewing(n));
 
-  // A failed count shows "â€”" with Try again, never a made-up 0.
+  // A failed count shows "—" with Try again, never a made-up 0.
   const kpiState = {
     isLoading: countsQ.isLoading,
     isError: countsQ.isError,
@@ -180,7 +180,7 @@ export function NoticesWorkspace({
         />
       ) : null}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <FinanceKpiTile
           {...kpiState}
           icon={Send}
@@ -284,8 +284,8 @@ export function NoticesWorkspace({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this notice?</AlertDialogTitle>
             <AlertDialogDescription>
-              â€œ{deleting?.title}â€ will be removed from this list and from every resident and
-              parent feed.
+              “{deleting?.title}” will be removed from this list and from every resident and parent
+              feed.
               {deleting && noticePhase(deleting) === "SCHEDULED"
                 ? " It is scheduled, so it will also never be sent."
                 : " Notifications that were already delivered are not recalled."}
@@ -301,7 +301,7 @@ export function NoticesWorkspace({
                 if (deleting) remove.mutate(deleting);
               }}
             >
-              {remove.isPending ? "Deletingâ€¦" : "Delete notice"}
+              {remove.isPending ? "Deleting…" : "Delete notice"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -364,8 +364,8 @@ function RestoreNoticeDialog({
     onSuccess: (r) => {
       toast.success(
         r.restored_to === "PUBLISHED"
-          ? "Notice restored â€” it shows in feeds again"
-          : `Notice restored â€” scheduled for ${formatIstDateTime(publishIso)}`,
+          ? "Notice restored — it shows in feeds again"
+          : `Notice restored — scheduled for ${formatIstDateTime(publishIso)}`,
       );
       onDone();
       onClose();
@@ -429,7 +429,7 @@ function RestoreNoticeDialog({
             onClick={() => restore.mutate()}
             disabled={needsPublishTime || !!error || restore.isPending}
           >
-            {restore.isPending ? "Restoringâ€¦" : "Restore"}
+            {restore.isPending ? "Restoring…" : "Restore"}
           </Button>
         </DialogFooter>
       </DialogContent>

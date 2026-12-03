@@ -95,3 +95,15 @@ export const DEFAULT_NOTICE_LIST_FILTERS: NoticeListFilters = {
   audience: null,
   view: "list",
 };
+
+/**
+ * Below `sm` the notice dialogs (compose / edit / view) dock to the bottom of the screen as a
+ * full-width sheet with a rounded top, so the long form scrolls naturally on a phone. From `sm` up
+ * these classes do nothing — the centred dialog is unchanged.
+ */
+export const NOTICE_DIALOG_MOBILE_SHEET =
+  "max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-auto max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:max-h-[92dvh] max-sm:rounded-b-none max-sm:rounded-t-3xl max-sm:pb-0 max-sm:data-[state=open]:slide-in-from-bottom-8 max-sm:data-[state=closed]:slide-out-to-bottom-8";
+
+/** The matching footer: pinned to the bottom of the sheet while the form scrolls (phones only). */
+export const NOTICE_DIALOG_MOBILE_FOOTER =
+  "max-sm:sticky max-sm:bottom-0 max-sm:-mx-6 max-sm:border-t max-sm:border-border/70 max-sm:bg-card max-sm:px-6 max-sm:py-3";

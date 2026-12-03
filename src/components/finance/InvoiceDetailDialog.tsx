@@ -147,7 +147,7 @@ export function InvoiceDetailDialog({
                 (paymentsQ.data ?? []).map((p) => (
                   <div
                     key={p.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/10 p-2.5 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/10 p-2.5 text-xs"
                   >
                     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                       {p.payment_number} · {humanize(p.mode)}
@@ -158,7 +158,7 @@ export function InvoiceDetailDialog({
                         </Badge>
                       )}
                     </span>
-                    <span className="flex shrink-0 items-center gap-2">
+                    <span className="ml-auto flex shrink-0 items-center gap-2">
                       <PaymentStatusPill status={p.status} />
                       <span className="font-semibold text-foreground">
                         {formatInr(p.amount_paise)}
@@ -167,7 +167,7 @@ export function InvoiceDetailDialog({
                         <Button
                           size="icon"
                           variant="ghost"
-                          className="h-6 w-6"
+                          className="h-10 w-10 sm:h-6 sm:w-6"
                           title="Download receipt (PDF)"
                           aria-label={`Download receipt ${p.payment_number}`}
                           disabled={downloadingId === p.id}
@@ -196,7 +196,7 @@ export function InvoiceDetailDialog({
             <div className="flex flex-col-reverse gap-2 border-t border-border/80 pt-4 sm:flex-row sm:justify-end">
               <Button
                 variant="outline"
-                className="rounded-xl"
+                className="h-11 rounded-xl sm:h-10"
                 disabled={invoicePdf.downloadingId === inv.id}
                 onClick={() => void invoicePdf.download(inv.id)}
               >
@@ -208,7 +208,7 @@ export function InvoiceDetailDialog({
                 Download invoice (PDF)
               </Button>
               {onRecordPayment && isInvoicePayable(inv) ? (
-                <Button className="rounded-xl" onClick={onRecordPayment}>
+                <Button className="h-11 rounded-xl sm:h-10" onClick={onRecordPayment}>
                   <ReceiptIndianRupee className="h-4 w-4" aria-hidden="true" /> Record payment
                 </Button>
               ) : null}

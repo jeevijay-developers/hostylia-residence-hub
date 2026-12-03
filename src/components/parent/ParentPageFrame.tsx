@@ -1,20 +1,20 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { AlertCircle, RotateCw, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useResolvedRole } from "@/lib/user-role";
-import { useLinkedChildren, type ParentChild } from "@/lib/parent";
+
+import { ParentChildSwitcher } from "@/components/parent/ui/ParentChildSwitcher";
+import { ParentNotice, ParentPermissionNotice } from "@/components/parent/ui/ParentNotice";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { useLinkedChildren, type ParentChild } from "@/lib/parent";
+import { useResolvedRole } from "@/lib/user-role";
+import { useParentChildStore } from "@/stores/parent-child-store";
 
 interface Ctx {
   child: ParentChild;
   children: ParentChild[];
   userId: string;
+  /** Selects (and persists, per parent user) a linked child by students.id. */
   setChildId: (id: string) => void;
 }
 const ParentChildContext = createContext<Ctx | null>(null);
@@ -24,87 +24,137 @@ export function useParentChild() {
   return c;
 }
 
+export type ParentPermission = keyof Pick<
+  ParentChild,
+  | "can_view_attendance"
+  | "can_view_complaints"
+  | "can_view_gate_events"
+  | "can_pay_fees"
+  | "can_view_child_profile"
+  | "can_view_finance"
+  | "can_view_notices"
+  | "can_view_room_allocation"
+  | "can_view_documents"
+>;
+
+/**
+ * Selected child shared by every parent screen: persisted per parent user id
+ * (see stores/parent-child-store.ts), validated against the RLS-gated linked
+ * children list, falling back to the primary child, then the first. A stored
+ * id that is no longer linked is ignored and cleared.
+ */
+function useSelectedChild(userId: string | null, list: ParentChild[], isLoaded: boolean) {
+  const storedId = useParentChildStore((s) => (userId ? s.selectedByUser[userId] : undefined));
+  const setSelectedChild = useParentChildStore((s) => s.setSelectedChild);
+  const clearSelectedChild = useParentChildStore((s) => s.clearSelectedChild);
+
+  const stored = storedId ? list.find((c) => c.student_id === storedId) : undefined;
+  const current = stored ?? list.find((c) => c.is_primary) ?? list[0];
+
+  useEffect(() => {
+    if (userId && isLoaded && storedId && !stored) clearSelectedChild(userId);
+  }, [userId, isLoaded, storedId, stored, clearSelectedChild]);
+
+  const setChildId = useCallback(
+    (id: string) => {
+      // Only ever store an id from the linked list.
+      if (userId && list.some((c) => c.student_id === id)) setSelectedChild(userId, id);
+    },
+    [userId, list, setSelectedChild],
+  );
+
+  return { current, setChildId };
+}
+
 /**
  * Common wrapper for parent pages: resolves linked children, renders a
- * switcher when more than one, and provides the selected child + userId via
- * context. Renders `notice` when a required guardian permission flag is off.
+ * compact switcher when more than one is linked, and provides the selected
+ * child + userId via context (`useParentChild`). Renders a friendly
+ * "not enabled" notice instead of `children` when `requirePermission` is off
+ * for the selected child.
  */
 export function ParentPageFrame({
   requirePermission,
+  hideSwitcher = false,
   children,
 }: {
-  requirePermission?: keyof Pick<
-    ParentChild,
-    | "can_view_attendance"
-    | "can_view_complaints"
-    | "can_view_gate_events"
-    | "can_pay_fees"
-    | "can_view_child_profile"
-    | "can_view_finance"
-    | "can_view_notices"
-    | "can_view_room_allocation"
-    | "can_view_documents"
-  >;
+  requirePermission?: ParentPermission;
+  /** Hide the built-in switcher (render `ParentChildSwitcher` yourself, e.g. inside a header). */
+  hideSwitcher?: boolean;
   children: (child: ParentChild) => ReactNode;
 }) {
   const { t } = useTranslation();
   const roleQ = useResolvedRole();
   const userId = roleQ.data?.userId ?? null;
   const childrenQ = useLinkedChildren(userId);
-  const [selected, setSelected] = useState<string | null>(null);
 
-  const list = childrenQ.data ?? [];
-  const current =
-    list.find((c) => c.student_id === selected) ?? list.find((c) => c.is_primary) ?? list[0];
+  const list = useMemo(() => childrenQ.data ?? [], [childrenQ.data]);
+  const { current, setChildId } = useSelectedChild(userId, list, childrenQ.isSuccess);
 
   // Hooks must run unconditionally on every render (including the loading
   // and empty-list renders below) so the hook count/order never changes
   // between a cold render (fresh page load) and a warm one (cached query
   // data) — otherwise React throws on the loading -> loaded transition.
   const ctx = useMemo<Ctx | null>(
-    () =>
-      current && userId
-        ? { child: current, children: list, userId, setChildId: setSelected }
-        : null,
-    [current, list, userId],
+    () => (current && userId ? { child: current, children: list, userId, setChildId } : null),
+    [current, list, userId, setChildId],
   );
 
-  if (roleQ.isLoading || childrenQ.isLoading) return <Skeleton className="h-40 w-full" />;
-
-  if (list.length === 0) {
+  if (roleQ.isLoading || childrenQ.isLoading) {
     return (
-      <p className="rounded-md border border-dashed border-border bg-muted/40 p-4 text-sm text-muted-foreground">
-        {t("parent.noChildren")}
-      </p>
+      <div className="space-y-5" aria-busy="true">
+        <Skeleton className="h-14 w-full rounded-2xl" />
+        <Skeleton className="h-40 w-full rounded-2xl" />
+      </div>
     );
   }
 
-  const permOk = !requirePermission || current[requirePermission];
+  if (childrenQ.isError) {
+    return (
+      <ParentNotice
+        icon={AlertCircle}
+        tone="danger"
+        title={t("parent.frame.loadErrorTitle")}
+        body={t("parent.frame.loadErrorBody")}
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-10"
+            onClick={() => void childrenQ.refetch()}
+          >
+            <RotateCw className="h-4 w-4" aria-hidden="true" />
+            {t("parent.frame.retry")}
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (!ctx) {
+    return (
+      <ParentNotice
+        icon={Users}
+        title={t("parent.frame.noChildrenTitle")}
+        body={t("parent.noChildren")}
+      />
+    );
+  }
+
+  const child = ctx.child;
+  const permOk = !requirePermission || child[requirePermission];
 
   return (
-    <ParentChildContext.Provider value={ctx!}>
-      <div className="space-y-4">
-        {list.length > 1 && (
-          <Select value={current.student_id} onValueChange={(v) => setSelected(v)}>
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder={t("parent.childSwitcher")} />
-            </SelectTrigger>
-            <SelectContent>
-              {list.map((c) => (
-                <SelectItem key={c.student_id} value={c.student_id}>
-                  {c.student_name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-        {permOk ? (
-          children(current)
-        ) : (
-          <p className="rounded-md border border-dashed border-border bg-muted/40 p-4 text-sm text-muted-foreground">
-            —
-          </p>
-        )}
+    <ParentChildContext.Provider value={ctx}>
+      <div className="space-y-5">
+        {!hideSwitcher ? (
+          <ParentChildSwitcher
+            childList={list}
+            selectedId={child.student_id}
+            onSelect={setChildId}
+          />
+        ) : null}
+        {permOk ? children(child) : <ParentPermissionNotice />}
       </div>
     </ParentChildContext.Provider>
   );

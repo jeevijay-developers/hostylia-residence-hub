@@ -4,6 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { History, Loader2, RotateCw, Send } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
+import { FilterChoiceGroup, FinanceFilterSheet } from "@/components/finance/FinanceFilterSheet";
 import { RefundStatusPill, ResidentAvatar } from "@/components/finance/FinanceStatusPills";
 import { FinanceCardTitle } from "@/components/hostel/finance/FinancePageHeader";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { formatInr } from "@/lib/finance";
 import { processRefund, syncRefundStatus } from "@/lib/finance.functions";
 import { fullDate } from "@/lib/property-finance";
-import { getErrorMessage } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 const STATUS_FILTERS = [
   "ALL",
@@ -50,6 +51,16 @@ const STATUS_LABEL: Record<StatusFilter, string> = {
   COMPLETED: "Completed",
   FAILED: "Failed",
 };
+
+// Phone sort choices (filter sheet only). The list is the latest 100, so it sorts client-side;
+// "newest" keeps the query's own order.
+const SORTS = [
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "amount_desc", label: "Highest amount" },
+  { value: "amount_asc", label: "Lowest amount" },
+] as const;
+type RefundSort = (typeof SORTS)[number]["value"];
 
 // Max gateway attempts — mirrors fn_start_refund_processing.
 const MAX_GATEWAY_ATTEMPTS = 5;
@@ -93,9 +104,15 @@ interface RefundQuery extends PromiseLike<{ data: unknown; error: { message: str
 export function RefundHistoryPanel({
   propertyId,
   canProcess = false,
+  filtersInSheet = false,
 }: {
   propertyId: string;
   canProcess?: boolean;
+  /**
+   * Phones (below md): the status filter (plus a sort choice) moves into a bottom "Filters"
+   * sheet. Desktop is unchanged. Off by default (Admin, Warden).
+   */
+  filtersInSheet?: boolean;
 }) {
   const qc = useQueryClient();
   const q = useQuery({
@@ -147,24 +164,65 @@ export function RefundHistoryPanel({
   });
   const busy = processMut.isPending || syncMut.isPending;
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
-  const filtered = (q.data ?? []).filter(
+  const [sort, setSort] = useState<RefundSort>("newest");
+  const matching = (q.data ?? []).filter(
     (r) => statusFilter === "ALL" || r.status === statusFilter,
   );
+  const filtered =
+    sort === "newest"
+      ? matching
+      : [...matching].sort((a, b) =>
+          sort === "oldest"
+            ? a.initiated_at.localeCompare(b.initiated_at)
+            : sort === "amount_desc"
+              ? b.amount_paise - a.amount_paise
+              : a.amount_paise - b.amount_paise,
+        );
+  const sheetActiveCount = (statusFilter === "ALL" ? 0 : 1) + (sort === "newest" ? 0 : 1);
 
   return (
     <Card className="min-w-0 rounded-2xl border-border/80 shadow-card-ambient">
-      <CardHeader className="flex flex-col gap-3 space-y-0 pb-3 sm:flex-row sm:items-center sm:justify-between">
+      <CardHeader
+        className={cn(
+          "flex flex-col gap-3 space-y-0 pb-3 sm:flex-row sm:items-center sm:justify-between",
+          filtersInSheet && "max-md:flex-row max-md:items-center max-md:justify-between",
+        )}
+      >
         <FinanceCardTitle
           icon={History}
           title="Refund history"
           count={q.data ? filtered.length : null}
           description="Latest refund requests and where each one stands"
         />
+        {filtersInSheet ? (
+          <FinanceFilterSheet
+            className="md:hidden"
+            title="Filter refunds"
+            description="Narrow the history by status and choose the order."
+            activeCount={sheetActiveCount}
+            resultsLabel="Show refunds"
+            onReset={() => {
+              setStatusFilter("ALL");
+              setSort("newest");
+            }}
+          >
+            <FilterChoiceGroup
+              label="Status"
+              value={statusFilter}
+              options={STATUS_FILTERS.map((s) => ({ value: s, label: STATUS_LABEL[s] }))}
+              onChange={setStatusFilter}
+            />
+            <FilterChoiceGroup label="Sort by" value={sort} options={SORTS} onChange={setSort} />
+          </FinanceFilterSheet>
+        ) : null}
         <Select
           value={statusFilter}
           onValueChange={(v) => setStatusFilter(STATUS_FILTERS.find((s) => s === v) ?? "ALL")}
         >
-          <SelectTrigger className="h-10 rounded-xl sm:w-48" aria-label="Filter by status">
+          <SelectTrigger
+            className={cn("h-10 rounded-xl sm:w-48", filtersInSheet && "max-md:hidden")}
+            aria-label="Filter by status"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -178,7 +236,7 @@ export function RefundHistoryPanel({
       </CardHeader>
       <CardContent>
         {q.isLoading ? (
-          <div className="space-y-2">
+          <div className="space-y-2" aria-busy="true" aria-label="Loading refund history">
             {Array.from({ length: 4 }).map((_, i) => (
               <Skeleton key={i} className="h-12 w-full rounded-lg" />
             ))}
@@ -207,54 +265,63 @@ export function RefundHistoryPanel({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>Refund</TableHead>
-                  <TableHead>Resident</TableHead>
-                  <TableHead>Reason</TableHead>
-                  <TableHead>Requested</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Amount</TableHead>
-                  {canProcess ? (
-                    <TableHead className="w-[1%] text-right">
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  ) : null}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map((r) => (
-                  <RefundTableRow
-                    key={r.id}
-                    r={r}
-                    canProcess={canProcess}
-                    busy={busy}
-                    processingId={processMut.isPending ? processMut.variables : undefined}
-                    syncingId={syncMut.isPending ? syncMut.variables : undefined}
-                    onProcess={(id) => processMut.mutate(id)}
-                    onSync={(id) => syncMut.mutate(id)}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <>
+            {/* Phones: one card per refund (the table would only scroll sideways). */}
+            <ul className="space-y-3 md:hidden">
+              {filtered.map((r) => (
+                <RefundCard
+                  key={r.id}
+                  r={r}
+                  canProcess={canProcess}
+                  busy={busy}
+                  processingId={processMut.isPending ? processMut.variables : undefined}
+                  syncingId={syncMut.isPending ? syncMut.variables : undefined}
+                  onProcess={(id) => processMut.mutate(id)}
+                  onSync={(id) => syncMut.mutate(id)}
+                />
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Refund</TableHead>
+                    <TableHead>Resident</TableHead>
+                    <TableHead>Reason</TableHead>
+                    <TableHead>Requested</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                    {canProcess ? (
+                      <TableHead className="w-[1%] text-right">
+                        <span className="sr-only">Actions</span>
+                      </TableHead>
+                    ) : null}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((r) => (
+                    <RefundTableRow
+                      key={r.id}
+                      r={r}
+                      canProcess={canProcess}
+                      busy={busy}
+                      processingId={processMut.isPending ? processMut.variables : undefined}
+                      syncingId={syncMut.isPending ? syncMut.variables : undefined}
+                      onProcess={(id) => processMut.mutate(id)}
+                      onSync={(id) => syncMut.mutate(id)}
+                    />
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </>
         )}
       </CardContent>
     </Card>
   );
 }
 
-function RefundTableRow({
-  r,
-  canProcess,
-  busy,
-  processingId,
-  syncingId,
-  onProcess,
-  onSync,
-}: {
+interface RefundRowProps {
   r: RefundRow;
   canProcess: boolean;
   busy: boolean;
@@ -262,10 +329,11 @@ function RefundTableRow({
   syncingId?: string;
   onProcess: (id: string) => void;
   onSync: (id: string) => void;
-}) {
+}
+
+/** Gateway progress / error lines shown under a refund's status. */
+function refundNotes(r: RefundRow) {
   const viaGateway = r.payments?.provider === "razorpay";
-  const attempts = r.attempt_count ?? 0;
-  const canRetry = r.status === "FAILED" && viaGateway && attempts < MAX_GATEWAY_ATTEMPTS;
   const gatewayNote =
     r.status === "PROCESSING" && viaGateway
       ? r.provider_refund_ref
@@ -276,7 +344,119 @@ function RefundTableRow({
         : null;
   const errorNote =
     r.status === "FAILED" || r.status === "PROCESSING" ? (r.failure_reason ?? r.last_error) : null;
+  return { gatewayNote, errorNote };
+}
 
+/** One refund as a card (phones): number, status + gateway notes, resident, reason, dates, amount. */
+function RefundCard(props: RefundRowProps) {
+  const { r, canProcess } = props;
+  const { gatewayNote, errorNote } = refundNotes(r);
+  const showActions = canProcess && r.payments?.provider === "razorpay";
+  return (
+    <li className="space-y-3 rounded-2xl border border-border/80 bg-card p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-mono text-sm font-semibold text-foreground">{r.refund_number}</p>
+          <p className="text-xs text-muted-foreground">
+            Requested {fullDate(r.initiated_at)}
+            {r.approved_at ? ` · Decided ${fullDate(r.approved_at)}` : ""}
+          </p>
+        </div>
+        <span className="shrink-0 font-display text-lg font-semibold tabular-nums text-foreground">
+          {formatInr(r.amount_paise)}
+        </span>
+      </div>
+      <ResidentAvatar id={r.student_id} name={r.students?.full_name ?? "Unknown resident"} />
+      <div className="space-y-1 text-sm">
+        <p className="break-words text-foreground">{r.reason}</p>
+        {r.decision_reason ? (
+          <p className="break-words text-xs text-muted-foreground">Decision: {r.decision_reason}</p>
+        ) : null}
+      </div>
+      <div className="space-y-1 border-t border-border/60 pt-3">
+        <RefundStatusPill status={r.status} />
+        {gatewayNote ? <p className="text-xs text-muted-foreground">{gatewayNote}</p> : null}
+        {errorNote ? <p className="text-xs text-destructive">{errorNote}</p> : null}
+      </div>
+      {showActions ? <RefundActions {...props} size="lg" /> : null}
+    </li>
+  );
+}
+
+/** Process / Check status / Retry for a gateway refund (Accountant / Admin only). */
+function RefundActions({
+  r,
+  busy,
+  processingId,
+  syncingId,
+  onProcess,
+  onSync,
+  size = "sm",
+}: RefundRowProps & { size?: "sm" | "lg" }) {
+  const viaGateway = r.payments?.provider === "razorpay";
+  const attempts = r.attempt_count ?? 0;
+  const canRetry = r.status === "FAILED" && viaGateway && attempts < MAX_GATEWAY_ATTEMPTS;
+  // Table rows keep the compact 32px buttons; cards use 40px tap targets.
+  const btn = size === "lg" ? "h-10 rounded-xl" : "h-8 rounded-lg";
+  if (!viaGateway) return null;
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-1.5",
+        size === "lg" ? "flex-wrap justify-start" : "justify-end",
+      )}
+    >
+      {r.status === "APPROVED" ? (
+        <Button size="sm" className={btn} disabled={busy} onClick={() => onProcess(r.id)}>
+          {processingId === r.id ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          Process
+        </Button>
+      ) : null}
+      {r.status === "PROCESSING" ? (
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            className={btn}
+            disabled={busy}
+            onClick={() => onSync(r.id)}
+          >
+            {syncingId === r.id ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            Check status
+          </Button>
+          {!r.provider_refund_ref ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className={btn}
+              disabled={busy}
+              onClick={() => onProcess(r.id)}
+            >
+              Retry
+            </Button>
+          ) : null}
+        </>
+      ) : null}
+      {canRetry ? (
+        <Button size="sm" className={btn} disabled={busy} onClick={() => onProcess(r.id)}>
+          Retry ({attempts}/{MAX_GATEWAY_ATTEMPTS})
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function RefundTableRow(props: RefundRowProps) {
+  const { r, canProcess } = props;
+  const { gatewayNote, errorNote } = refundNotes(r);
   return (
     <TableRow>
       <TableCell className="whitespace-nowrap font-mono text-xs font-medium text-foreground">
@@ -319,64 +499,7 @@ function RefundTableRow({
       </TableCell>
       {canProcess ? (
         <TableCell>
-          {viaGateway ? (
-            <div className="flex items-center justify-end gap-1.5">
-              {r.status === "APPROVED" ? (
-                <Button
-                  size="sm"
-                  className="h-8 rounded-lg"
-                  disabled={busy}
-                  onClick={() => onProcess(r.id)}
-                >
-                  {processingId === r.id ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  Process
-                </Button>
-              ) : null}
-              {r.status === "PROCESSING" ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8 rounded-lg"
-                    disabled={busy}
-                    onClick={() => onSync(r.id)}
-                  >
-                    {syncingId === r.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    Check status
-                  </Button>
-                  {!r.provider_refund_ref ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 rounded-lg"
-                      disabled={busy}
-                      onClick={() => onProcess(r.id)}
-                    >
-                      Retry
-                    </Button>
-                  ) : null}
-                </>
-              ) : null}
-              {canRetry ? (
-                <Button
-                  size="sm"
-                  className="h-8 rounded-lg"
-                  disabled={busy}
-                  onClick={() => onProcess(r.id)}
-                >
-                  Retry ({attempts}/{MAX_GATEWAY_ATTEMPTS})
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
+          <RefundActions {...props} />
         </TableCell>
       ) : null}
     </TableRow>

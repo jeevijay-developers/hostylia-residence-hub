@@ -1,10 +1,12 @@
+import type { ReactNode } from "react";
 import { useRouterState, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Info, ShieldOff } from "lucide-react";
 
+import { AccountantScreen } from "@/components/accountant/ui/AccountantScreen";
 import { StudentsWorkspace } from "@/components/hostel/students/StudentsWorkspace";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WardenErrorState, WardenScreen } from "@/components/warden/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { STUDENT_FILTERS, type StudentFilter } from "@/lib/property-students";
 import {
@@ -30,6 +32,35 @@ export function WardenStudentsRoute() {
     select: (s) => s.location.pathname.startsWith("/accountant/"),
   });
   return <StaffStudentsWorkspace area={isAccountantView ? "accountant" : "warden"} />;
+}
+
+/**
+ * The staff screen column for both areas (full width — the directory table and its side cards
+ * need it): WardenScreen for the Warden, the identical AccountantScreen for the Accountant.
+ * `title` gives the sr-only <h1> for states that don't render the workspace (which emits its
+ * own under both staff layouts' `PageChromeProvider hideTitle`).
+ */
+function StaffFrame({
+  area,
+  title,
+  children,
+}: {
+  area: "warden" | "accountant";
+  title?: string;
+  children: ReactNode;
+}) {
+  if (area === "accountant") {
+    return (
+      <AccountantScreen width="wide" title={title}>
+        {children}
+      </AccountantScreen>
+    );
+  }
+  return (
+    <WardenScreen width="wide" title={title}>
+      {children}
+    </WardenScreen>
+  );
 }
 
 /** A Warden's or Accountant's students: the shared workspace for their one assigned property. */
@@ -72,47 +103,52 @@ function StaffStudentsWorkspace({ area }: { area: "warden" | "accountant" }) {
 
   if (isLoading) {
     return (
-      <div className="space-y-5" aria-busy="true" aria-label="Loading students">
-        <Skeleton className="h-12 rounded-2xl" />
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Skeleton key={i} className="h-24 rounded-2xl" />
-          ))}
+      <StaffFrame area={area} title="Students">
+        <div className="space-y-5" aria-busy="true" aria-label="Loading students">
+          <Skeleton className="h-12 rounded-2xl" />
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Skeleton
+                key={i}
+                className={i > 1 ? "h-24 rounded-2xl max-sm:hidden" : "h-24 rounded-2xl"}
+              />
+            ))}
+          </div>
+          <Skeleton className="h-96 rounded-2xl" />
         </div>
-        <Skeleton className="h-96 rounded-2xl" />
-      </div>
+      </StaffFrame>
     );
   }
 
   const isError = roleQ.isError || propQ.isError || propertyRowQ.isError;
+  const retry = () => {
+    if (roleQ.isError) void roleQ.refetch();
+    if (propQ.isError) void propQ.refetch();
+    if (propertyRowQ.isError) void propertyRowQ.refetch();
+  };
   if (isError) {
     return (
-      <div className="rounded-2xl border border-border/80 bg-card p-8 text-center" role="alert">
-        <p className="text-sm text-foreground">We couldn't load your property. Please try again.</p>
-        <Button
-          variant="outline"
-          className="mt-4"
-          onClick={() => {
-            if (roleQ.isError) void roleQ.refetch();
-            if (propQ.isError) void propQ.refetch();
-            if (propertyRowQ.isError) void propertyRowQ.refetch();
-          }}
-        >
-          Try again
-        </Button>
-      </div>
+      <StaffFrame area={area} title="Students">
+        <WardenErrorState
+          title="We couldn't load your property"
+          onRetry={retry}
+          isRetrying={roleQ.isFetching || propQ.isFetching || propertyRowQ.isFetching}
+        />
+      </StaffFrame>
     );
   }
 
   const property = propertyRowQ.data ?? null;
   if (!tenantId || !property) {
     return (
-      <div className="rounded-2xl border border-dashed border-border/80 bg-card p-8 text-center">
-        <Building2 className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden="true" />
-        <p className="mt-3 text-sm text-foreground">
-          No property is assigned to your account yet — contact your Hostel Admin.
-        </p>
-      </div>
+      <StaffFrame area={area} title="Students">
+        <div className="rounded-2xl border border-dashed border-border/80 bg-card p-8 text-center">
+          <Building2 className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden="true" />
+          <p className="mt-3 text-sm text-foreground">
+            No property is assigned to your account yet — contact your Hostel Admin.
+          </p>
+        </div>
+      </StaffFrame>
     );
   }
 
@@ -120,12 +156,14 @@ function StaffStudentsWorkspace({ area }: { area: "warden" | "accountant" }) {
   // key: "students accountant read" lets every Accountant of the tenant read its students.
   if (area === "warden" && !can("students_view")) {
     return (
-      <div className="rounded-2xl border border-border/80 bg-card p-8 text-center" role="alert">
-        <ShieldOff className="mx-auto h-6 w-6 text-destructive" aria-hidden="true" />
-        <p className="mt-3 text-sm text-foreground">
-          You don't have permission to view students. Ask your Hostel Admin for access.
-        </p>
-      </div>
+      <StaffFrame area={area} title="Students">
+        <div className="rounded-2xl border border-border/80 bg-card p-8 text-center" role="alert">
+          <ShieldOff className="mx-auto h-6 w-6 text-destructive" aria-hidden="true" />
+          <p className="mt-3 text-sm text-foreground">
+            You don't have permission to view students. Ask your Hostel Admin for access.
+          </p>
+        </div>
+      </StaffFrame>
     );
   }
 
@@ -142,28 +180,26 @@ function StaffStudentsWorkspace({ area }: { area: "warden" | "accountant" }) {
         area === "accountant" ? accountantStudentsPermissions(can) : wardenStudentsPermissions(can)
       }
       initialFilter={initialFilter}
-      headerExtra={
-        <span className="inline-flex h-9 items-center gap-2 rounded-xl border border-border/80 px-3 text-sm text-muted-foreground">
-          <Building2 className="h-4 w-4" aria-hidden="true" />
-          {property.name}
-        </span>
-      }
     />
   );
 
   // An Accountant granted students_create still can't add one student at a time (see
   // accountantStudentsPermissions): say why instead of offering a form the server refuses.
+  // The workspace renders the screen's sr-only <h1>, so the frame takes no title.
   if (area === "accountant" && can("students_create")) {
     return (
-      <div className="w-full space-y-4 sm:space-y-5">
-        <p className="flex items-start gap-2 text-xs text-muted-foreground">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          Adding a single student also saves their guardian, which only Hostel Admins and Wardens
-          can do. Use Bulk import for rows without guardian details, or ask your Hostel Admin.
+      <StaffFrame area={area}>
+        <p className="flex items-start gap-2.5 rounded-2xl border border-info/20 bg-info/5 p-3 text-xs leading-relaxed text-muted-foreground sm:text-sm">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden="true" />
+          <span>
+            Adding a single student also saves their guardian, which only Hostel Admins and Wardens
+            can do. Use Bulk import for rows without guardian details, or ask your Hostel Admin.
+          </span>
         </p>
         {workspace}
-      </div>
+      </StaffFrame>
     );
   }
-  return workspace;
+  // The workspace renders its own sr-only <h1> under the Warden layout.
+  return <StaffFrame area={area}>{workspace}</StaffFrame>;
 }

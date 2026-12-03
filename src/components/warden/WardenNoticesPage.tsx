@@ -1,9 +1,12 @@
+import type { ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Info, ShieldOff } from "lucide-react";
 
+import { AccountantScreen } from "@/components/accountant/ui/AccountantScreen";
 import { NoticesWorkspace } from "@/components/hostel/notices/NoticesWorkspace";
-import { Button } from "@/components/ui/button";
+import { IconTile, softCardClasses } from "@/components/student/ui";
+import { WardenErrorState, WardenScreen } from "@/components/warden/ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import { accountantNoticesPermissions, wardenNoticesPermissions } from "@/lib/notices-access";
@@ -13,6 +16,7 @@ import {
   useWardenPermissions,
 } from "@/lib/staff-scope";
 import { useResolvedRole } from "@/lib/user-role";
+import { cn } from "@/lib/utils";
 
 /**
  * /warden/notices and /accountant/notices (both routes render this): the same notices workspace Admin
@@ -25,6 +29,33 @@ export function WardenNoticesPage() {
     select: (s) => s.location.pathname.startsWith("/accountant/"),
   });
   return <StaffNoticesWorkspace area={isAccountantView ? "accountant" : "warden"} />;
+}
+
+/**
+ * Screen frame: the standard staff screen column for both areas — WardenScreen for the Warden, the
+ * identical AccountantScreen for the Accountant (both top bars show the title; `title` adds the
+ * sr-only <h1> only for states where the workspace's own header isn't rendered).
+ */
+function Frame({
+  area,
+  title,
+  children,
+}: {
+  area: "warden" | "accountant";
+  title?: string;
+  children: ReactNode;
+}) {
+  if (area === "warden") return <WardenScreen title={title}>{children}</WardenScreen>;
+  return <AccountantScreen title={title}>{children}</AccountantScreen>;
+}
+
+function InfoNote({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-2.5 rounded-2xl border border-info/20 bg-info/5 p-3 text-xs leading-relaxed text-muted-foreground sm:text-sm">
+      <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden="true" />
+      <span>{children}</span>
+    </p>
+  );
 }
 
 /** A Warden's or Accountant's notices: the shared workspace for their one assigned property. */
@@ -63,47 +94,48 @@ function StaffNoticesWorkspace({ area }: { area: "warden" | "accountant" }) {
 
   if (isLoading) {
     return (
-      <div className="space-y-5" aria-busy="true" aria-label="Loading notices">
-        <Skeleton className="h-12 rounded-2xl" />
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-24 rounded-2xl" />
-          ))}
+      <Frame area={area} title="Notices">
+        <div className="space-y-5" aria-busy="true" aria-label="Loading notices">
+          <Skeleton className="h-10 w-48 rounded-xl" />
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-24 rounded-2xl" />
+            ))}
+          </div>
+          <Skeleton className="h-96 rounded-2xl" />
         </div>
-        <Skeleton className="h-96 rounded-2xl" />
-      </div>
+      </Frame>
     );
   }
 
   const isError = roleQ.isError || propQ.isError || propertyRowQ.isError;
   if (isError) {
     return (
-      <div className="rounded-2xl border border-border/80 bg-card p-8 text-center" role="alert">
-        <p className="text-sm text-foreground">We couldn't load your property. Please try again.</p>
-        <Button
-          variant="outline"
-          className="mt-4"
-          onClick={() => {
+      <Frame area={area} title="Notices">
+        <WardenErrorState
+          title="We couldn't load your property"
+          onRetry={() => {
             if (roleQ.isError) void roleQ.refetch();
             if (propQ.isError) void propQ.refetch();
             if (propertyRowQ.isError) void propertyRowQ.refetch();
           }}
-        >
-          Try again
-        </Button>
-      </div>
+          isRetrying={roleQ.isFetching || propQ.isFetching || propertyRowQ.isFetching}
+        />
+      </Frame>
     );
   }
 
   const property = propertyRowQ.data ?? null;
   if (!tenantId || !property) {
     return (
-      <div className="rounded-2xl border border-dashed border-border/80 bg-card p-8 text-center">
-        <Building2 className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden="true" />
-        <p className="mt-3 text-sm text-foreground">
-          No property is assigned to your account yet — contact your Hostel Admin.
-        </p>
-      </div>
+      <Frame area={area} title="Notices">
+        <div className={cn(softCardClasses, "flex flex-col items-center gap-3 p-8 text-center")}>
+          <IconTile icon={Building2} tone="muted" shape="circle" />
+          <p className="text-sm text-foreground">
+            No property is assigned to your account yet — contact your Hostel Admin.
+          </p>
+        </div>
+      </Frame>
     );
   }
 
@@ -113,30 +145,34 @@ function StaffNoticesWorkspace({ area }: { area: "warden" | "accountant" }) {
       : wardenNoticesPermissions(can, { blockId });
   if (!permissions.canView) {
     return (
-      <div className="rounded-2xl border border-border/80 bg-card p-8 text-center" role="alert">
-        <ShieldOff className="mx-auto h-6 w-6 text-destructive" aria-hidden="true" />
-        <p className="mt-3 text-sm text-foreground">
-          You don't have permission to manage notices. Ask your Hostel Admin for access.
-        </p>
-      </div>
+      <Frame area={area} title="Notices">
+        <div
+          className={cn(softCardClasses, "flex flex-col items-center gap-3 p-8 text-center")}
+          role="alert"
+        >
+          <IconTile icon={ShieldOff} tone="danger" shape="circle" />
+          <p className="text-sm text-foreground">
+            You don&apos;t have permission to manage notices. Ask your Hostel Admin for access.
+          </p>
+        </div>
+      </Frame>
     );
   }
 
   return (
-    <div className="w-full space-y-4 sm:space-y-5">
+    // No `title`: NoticesWorkspace's header (showTitle) renders the screen's <h1>.
+    <Frame area={area}>
       {!permissions.canCreate ? (
-        <p className="flex items-start gap-2 text-xs text-muted-foreground">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <InfoNote>
           Your assignment is limited to one block, so you can read published notices but not send
           them. Ask your Hostel Admin for a property-wide assignment to send notices.
-        </p>
+        </InfoNote>
       ) : null}
       {area === "accountant" && permissions.canCreate ? (
-        <p className="flex items-start gap-2 text-xs text-muted-foreground">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <InfoNote>
           Your notices are delivered in-app. SMS, WhatsApp and Email can only be sent by Hostel
           Admins and Wardens.
-        </p>
+        </InfoNote>
       ) : null}
       <NoticesWorkspace
         // Remount per property so search, filters, pages and open dialogs never leak across.
@@ -147,13 +183,7 @@ function StaffNoticesWorkspace({ area }: { area: "warden" | "accountant" }) {
         permissions={permissions}
         currentUserId={userId}
         showTitle
-        headerExtra={
-          <span className="inline-flex h-9 items-center gap-2 rounded-xl border border-border/80 px-3 text-sm text-muted-foreground">
-            <Building2 className="h-4 w-4" aria-hidden="true" />
-            {property.name}
-          </span>
-        }
       />
-    </div>
+    </Frame>
   );
 }

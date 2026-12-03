@@ -16,7 +16,9 @@ import {
   X,
 } from "lucide-react";
 
+import { FilterChoiceGroup, FinanceFilterSheet } from "@/components/finance/FinanceFilterSheet";
 import { InvoiceDetailDialog } from "@/components/finance/InvoiceDetailDialog";
+import { INVOICE_SORT_OPTIONS } from "@/components/finance/invoice-sort";
 import { InvoiceFormDialog, VoidInvoiceDialog } from "@/components/finance/InvoiceFormDialog";
 import {
   InvoiceTable,
@@ -46,6 +48,7 @@ import { useInvoicePdfDownload } from "@/lib/finance-downloads";
 import { listPropertyInvoices } from "@/lib/finance.functions";
 import { fullDate, usePropertyDuesSummary } from "@/lib/property-finance";
 import { formatRange } from "@/lib/report-range";
+import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
 
@@ -76,6 +79,7 @@ export function InvoicesWorkspace({
   onClearOverdueScope,
   isCreateOpenInitially = false,
   onCreateClosed,
+  filtersInSheet = false,
 }: {
   propertyId: string;
   permissions: InvoicesPermissions;
@@ -87,6 +91,11 @@ export function InvoicesWorkspace({
   isCreateOpenInitially?: boolean;
   /** Called when a Create dialog opened from a link closes (to drop the URL flag). */
   onCreateClosed?: () => void;
+  /**
+   * Phones (below md): move the status filter and the card list's sort menu into a bottom
+   * "Filters" sheet next to the search box. Desktop is unchanged. Off by default (Admin, Warden).
+   */
+  filtersInSheet?: boolean;
 }) {
   const qc = useQueryClient();
   const listFn = useServerFn(listPropertyInvoices);
@@ -154,6 +163,9 @@ export function InvoicesWorkspace({
   const rows = (q.data?.rows ?? []) as InvoiceRow[];
   const total = q.data?.total ?? 0;
   const hasFilter = !!search || status !== "ALL" || isOverdue;
+  const isDefaultSort = sortKey === "issue_date" && sortDir === "desc";
+  const sheetActiveCount = (status !== "ALL" && !isOverdue ? 1 : 0) + (isDefaultSort ? 0 : 1);
+  const currentSort = `${sortKey}:${sortDir}`;
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["invoices", propertyId] });
@@ -210,33 +222,37 @@ export function InvoicesWorkspace({
         icon={ReceiptText}
         title="Invoices"
         description="Bill residents, track what's owed and correct issued invoices"
+        // Only pass actions when one exists: an empty fragment is still truthy and would render an
+        // empty (but spaced) actions row — e.g. for a warden who can neither export nor create.
         actions={
-          <>
-            {p.canExport ? (
-              <Button
-                variant="outline"
-                className="h-10 gap-2 rounded-xl"
-                onClick={exportCsv}
-                disabled={total === 0 || isExporting}
-                title="Download every invoice matching the current filters as CSV"
-              >
-                {isExporting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Download className="h-4 w-4" aria-hidden="true" />
-                )}
-                Export
-              </Button>
-            ) : null}
-            {p.canCreate ? (
-              <Button
-                className="h-10 gap-2 rounded-xl px-4 font-semibold"
-                onClick={() => setCreateOpen(true)}
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" /> Create invoice
-              </Button>
-            ) : null}
-          </>
+          p.canExport || p.canCreate ? (
+            <>
+              {p.canExport ? (
+                <Button
+                  variant="outline"
+                  className="h-10 gap-2 rounded-xl"
+                  onClick={exportCsv}
+                  disabled={total === 0 || isExporting}
+                  title="Download every invoice matching the current filters as CSV"
+                >
+                  {isExporting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  Export
+                </Button>
+              ) : null}
+              {p.canCreate ? (
+                <Button
+                  className="h-10 gap-2 rounded-xl px-4 font-semibold"
+                  onClick={() => setCreateOpen(true)}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" /> Create invoice
+                </Button>
+              ) : null}
+            </>
+          ) : undefined
         }
       />
 
@@ -250,13 +266,24 @@ export function InvoicesWorkspace({
             count={q.data ? total : null}
             description="Click an invoice to see its breakdown and payments"
           />
-          <div className="flex w-full flex-col gap-2 sm:flex-row lg:w-auto">
-            <div className="relative sm:min-w-0 sm:flex-1 lg:w-72 lg:flex-none">
+          <div
+            className={cn(
+              "flex w-full flex-col gap-2 sm:flex-row lg:w-auto",
+              filtersInSheet && "max-md:flex-row",
+            )}
+          >
+            <div
+              className={cn(
+                "relative sm:min-w-0 sm:flex-1 lg:w-72 lg:flex-none",
+                filtersInSheet && "min-w-0 flex-1",
+              )}
+            >
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
               />
               <Input
+                type={filtersInSheet ? "search" : undefined}
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search invoice # or resident…"
@@ -264,6 +291,49 @@ export function InvoicesWorkspace({
                 className="h-10 rounded-xl pl-9"
               />
             </div>
+            {filtersInSheet ? (
+              <FinanceFilterSheet
+                className="md:hidden"
+                title="Filter invoices"
+                description="Narrow the list by status and choose the order."
+                activeCount={sheetActiveCount}
+                resultsLabel="Show invoices"
+                onReset={() => {
+                  if (!isOverdue) setStatus("ALL");
+                  setSortKey("issue_date");
+                  setSortDir("desc");
+                  setPage(0);
+                }}
+              >
+                <FilterChoiceGroup
+                  label="Status"
+                  value={isOverdue ? "ALL" : status}
+                  disabled={isOverdue}
+                  hint={
+                    isOverdue ? "Showing overdue invoices — clear that filter first." : undefined
+                  }
+                  options={INVOICE_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                  onChange={(v) => {
+                    setStatus(v);
+                    setPage(0);
+                  }}
+                />
+                <FilterChoiceGroup
+                  label="Sort by"
+                  value={
+                    INVOICE_SORT_OPTIONS.some((o) => o.value === currentSort) ? currentSort : ""
+                  }
+                  options={INVOICE_SORT_OPTIONS}
+                  onChange={(v) => {
+                    const o = INVOICE_SORT_OPTIONS.find((x) => x.value === v);
+                    if (!o) return;
+                    setSortKey(o.key);
+                    setSortDir(o.dir);
+                    setPage(0);
+                  }}
+                />
+              </FinanceFilterSheet>
+            ) : null}
             <Select
               value={status}
               disabled={isOverdue}
@@ -272,7 +342,10 @@ export function InvoicesWorkspace({
                 setPage(0);
               }}
             >
-              <SelectTrigger className="h-10 rounded-xl sm:w-48" aria-label="Filter by status">
+              <SelectTrigger
+                className={cn("h-10 rounded-xl sm:w-48", filtersInSheet && "max-md:hidden")}
+                aria-label="Filter by status"
+              >
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
@@ -366,6 +439,7 @@ export function InvoicesWorkspace({
                     : undefined
                 }
                 onVoid={p.canVoid ? setVoidRow : undefined}
+                hideMobileSort={filtersInSheet}
               />
               {total > PAGE_SIZE ? (
                 <div className="border-t border-border/60 pt-2">
@@ -462,7 +536,7 @@ function InvoiceKpis({ propertyId }: { propertyId: string }) {
     onRetry: () => duesQ.refetch(),
   };
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
       <FinanceKpiTile
         {...common}
         icon={Wallet}

@@ -181,12 +181,17 @@ export function StudentFeesPanel({
             )}
           </p>
           {canCharge ? (
-            <Button variant="outline" size="sm" className="h-8 rounded-xl" onClick={onAddCharge}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-10 rounded-xl lg:h-8"
+              onClick={onAddCharge}
+            >
               <Plus className="h-4 w-4" aria-hidden="true" /> Add charge
             </Button>
           ) : null}
           {canPay ? (
-            <Button size="sm" className="h-8 rounded-xl" onClick={onRecordPayment}>
+            <Button size="sm" className="h-10 rounded-xl lg:h-8" onClick={onRecordPayment}>
               <IndianRupee className="h-4 w-4" aria-hidden="true" /> Record payment
             </Button>
           ) : null}
@@ -199,7 +204,7 @@ export function StudentFeesPanel({
             icon={FileText}
             title="Invoices"
             action={
-              <Button asChild variant="ghost" size="sm" className="h-8 rounded-xl">
+              <Button asChild variant="ghost" size="sm" className="h-10 rounded-xl lg:h-8">
                 <Link {...studentInvoicesLink(area)} onClick={onNavigateToProperty}>
                   All invoices <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
@@ -291,7 +296,7 @@ export function StudentFeesPanel({
             icon={Wallet}
             title="Payments"
             action={
-              <Button asChild variant="ghost" size="sm" className="h-8 rounded-xl">
+              <Button asChild variant="ghost" size="sm" className="h-10 rounded-xl lg:h-8">
                 <Link {...studentPaymentsLink(area)} onClick={onNavigateToProperty}>
                   All payments <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>

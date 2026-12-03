@@ -58,7 +58,7 @@ export function StudentAttendancePanel({
         <p className="text-sm text-muted-foreground">
           {formatIstDate(att.from)} – {formatIstDate(att.to)} · last {ATTENDANCE_WINDOW_DAYS} days
         </p>
-        <Button asChild variant="ghost" size="sm" className="h-8 rounded-xl">
+        <Button asChild variant="ghost" size="sm" className="h-10 rounded-xl lg:h-8">
           <Link {...studentAttendancePageLink(area)} onClick={onNavigateToProperty}>
             Attendance register <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>

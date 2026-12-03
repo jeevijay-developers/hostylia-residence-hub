@@ -6,7 +6,7 @@ import { WardenNoticesPage } from "@/components/warden/WardenNoticesPage";
 // accountantNoticesPermissions (In-app only). The guard + RLS enforce the `notices` key.
 export const Route = createFileRoute("/_authenticated/accountant/notices")({
   component: () => (
-    <StaffModuleGuard role="ACCOUNTANT" module="notices">
+    <StaffModuleGuard role="ACCOUNTANT" module="notices" title="Notices">
       <WardenNoticesPage />
     </StaffModuleGuard>
   ),

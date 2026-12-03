@@ -27,6 +27,7 @@ export function PaymentsWorkspace({
   canViewDues,
   onlyCapturedToday,
   onClearToday,
+  filtersInSheet = false,
 }: {
   propertyId: string;
   /** record_manual_payment: can_create_payments (+ invoices_view to list open invoices). */
@@ -35,6 +36,8 @@ export function PaymentsWorkspace({
   canViewDues: boolean;
   onlyCapturedToday?: boolean;
   onClearToday?: () => void;
+  /** Phones: payment-history status / method / sort in a bottom sheet (see PaymentHistoryPanel). */
+  filtersInSheet?: boolean;
 }) {
   const [recordOpen, setRecordOpen] = useState(false);
 
@@ -62,6 +65,7 @@ export function PaymentsWorkspace({
         propertyId={propertyId}
         onlyCapturedToday={onlyCapturedToday}
         onClearToday={onClearToday}
+        filtersInSheet={filtersInSheet}
       />
 
       {canRecord ? (
@@ -84,7 +88,7 @@ function PaymentKpis({ propertyId, canViewDues }: { propertyId: string; canViewD
   return (
     <div
       className={cn(
-        "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4",
+        "grid grid-cols-2 gap-3 sm:gap-4",
         canViewDues ? "xl:grid-cols-4" : "xl:grid-cols-3",
       )}
     >

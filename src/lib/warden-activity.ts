@@ -132,5 +132,16 @@ export function useRecentActivity(propertyId: string | null) {
     approvedTodayQ.isLoading ||
     requestedTodayQ.isLoading;
 
-  return { items, isLoading };
+  const sources = [attendanceQ, complaintsQ, menusQ, approvedTodayQ, requestedTodayQ];
+  // Any failed source makes the feed incomplete, so callers show an error +
+  // retry instead of a misleading "No activity yet today".
+  const isError = sources.some((q) => q.isError);
+  const isFetching = sources.some((q) => q.isFetching);
+  const refetch = () => {
+    for (const q of sources) {
+      if (q.isError) void q.refetch();
+    }
+  };
+
+  return { items, isLoading, isError, isFetching, refetch };
 }

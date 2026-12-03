@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { usePageChrome } from "./PageChromeContext";
+
 interface PageHeaderProps {
   /** Omit to render only `actions` (no title/description row) — used where the
    * page/feature title + subtitle text is intentionally suppressed. */
@@ -9,6 +11,20 @@ interface PageHeaderProps {
 }
 
 export function PageHeader({ title, description, actions }: PageHeaderProps) {
+  const { hideTitle } = usePageChrome();
+  if (hideTitle) {
+    // The shell's top bar shows the title (Warden): one sr-only <h1> plus the
+    // actions row only. A fragment, so nothing adds a gap in a space-y stack.
+    if (!title && !actions) return null;
+    return (
+      <>
+        {title ? <h1 className="sr-only">{title}</h1> : null}
+        {actions ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
+        ) : null}
+      </>
+    );
+  }
   if (!title && !description && !actions) return null;
   return (
     <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 sm:flex sm:items-center sm:justify-between">

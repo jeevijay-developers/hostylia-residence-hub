@@ -175,7 +175,7 @@ export function DetailSectionError({ message, onRetry }: { message: string; onRe
         <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
         {message}
       </p>
-      <Button variant="outline" size="sm" className="rounded-xl" onClick={onRetry}>
+      <Button variant="outline" size="sm" className="h-10 rounded-xl lg:h-8" onClick={onRetry}>
         <RotateCw className="h-4 w-4" aria-hidden="true" /> Try again
       </Button>
     </div>

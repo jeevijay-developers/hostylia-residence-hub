@@ -137,11 +137,17 @@ export function CollectionsAgingPanel({
   propertyId,
   showExport = true,
   onOpenOverdue,
+  kpiGridClassName,
 }: {
   propertyId: string;
   showExport?: boolean;
   /** Opens the overdue invoices for the chosen period (a page this caller may open). */
   onOpenOverdue?: (range: DateRange) => void;
+  /**
+   * Extra classes merged onto the KPI grid (e.g. "grid-cols-2" for two-up tiles on phones).
+   * Omitted = the original one-column phone layout (Admin, unchanged).
+   */
+  kpiGridClassName?: string;
 }) {
   const collectionFn = useServerFn(getCollectionReport);
   const bucketsFn = useServerFn(getAgingBuckets);
@@ -190,7 +196,12 @@ export function CollectionsAgingPanel({
         <DateRangeFilter value={range} onChange={setRange} />
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3",
+          kpiGridClassName,
+        )}
+      >
         <FinanceKpiTile
           {...kpi}
           {...money(c?.billed_paise)}

@@ -64,6 +64,7 @@ import {
   type StudentsArea,
   type StudentsPermissions,
 } from "@/lib/students-access";
+import { cn } from "@/lib/utils";
 
 export type StudentRowDialogKind = "edit" | "payment" | "reject" | "notice" | "archive" | "purge";
 
@@ -108,12 +109,15 @@ export function StudentRowActions({
   area,
   permissions,
   onOpenDialog,
+  triggerClassName,
 }: {
   row: StudentDirectoryRow;
   propertyId: string;
   area: StudentsArea;
   permissions: StudentsPermissions;
   onOpenDialog: (kind: StudentRowDialogKind) => void;
+  /** Extra classes for the "⋮" trigger (e.g. a 40px tap target on the mobile card list). */
+  triggerClassName?: string;
 }) {
   const qc = useQueryClient();
 
@@ -138,7 +142,7 @@ export function StudentRowActions({
     isInLifecycle &&
     bedLink !== null &&
     (row.hasOpenAllocation ? permissions.canChangeBed : isReviewable && permissions.canAllocate);
-  const hasKycLink = !isArchived && permissions.canReviewKyc;
+  const hasKycLink = !isArchived && permissions.canReviewKyc && permissions.canOpenDetail;
 
   const reviewFn = useServerFn(setStudentReviewStatus);
   const review = useMutation({
@@ -168,7 +172,7 @@ export function StudentRowActions({
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 rounded-full"
+          className={cn("h-8 w-8 rounded-full", triggerClassName)}
           aria-label={`Actions for ${row.full_name}`}
           disabled={isBusy}
         >
@@ -181,11 +185,13 @@ export function StudentRowActions({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuGroup>
-          <DropdownMenuItem asChild>
-            <Link {...studentDetailLink(area, row.id)}>
-              <Eye className="h-4 w-4" aria-hidden="true" /> View profile
-            </Link>
-          </DropdownMenuItem>
+          {permissions.canOpenDetail ? (
+            <DropdownMenuItem asChild>
+              <Link {...studentDetailLink(area, row.id)}>
+                <Eye className="h-4 w-4" aria-hidden="true" /> View profile
+              </Link>
+            </DropdownMenuItem>
+          ) : null}
           {!isArchived && permissions.canEdit ? (
             <DropdownMenuItem onSelect={() => onOpenDialog("edit")}>
               <Pencil className="h-4 w-4" aria-hidden="true" /> Edit details

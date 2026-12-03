@@ -194,7 +194,10 @@ export function StudentDetailHeader({
 
         <div className="flex flex-wrap items-center gap-2 xl:max-w-md xl:justify-end">
           {showPayment ? (
-            <Button className="h-9 rounded-xl" onClick={() => onOpenDialog("payment")}>
+            <Button
+              className="h-10 rounded-xl max-sm:grow lg:h-9"
+              onClick={() => onOpenDialog("payment")}
+            >
               <IndianRupee className="h-4 w-4" aria-hidden="true" /> Record payment
               {duesPaise ? <span className="sr-only"> — {formatRupees(duesPaise)} due</span> : null}
             </Button>
@@ -202,14 +205,14 @@ export function StudentDetailHeader({
           {showEdit ? (
             <Button
               variant="outline"
-              className="h-9 rounded-xl"
+              className="h-10 rounded-xl max-sm:grow lg:h-9"
               onClick={() => onOpenDialog("edit")}
             >
               <Pencil className="h-4 w-4" aria-hidden="true" /> Edit details
             </Button>
           ) : null}
           {showBedLink && allocationsLink ? (
-            <Button asChild variant="outline" className="h-9 rounded-xl">
+            <Button asChild variant="outline" className="h-10 rounded-xl max-sm:grow lg:h-9">
               <Link {...allocationsLink} onClick={openOnProperty}>
                 {hasOpenAllocation ? (
                   <>
@@ -226,7 +229,7 @@ export function StudentDetailHeader({
           {showLinkAccount ? (
             <Button
               variant="outline"
-              className="h-9 rounded-xl"
+              className="h-10 rounded-xl max-sm:grow lg:h-9"
               disabled={confirmAdmission.isPending}
               onClick={() => confirmAdmission.mutate()}
             >
@@ -242,7 +245,11 @@ export function StudentDetailHeader({
             // Non-modal so a dialog opened from an item gets focus cleanly once the menu closes.
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="h-9 rounded-xl" disabled={review.isPending}>
+                <Button
+                  variant="outline"
+                  className="h-10 rounded-xl max-sm:grow lg:h-9"
+                  disabled={review.isPending}
+                >
                   {review.isPending ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : (

@@ -17,6 +17,7 @@ import {
   Plus,
   Search,
   Settings,
+  SlidersHorizontal,
   Upload,
   UserPlus,
   Users,
@@ -24,6 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { usePageChrome } from "@/components/dashboard/PageChromeContext";
 import type { BedTile } from "@/components/hostel/BedGrid";
 import { AllocateBedDialog } from "@/components/hostel/allocation/AllocateBedDialog";
 import { AllocationRulesDialog } from "@/components/hostel/allocation/AllocationRulesDialog";
@@ -49,6 +51,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
@@ -254,15 +266,123 @@ export function AllocationWorkspace({
   const total = roomsQ.data?.total ?? 0;
   const rooms = roomsQ.data?.rows ?? [];
   const hasFilters = !!debouncedSearch.trim() || !!blockId || !!floorId || status !== "ALL";
+  const activeFilterCount = (blockId ? 1 : 0) + (floorId ? 1 : 0) + (status !== "ALL" ? 1 : 0);
+  const clearFilters = () => {
+    setBlockId(null);
+    setFloorId(null);
+    setStatus("ALL");
+    setPage(0);
+  };
+
+  // Rendered inline from lg up and inside the mobile filter sheet below it.
+  const renderFilters = (triggerClass: (width: string) => string) => (
+    <>
+      <Select
+        value={blockId ?? ALL}
+        onValueChange={(v) => {
+          setBlockId(v === ALL ? null : v);
+          setFloorId(null);
+          setPage(0);
+        }}
+        disabled={blocks.length === 0}
+      >
+        <SelectTrigger className={triggerClass("w-[9.5rem]")} aria-label="Filter by block">
+          <SelectValue placeholder="All Blocks" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL}>{blocks.length === 0 ? "No blocks" : "All Blocks"}</SelectItem>
+          {blocks.map((b) => (
+            <SelectItem key={b.id} value={b.id}>
+              {b.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select
+        value={floorId ?? ALL}
+        onValueChange={(v) => {
+          setFloorId(v === ALL ? null : v);
+          setPage(0);
+        }}
+      >
+        <SelectTrigger className={triggerClass("w-[9.5rem]")} aria-label="Filter by floor">
+          <SelectValue placeholder="All Floors" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL}>All Floors</SelectItem>
+          {visibleFloors.map((f) => {
+            const blockName = blockId ? null : blocks.find((b) => b.id === f.block_id)?.name;
+            return (
+              <SelectItem key={f.id} value={f.id}>
+                {blockName ? `${blockName} · ${f.name}` : f.name}
+              </SelectItem>
+            );
+          })}
+        </SelectContent>
+      </Select>
+      <Select
+        value={status}
+        onValueChange={(v) => {
+          const next = STATUS_OPTIONS.find((o) => o.value === v);
+          if (next) setStatus(next.value);
+          setPage(0);
+        }}
+      >
+        <SelectTrigger className={triggerClass("w-[10.5rem]")} aria-label="Filter by status">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {STATUS_OPTIONS.map((o) => (
+            <SelectItem key={o.value} value={o.value}>
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </>
+  );
+  const viewToggle = (
+    <ToggleGroup
+      type="single"
+      value={view}
+      onValueChange={(v) => {
+        if (v === "grid" || v === "list") setView(v);
+      }}
+      className="rounded-xl border border-border/80 bg-card p-0.5"
+      aria-label="Room view"
+    >
+      <ToggleGroupItem
+        value="grid"
+        aria-label="Grid view"
+        className="h-10 w-10 rounded-lg lg:h-9 lg:w-9 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+      >
+        <LayoutGrid className="h-4 w-4" />
+      </ToggleGroupItem>
+      <ToggleGroupItem
+        value="list"
+        aria-label="List view"
+        className="h-10 w-10 rounded-lg lg:h-9 lg:w-9 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+      >
+        <List className="h-4 w-4" />
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
+
+  // Phones: only "Change Room" and "Allocation Report" are unique to the Quick Actions
+  // card (Allocate / Bulk already sit in the header), so the card hides when neither shows.
+  const hasMobileQuickActions = canEdit || canViewReports;
 
   return (
-    <div className="w-full space-y-4 sm:space-y-5">
+    // Below lg this is a flex column so the summary cards can drop under the room list
+    // (search + Filters stay near the top on phones); from lg up it is the original
+    // block + space-y stack, so the desktop layout is unchanged.
+    <div className="flex w-full flex-col gap-4 sm:gap-5 lg:block lg:space-y-5">
       <PageHeader
         actions={
           <>
             <Button
               variant="outline"
-              className="h-10 rounded-xl"
+              className="h-10 rounded-xl max-sm:grow"
               onClick={() => setRulesOpen(true)}
             >
               <Settings className="h-4 w-4" aria-hidden="true" /> Allocation Rules
@@ -270,7 +390,7 @@ export function AllocationWorkspace({
             {canImport ? (
               <Button
                 variant="outline"
-                className="h-10 rounded-xl"
+                className="h-10 rounded-xl max-sm:grow"
                 disabled={!tenantId}
                 onClick={() => setImportOpen(true)}
                 title="Import students from a CSV — rows with a room number, bed code and fee plan are allocated"
@@ -280,7 +400,7 @@ export function AllocationWorkspace({
             ) : null}
             {canCreate ? (
               <Button
-                className="h-10 rounded-xl"
+                className="h-10 rounded-xl max-sm:grow"
                 onClick={() => openSession({ intent: "allocate" })}
               >
                 <Plus className="h-4 w-4" aria-hidden="true" /> New Allocation
@@ -290,7 +410,8 @@ export function AllocationWorkspace({
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 2xl:grid-cols-6">
+      {/* Phones: one swipeable row of KPIs instead of six stacked tiles. */}
+      <div className="flex snap-x gap-3 overflow-x-auto pb-1 [scrollbar-width:none] sm:grid sm:grid-cols-2 sm:gap-4 sm:overflow-visible sm:pb-0 lg:grid-cols-3 2xl:grid-cols-6 *:max-sm:w-60 *:max-sm:shrink-0 *:max-sm:snap-start">
         <KpiTile
           icon={BedDouble}
           label="Total Beds"
@@ -340,7 +461,7 @@ export function AllocationWorkspace({
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1.05fr)_minmax(0,0.85fr)]">
+      <div className="grid grid-cols-1 gap-4 max-lg:order-1 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1.05fr)_minmax(0,0.85fr)]">
         <BlockOccupancyCard
           groupBy={groupByFloor ? "floor" : "block"}
           groups={occupancyGroups}
@@ -359,7 +480,12 @@ export function AllocationWorkspace({
           isError={summaryQ.isError}
           onRetry={() => summaryQ.refetch()}
         />
-        <Card className="flex h-full flex-col rounded-2xl border-border/80 shadow-card-ambient lg:col-span-2 xl:col-span-1">
+        <Card
+          className={cn(
+            "flex h-full flex-col rounded-2xl border-border/80 shadow-card-ambient lg:col-span-2 xl:col-span-1",
+            hasQuickActions && !hasMobileQuickActions && "max-lg:hidden",
+          )}
+        >
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2.5 text-base font-semibold">
               <Zap className="h-5 w-5 text-primary" aria-hidden="true" />
@@ -372,7 +498,7 @@ export function AllocationWorkspace({
                 {canCreate ? (
                   <button
                     type="button"
-                    className={tileClass}
+                    className={cn(tileClass, "max-lg:hidden")}
                     onClick={() => openSession({ intent: "allocate" })}
                   >
                     <TileBody icon={BedSingle}>Allocate Bed</TileBody>
@@ -391,7 +517,7 @@ export function AllocationWorkspace({
                 {canImport ? (
                   <button
                     type="button"
-                    className={tileClass}
+                    className={cn(tileClass, "max-lg:hidden")}
                     disabled={!tenantId}
                     onClick={() => setImportOpen(true)}
                     title="Import students from a CSV — rows with a room number, bed code and fee plan are allocated"
@@ -420,108 +546,67 @@ export function AllocationWorkspace({
       </div>
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search rooms..."
-            aria-label="Search rooms by room number"
-            className="h-10 rounded-xl pl-10"
-          />
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search rooms..."
+              aria-label="Search rooms by room number"
+              className="h-10 rounded-xl pl-10"
+            />
+          </div>
+          {/* Below lg the block / floor / status filters and the view switch live in a sheet. */}
+          <Sheet>
+            <SheetTrigger asChild>
+              <Button variant="outline" className="h-10 shrink-0 rounded-xl lg:hidden">
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                Filters
+                {activeFilterCount > 0 ? (
+                  <span className="grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground tabular-nums">
+                    {activeFilterCount}
+                    <span className="sr-only"> active</span>
+                  </span>
+                ) : null}
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto rounded-t-2xl">
+              <SheetHeader className="text-left">
+                <SheetTitle>Filter rooms</SheetTitle>
+                <SheetDescription>
+                  Narrow the room list by block, floor and status.
+                </SheetDescription>
+              </SheetHeader>
+              <div className="mt-4 grid gap-3">
+                {renderFilters(() => "h-11 w-full rounded-xl")}
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-foreground">View</span>
+                  {viewToggle}
+                </div>
+              </div>
+              <SheetFooter className="mt-5 flex-row gap-2 sm:justify-between">
+                <Button
+                  variant="outline"
+                  className="h-11 flex-1 rounded-xl"
+                  disabled={activeFilterCount === 0}
+                  onClick={clearFilters}
+                >
+                  Clear filters
+                </Button>
+                <SheetClose asChild>
+                  <Button className="h-11 flex-1 rounded-xl">Show rooms</Button>
+                </SheetClose>
+              </SheetFooter>
+            </SheetContent>
+          </Sheet>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={blockId ?? ALL}
-            onValueChange={(v) => {
-              setBlockId(v === ALL ? null : v);
-              setFloorId(null);
-              setPage(0);
-            }}
-            disabled={blocks.length === 0}
-          >
-            <SelectTrigger className="h-10 w-[9.5rem] rounded-xl" aria-label="Filter by block">
-              <SelectValue placeholder="All Blocks" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>
-                {blocks.length === 0 ? "No blocks" : "All Blocks"}
-              </SelectItem>
-              {blocks.map((b) => (
-                <SelectItem key={b.id} value={b.id}>
-                  {b.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={floorId ?? ALL}
-            onValueChange={(v) => {
-              setFloorId(v === ALL ? null : v);
-              setPage(0);
-            }}
-          >
-            <SelectTrigger className="h-10 w-[9.5rem] rounded-xl" aria-label="Filter by floor">
-              <SelectValue placeholder="All Floors" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>All Floors</SelectItem>
-              {visibleFloors.map((f) => {
-                const blockName = blockId ? null : blocks.find((b) => b.id === f.block_id)?.name;
-                return (
-                  <SelectItem key={f.id} value={f.id}>
-                    {blockName ? `${blockName} · ${f.name}` : f.name}
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-          <Select
-            value={status}
-            onValueChange={(v) => {
-              const next = STATUS_OPTIONS.find((o) => o.value === v);
-              if (next) setStatus(next.value);
-              setPage(0);
-            }}
-          >
-            <SelectTrigger className="h-10 w-[10.5rem] rounded-xl" aria-label="Filter by status">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {STATUS_OPTIONS.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
-                  {o.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <ToggleGroup
-            type="single"
-            value={view}
-            onValueChange={(v) => {
-              if (v === "grid" || v === "list") setView(v);
-            }}
-            className="rounded-xl border border-border/80 bg-card p-0.5"
-            aria-label="Room view"
-          >
-            <ToggleGroupItem
-              value="grid"
-              aria-label="Grid view"
-              className="h-9 w-9 rounded-lg data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-            >
-              <LayoutGrid className="h-4 w-4" />
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="list"
-              aria-label="List view"
-              className="h-9 w-9 rounded-lg data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-            >
-              <List className="h-4 w-4" />
-            </ToggleGroupItem>
-          </ToggleGroup>
+        <div className="hidden flex-wrap items-center gap-2 lg:flex">
+          {renderFilters((width) => cn("h-10 rounded-xl", width))}
+          {viewToggle}
         </div>
       </div>
 
@@ -665,6 +750,16 @@ export function AllocationWorkspace({
 }
 
 function PageHeader({ actions }: { actions?: ReactNode }) {
+  const { hideTitle } = usePageChrome();
+  if (hideTitle) {
+    // The shell's top bar shows "Room Allocation" (Warden): sr-only <h1> + actions only.
+    return (
+      <>
+        <h1 className="sr-only">Room Allocation</h1>
+        {actions ? <div className="flex flex-wrap gap-2 lg:justify-end">{actions}</div> : null}
+      </>
+    );
+  }
   return (
     <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
       <div className="flex min-w-0 items-center gap-4">
@@ -722,7 +817,7 @@ function RoomsPagination({
           <Button
             variant="outline"
             size="icon"
-            className="h-9 w-9 rounded-lg"
+            className="h-10 w-10 rounded-lg lg:h-9 lg:w-9"
             disabled={page <= 0}
             onClick={() => onPageChange(page - 1)}
             aria-label="Previous page"
@@ -731,7 +826,7 @@ function RoomsPagination({
           </Button>
           {pages.map((p, i) =>
             p === "gap" ? (
-              <span key={`gap-${i}`} className="px-1.5" aria-hidden="true">
+              <span key={`gap-${i}`} className="px-1.5 max-sm:hidden" aria-hidden="true">
                 …
               </span>
             ) : (
@@ -739,7 +834,12 @@ function RoomsPagination({
                 key={p}
                 variant={p === page ? "default" : "outline"}
                 size="icon"
-                className="h-9 w-9 rounded-lg tabular-nums"
+                className={cn(
+                  "h-10 w-10 rounded-lg tabular-nums lg:h-9 lg:w-9",
+                  // Phones keep just the current page between the arrows.
+                  p !== page && "max-sm:hidden",
+                )}
+                aria-label={`Page ${p + 1}`}
                 aria-current={p === page ? "page" : undefined}
                 onClick={() => onPageChange(p)}
               >
@@ -750,7 +850,7 @@ function RoomsPagination({
           <Button
             variant="outline"
             size="icon"
-            className="h-9 w-9 rounded-lg"
+            className="h-10 w-10 rounded-lg lg:h-9 lg:w-9"
             disabled={page + 1 >= pageCount}
             onClick={() => onPageChange(page + 1)}
             aria-label="Next page"

@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { usePageChrome } from "@/components/dashboard/PageChromeContext";
 import { RecordPaymentDialog } from "@/components/hostel/students/RecordPaymentDialog";
 import { RejectStudentDialog } from "@/components/hostel/students/RejectStudentDialog";
 import { StaffGiveNoticeDialog } from "@/components/hostel/students/StaffGiveNoticeDialog";
@@ -68,6 +69,9 @@ const TAB_META: Record<DetailTab, { label: string; icon: LucideIcon }> = {
 };
 
 function BackLink({ area }: { area: StudentDetailArea }) {
+  // Where the shell's top bar already has a back arrow (Warden), skip the in-page one.
+  const { hideTitle } = usePageChrome();
+  if (hideTitle) return null;
   return (
     <Button asChild variant="ghost" size="sm" className="-ml-2 rounded-xl">
       <Link {...studentListLink(area)}>
@@ -75,6 +79,12 @@ function BackLink({ area }: { area: StudentDetailArea }) {
       </Link>
     </Button>
   );
+}
+
+/** sr-only screen heading while the profile (whose header holds the name <h1>) loads. */
+function LoadingHeading() {
+  const { hideTitle } = usePageChrome();
+  return hideTitle ? <h1 className="sr-only">Student details</h1> : null;
 }
 
 function StudentDetailSkeleton() {
@@ -114,7 +124,7 @@ function StateCard({
         <h1 className="mt-4 font-display text-lg font-semibold text-foreground">{title}</h1>
         <p className="mt-1 max-w-md text-sm text-muted-foreground">{description}</p>
         {onRetry ? (
-          <Button variant="outline" className="mt-5 h-9 rounded-xl" onClick={onRetry}>
+          <Button variant="outline" className="mt-5 h-10 rounded-xl lg:h-9" onClick={onRetry}>
             <RotateCw className="h-4 w-4" aria-hidden="true" /> Try again
           </Button>
         ) : null}
@@ -169,6 +179,7 @@ export function StudentDetailWorkspace({
     return (
       <div className="w-full space-y-4 sm:space-y-5">
         <BackLink area={area} />
+        <LoadingHeading />
         <StudentDetailSkeleton />
       </div>
     );
@@ -263,7 +274,7 @@ export function StudentDetailWorkspace({
                     <TabsTrigger
                       key={t}
                       value={t}
-                      className="shrink-0 gap-1.5 rounded-lg px-3 py-1.5 data-[state=active]:text-primary"
+                      className="min-h-10 shrink-0 gap-1.5 rounded-lg px-3 py-1.5 data-[state=active]:text-primary lg:min-h-0"
                     >
                       <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                       {TAB_META[t].label}

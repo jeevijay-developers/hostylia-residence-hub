@@ -1,29 +1,38 @@
 import { createFileRoute } from "@tanstack/react-router";
+
+import { AccountantFinanceFrame } from "@/components/accountant/finance/AccountantFinanceFrame";
 import { StaffModuleGuard } from "@/components/dashboard/RoleGuard";
 import { FeePlansPanel } from "@/components/finance/FeePlansPanel";
 import { useAccountantProperty } from "@/lib/staff-scope";
 
 export const Route = createFileRoute("/_authenticated/accountant/fee-plans")({
+  head: () => ({ meta: [{ title: "Fee Plans — Hostylia" }] }),
   component: () => (
-    <StaffModuleGuard role="ACCOUNTANT" module="fee_plans_view">
+    <StaffModuleGuard role="ACCOUNTANT" module="fee_plans_view" title="Fee Plans">
       <AccFeePlansPage />
     </StaffModuleGuard>
   ),
 });
 
+/**
+ * Fee templates. Create / edit keep FeePlansPanel's defaults exactly as before (RLS's
+ * can_create / can_edit_fee_plans is the real boundary). Phones: the saved list comes first
+ * (the form opens from "Create fee template" or a card's Edit) and status + sort sit in a
+ * bottom sheet; desktop is unchanged.
+ */
 function AccFeePlansPage() {
-  const { propertyId, isLoading: propertyLoading } = useAccountantProperty();
-  if (propertyLoading) return null;
-  if (!propertyId)
-    return (
-      <p className="rounded-2xl border border-dashed border-border/80 bg-card p-6 text-sm text-muted-foreground">
-        No property assigned to your account yet — contact your Hostel Admin.
-      </p>
-    );
-
+  const { propertyId, isLoading } = useAccountantProperty();
   return (
-    <div className="space-y-6">
-      <FeePlansPanel propertyId={propertyId} />
-    </div>
+    <AccountantFinanceFrame title="Fee Plans" isLoading={isLoading} propertyId={propertyId}>
+      {(id) => (
+        <FeePlansPanel
+          key={id}
+          propertyId={id}
+          title="Fee Plans"
+          filtersInSheet
+          collapseFormOnPhone
+        />
+      )}
+    </AccountantFinanceFrame>
   );
 }

@@ -2,6 +2,8 @@ import { cn } from "@/lib/utils";
 import { useThemeStore } from "@/stores/theme-store";
 import darkLogoAsset from "@/assets/hostylia-logo.webp";
 import lightLogoAsset from "@/assets/hostylia-logo-light.webp";
+import markOnLightAsset from "@/assets/hostylia-mark-on-light.png";
+import markOnDarkAsset from "@/assets/hostylia-mark-on-dark.png";
 
 /**
  * The brand has one lockup per theme, each a single raster asset (icon +
@@ -68,6 +70,31 @@ const LIGHT_ASSET: AssetSpec = {
 };
 
 /**
+ * `mark` uses the transparent icon-only exports (the same art as public/favicon*.png),
+ * not a crop of the lockups. The light lockup's mark is a white "H" on an opaque
+ * off-white square: on a light card or glass pill the H disappears and only the blue
+ * bars and the window show. The navy-H export reads on light surfaces, the white-H one
+ * on dark. Crops are each file's alpha bounding box plus 1px (measured with pngjs).
+ */
+interface MarkSpec {
+  src: string;
+  natural: { w: number; h: number };
+  crop: Crop;
+}
+
+const MARK_ON_LIGHT: MarkSpec = {
+  src: markOnLightAsset,
+  natural: { w: 192, h: 192 },
+  crop: { x: 0.21875, y: 0.03125, w: 0.53125, h: 0.89583 },
+};
+
+const MARK_ON_DARK: MarkSpec = {
+  src: markOnDarkAsset,
+  natural: { w: 192, h: 192 },
+  crop: { x: 0.16667, y: 0.03125, w: 0.61458, h: 0.96354 },
+};
+
+/**
  * Crop fractions are relative to different totals on each axis, so the rendered
  * ratio has to fold in the asset's own aspect or every crop comes out squashed.
  */
@@ -81,7 +108,7 @@ function CroppedAsset({
   style,
   ...rest
 }: {
-  asset: AssetSpec;
+  asset: Pick<AssetSpec, "src" | "natural">;
   crop: Crop;
   className?: string;
   style?: React.CSSProperties;
@@ -138,12 +165,25 @@ export function BrandLockup({
     );
   }
 
-  return (
-    <CroppedAsset
-      asset={asset}
-      crop={variant === "mark" ? asset.mark : asset.full}
-      className={className}
-      {...a11y}
-    />
-  );
+  if (variant === "mark") {
+    // Both exports render; the `.dark` class on <html> picks one. CSS follows the theme
+    // that is actually applied (THEME_INIT_SCRIPT sets it before first paint), so the
+    // mark never shows the wrong variant while the theme store catches up.
+    return (
+      <span className={cn("inline-flex shrink-0", className)} {...a11y}>
+        <CroppedAsset
+          asset={MARK_ON_LIGHT}
+          crop={MARK_ON_LIGHT.crop}
+          className="h-full dark:hidden"
+        />
+        <CroppedAsset
+          asset={MARK_ON_DARK}
+          crop={MARK_ON_DARK.crop}
+          className="hidden h-full dark:block"
+        />
+      </span>
+    );
+  }
+
+  return <CroppedAsset asset={asset} crop={asset.full} className={className} {...a11y} />;
 }

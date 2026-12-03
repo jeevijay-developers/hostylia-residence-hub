@@ -4,14 +4,19 @@ import { useServerFn } from "@tanstack/react-start";
 import {
   Calendar as CalendarIcon,
   Check,
+  CheckCircle2,
   ChevronsUpDown,
+  Clock,
   FileMinus,
   Info,
   PiggyBank,
   ReceiptText,
   RotateCcw,
+  RotateCw,
+  Undo2,
   Wallet,
   X,
+  type LucideIcon,
 } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -29,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/dashboard/EmptyState";
+import { FilterChoiceGroup, FinanceFilterSheet } from "@/components/finance/FinanceFilterSheet";
 import { PaginationBar } from "@/components/dashboard/PaginationBar";
 import { ExportButton } from "@/components/reports/ExportButton";
 import { supabase } from "@/integrations/supabase/client";
@@ -107,15 +113,57 @@ function typeMeta(entryType: EntryType): {
   }
 }
 
+/** Friendly transaction title for each stored entry type (stored values are unchanged). */
+const ENTRY_TITLES: Record<EntryType, string> = {
+  DEPOSIT_CHARGED: "Deposit charged",
+  DEPOSIT_RECEIVED: "Deposit received",
+  DEDUCTION: "Deduction",
+  ADJUSTMENT: "Adjustment",
+  REFUND_INITIATED: "Refund initiated",
+  REFUND_COMPLETED: "Refund completed",
+  REVERSAL: "Reversal",
+};
+
 function statusMeta(entryType: EntryType): {
   label: string;
   variant: "success" | "warning" | "secondary";
+  icon: LucideIcon;
 } {
   // Every ledger row already represents a finalized movement except an
   // initiated-but-not-yet-paid-out refund, which is still in flight.
-  if (entryType === "REFUND_INITIATED") return { label: "Processing", variant: "warning" };
-  if (entryType === "REVERSAL") return { label: "Reversed", variant: "secondary" };
-  return { label: "Completed", variant: "success" };
+  if (entryType === "REFUND_INITIATED")
+    return { label: "Processing", variant: "warning", icon: Clock };
+  if (entryType === "REVERSAL") return { label: "Reversed", variant: "secondary", icon: Undo2 };
+  return { label: "Completed", variant: "success", icon: CheckCircle2 };
+}
+
+/** en-IN date ("05 Mar 2026") and time ("2:30 pm") for a ledger entry. */
+function entryDate(iso: string) {
+  return new Date(iso).toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+function entryTime(iso: string) {
+  return new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+}
+
+/** Local-time yyyy-mm-dd of a timestamp — the same day `entryDate` shows, comparable with a
+ * date input's value. */
+function localDayKey(iso: string) {
+  const d = new Date(iso);
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+/** yyyy-mm-dd (a date input's value) as an en-IN date, for the range label. */
+function inputDateLabel(value: string) {
+  const d = new Date(`${value}T00:00:00`);
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
 
 /** Short, honest reference derived from the entry's own allocation_id (the
@@ -244,8 +292,9 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
   const filteredRows = useMemo(() => {
     let rows = rowsWithBalance;
     if (filter !== "ALL") rows = rows.filter((e) => categoryOf(e.entry_type) === filter);
-    if (dateFrom) rows = rows.filter((e) => e.created_at.slice(0, 10) >= dateFrom);
-    if (dateTo) rows = rows.filter((e) => e.created_at.slice(0, 10) <= dateTo);
+    // Compare the local calendar day (the date each card / row shows), not the UTC day.
+    if (dateFrom) rows = rows.filter((e) => localDayKey(e.created_at) >= dateFrom);
+    if (dateTo) rows = rows.filter((e) => localDayKey(e.created_at) <= dateTo);
     return rows;
   }, [rowsWithBalance, filter, dateFrom, dateTo]);
 
@@ -259,7 +308,7 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
     {
       key: "created_at",
       label: "Date",
-      format: (v) => new Date(v as string).toLocaleString(),
+      format: (v) => new Date(v as string).toLocaleString("en-IN"),
     },
     { key: "description", label: "Description" },
     { key: "entry_type", label: "Type", format: (v) => typeMeta(v as EntryType).label },
@@ -275,12 +324,13 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
 
   const dateRangeLabel =
     dateFrom && dateTo
-      ? `${dateFrom} – ${dateTo}`
+      ? `${inputDateLabel(dateFrom)} – ${inputDateLabel(dateTo)}`
       : dateFrom
-        ? `From ${dateFrom}`
+        ? `From ${inputDateLabel(dateFrom)}`
         : dateTo
-          ? `Until ${dateTo}`
+          ? `Until ${inputDateLabel(dateTo)}`
           : "Select date range";
+  const sheetActiveCount = (filter === "ALL" ? 0 : 1) + (dateFrom || dateTo ? 1 : 0);
 
   return (
     <div className="space-y-4">
@@ -292,9 +342,17 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
               type="button"
               role="combobox"
               aria-expanded={studentPickerOpen}
-              className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/80 bg-background/60 px-3.5 py-2.5 text-left transition-colors hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={selectedStudent ? undefined : "Select a student"}
+              aria-busy={students.isLoading || undefined}
+              disabled={students.isLoading}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/80 bg-background/60 px-3.5 py-2.5 text-left transition-colors hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-70"
             >
-              {selectedStudent ? (
+              {students.isLoading ? (
+                <span className="flex min-w-0 items-center gap-3">
+                  <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+                  <span className="text-sm text-muted-foreground">Loading students…</span>
+                </span>
+              ) : selectedStudent ? (
                 <span className="flex min-w-0 items-center gap-3">
                   <Avatar className="h-9 w-9 shrink-0">
                     <AvatarFallback className="bg-primary/15 text-xs font-semibold text-primary">
@@ -328,7 +386,11 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
             <Command>
               <CommandInput placeholder="Search by name or admission number…" />
               <CommandList>
-                <CommandEmpty>No student found.</CommandEmpty>
+                <CommandEmpty>
+                  {students.isFetching && !students.data
+                    ? "Loading students…"
+                    : "No student found."}
+                </CommandEmpty>
                 <CommandGroup>
                   {(students.data ?? []).map((s) => {
                     const alloc = s.allocations?.find((a) => a.status === "ACTIVE") ?? null;
@@ -376,7 +438,31 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
         </Popover>
       </div>
 
-      {!studentId && (
+      {students.isError ? (
+        <div
+          role="alert"
+          className="flex flex-col items-center gap-3 rounded-2xl border border-border/80 bg-card p-6 text-center shadow-card-ambient"
+        >
+          <p className="text-sm text-muted-foreground">
+            We couldn't load the student list. Please try again.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 rounded-xl"
+            disabled={students.isFetching}
+            onClick={() => void students.refetch()}
+          >
+            <RotateCw
+              className={cn("h-4 w-4", students.isFetching && "animate-spin")}
+              aria-hidden="true"
+            />
+            Try again
+          </Button>
+        </div>
+      ) : null}
+
+      {!studentId && !students.isError && !students.isLoading && (
         <EmptyState
           title="Select a student"
           description="Choose a student above to view their deposit ledger."
@@ -391,7 +477,7 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
 
       {activeAllocationId && (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <SummaryCard
               icon={Wallet}
               label="Available Balance"
@@ -424,7 +510,68 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-2">
+            {/* Phones: type + date range live in a bottom sheet. */}
+            <FinanceFilterSheet
+              className="md:hidden"
+              title="Filter transactions"
+              description="Narrow the ledger by type and date."
+              activeCount={sheetActiveCount}
+              resultsLabel="Show transactions"
+              onReset={() => {
+                setFilter("ALL");
+                setDateFrom("");
+                setDateTo("");
+              }}
+            >
+              <FilterChoiceGroup
+                label="Type"
+                value={filter}
+                options={FILTER_TABS.map((t) => ({
+                  value: t.value,
+                  label: t.label,
+                  count: counts[t.value],
+                }))}
+                onChange={setFilter}
+              />
+              <div className="space-y-2">
+                <p className="text-sm font-semibold text-foreground">Date range</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="ledger-sheet-from"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      From
+                    </label>
+                    <Input
+                      id="ledger-sheet-from"
+                      type="date"
+                      value={dateFrom}
+                      max={dateTo || undefined}
+                      onChange={(e) => setDateFrom(e.target.value)}
+                      className="h-11 rounded-xl [color-scheme:light] dark:[color-scheme:dark]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="ledger-sheet-to"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      To
+                    </label>
+                    <Input
+                      id="ledger-sheet-to"
+                      type="date"
+                      value={dateTo}
+                      min={dateFrom || undefined}
+                      onChange={(e) => setDateTo(e.target.value)}
+                      className="h-11 rounded-xl [color-scheme:light] dark:[color-scheme:dark]"
+                    />
+                  </div>
+                </div>
+              </div>
+            </FinanceFilterSheet>
+            <div className="hidden flex-wrap gap-2 md:flex">
               {FILTER_TABS.map((tab) => (
                 <button
                   key={tab.value}
@@ -445,7 +592,7 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
             <div className="flex items-center gap-2">
               <Popover open={rangeOpen} onOpenChange={setRangeOpen}>
                 <PopoverTrigger asChild>
-                  <Button variant="outline" size="sm" className="gap-2">
+                  <Button variant="outline" size="sm" className="gap-2 max-md:hidden">
                     <CalendarIcon className="h-4 w-4" />
                     <span className="hidden sm:inline">Date Range</span>
                     <span className="text-xs text-muted-foreground">{dateRangeLabel}</span>
@@ -453,23 +600,35 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-72 space-y-3">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">From</label>
+                    <label
+                      htmlFor="ledger-range-from"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      From
+                    </label>
                     <Input
+                      id="ledger-range-from"
                       type="date"
                       value={dateFrom}
                       max={dateTo || undefined}
                       onChange={(e) => setDateFrom(e.target.value)}
-                      className="[color-scheme:dark]"
+                      className="[color-scheme:light] dark:[color-scheme:dark]"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">To</label>
+                    <label
+                      htmlFor="ledger-range-to"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      To
+                    </label>
                     <Input
+                      id="ledger-range-to"
                       type="date"
                       value={dateTo}
                       min={dateFrom || undefined}
                       onChange={(e) => setDateTo(e.target.value)}
-                      className="[color-scheme:dark]"
+                      className="[color-scheme:light] dark:[color-scheme:dark]"
                     />
                   </div>
                   <div className="flex justify-between gap-2">
@@ -490,6 +649,7 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
                 </PopoverContent>
               </Popover>
               <ExportButton
+                className="max-md:h-10 max-md:rounded-xl"
                 filename={`deposit-ledger-${selectedStudent?.admission_number ?? "student"}`}
                 title={`Deposit Ledger — ${selectedStudent?.full_name ?? ""}`}
                 rows={filteredRows}
@@ -514,13 +674,30 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
             </div>
 
             {ledgerQ.isLoading ? (
-              <div className="p-4">
+              <div className="p-4" aria-busy="true" aria-label="Loading transactions">
                 <Skeleton className="h-32 w-full rounded-xl" />
               </div>
             ) : ledgerQ.isError ? (
-              <p className="p-6 text-center text-sm text-destructive">
-                {ledgerQ.error instanceof Error ? ledgerQ.error.message : "Could not load ledger."}
-              </p>
+              <div role="alert" className="flex flex-col items-center gap-3 p-6 text-center">
+                <p className="text-sm text-destructive">
+                  {ledgerQ.error instanceof Error
+                    ? ledgerQ.error.message
+                    : "Could not load ledger."}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 rounded-xl"
+                  disabled={ledgerQ.isFetching}
+                  onClick={() => void ledgerQ.refetch()}
+                >
+                  <RotateCw
+                    className={cn("h-4 w-4", ledgerQ.isFetching && "animate-spin")}
+                    aria-hidden="true"
+                  />
+                  Try again
+                </Button>
+              </div>
             ) : filteredRows.length === 0 ? (
               <EmptyState
                 title="No transactions found"
@@ -532,7 +709,13 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
               />
             ) : (
               <>
-                <div className="overflow-x-auto">
+                {/* Phones: one card per transaction (the seven-column table would scroll sideways). */}
+                <ul className="divide-y divide-border/60 md:hidden">
+                  {pageRows.map((e) => (
+                    <LedgerEntryCard key={e.id} entry={e} />
+                  ))}
+                </ul>
+                <div className="hidden overflow-x-auto md:block">
                   <table className="w-full text-sm">
                     <thead className="border-b border-border/80 bg-card text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sm:text-xs">
                       <tr>
@@ -549,23 +732,17 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
                       {pageRows.map((e) => {
                         const type = typeMeta(e.entry_type);
                         const status = statusMeta(e.entry_type);
+                        const StatusIcon = status.icon;
                         return (
                           <tr key={e.id} className="transition-colors hover:bg-accent/20">
                             <td className="px-3 py-3 align-top text-xs text-muted-foreground sm:px-6 sm:py-4 sm:text-sm">
-                              {new Date(e.created_at).toLocaleDateString(undefined, {
-                                day: "2-digit",
-                                month: "short",
-                                year: "numeric",
-                              })}
+                              {entryDate(e.created_at)}
                               <div className="text-[10px] text-muted-foreground/70">
-                                {new Date(e.created_at).toLocaleTimeString(undefined, {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                })}
+                                {entryTime(e.created_at)}
                               </div>
                             </td>
                             <td className="px-3 py-3 align-top text-xs font-medium text-foreground sm:px-6 sm:py-4 sm:text-sm">
-                              {e.entry_type.replaceAll("_", " ")}
+                              {ENTRY_TITLES[e.entry_type] ?? e.entry_type.replaceAll("_", " ")}
                               {e.description ? (
                                 <div className="text-[11px] font-normal text-muted-foreground">
                                   {e.description}
@@ -599,7 +776,9 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
                                 variant={
                                   status.variant === "secondary" ? "outline" : status.variant
                                 }
+                                className="gap-1"
                               >
+                                <StatusIcon className="h-3 w-3" aria-hidden="true" />
                                 {status.label}
                               </Badge>
                             </td>
@@ -626,6 +805,64 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
   );
 }
 
+/** One ledger entry as a card row (phones): what, when, amount (+/-), running balance, status. */
+function LedgerEntryCard({ entry: e }: { entry: RowWithBalance }) {
+  const type = typeMeta(e.entry_type);
+  const status = statusMeta(e.entry_type);
+  const StatusIcon = status.icon;
+  const isCredit = e.direction === "CREDIT";
+  return (
+    <li className="space-y-2.5 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-foreground">
+            {ENTRY_TITLES[e.entry_type] ?? e.entry_type.replaceAll("_", " ")}
+          </p>
+          {e.description ? (
+            <p className="line-clamp-2 break-words text-xs text-muted-foreground">
+              {e.description}
+            </p>
+          ) : null}
+        </div>
+        <span
+          className={cn(
+            "shrink-0 text-base font-semibold tabular-nums",
+            isCredit ? "text-success" : "text-destructive",
+          )}
+        >
+          <span className="sr-only">{isCredit ? "Credit " : "Debit "}</span>
+          {isCredit ? "+" : "-"}
+          {formatInr(e.amount_paise)}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant={type.variant === "secondary" ? "outline" : type.variant}>
+          {type.label}
+        </Badge>
+        <Badge
+          variant={status.variant === "secondary" ? "outline" : status.variant}
+          className="gap-1"
+        >
+          <StatusIcon className="h-3 w-3" aria-hidden="true" />
+          {status.label}
+        </Badge>
+      </div>
+      <div className="flex items-end justify-between gap-3 text-xs">
+        <p className="min-w-0 text-muted-foreground">
+          {entryDate(e.created_at)} · {entryTime(e.created_at)}
+          <span className="block font-mono text-[11px]">{referenceOf(e.allocation_id)}</span>
+        </p>
+        <p className="shrink-0 text-right">
+          <span className="block text-muted-foreground">Balance</span>
+          <span className="font-semibold tabular-nums text-foreground">
+            {formatInr(e.balance_paise)}
+          </span>
+        </p>
+      </div>
+    </li>
+  );
+}
+
 function SummaryCard({
   icon: Icon,
   label,
@@ -642,18 +879,20 @@ function SummaryCard({
   infoTitle?: string;
 }) {
   return (
-    <div className="flex items-start gap-3 rounded-2xl border border-border/80 bg-card p-4 shadow-sm">
+    <div className="flex flex-col items-start gap-2.5 rounded-2xl border border-border/80 bg-card p-3.5 shadow-sm sm:flex-row sm:gap-3 sm:p-4">
       <span
         className={cn(
-          "grid h-11 w-11 shrink-0 place-items-center rounded-xl",
+          "grid h-10 w-10 shrink-0 place-items-center rounded-xl sm:h-11 sm:w-11",
           SOLID_TONE_CLASSES[tone],
         )}
       >
-        <Icon className="h-5 w-5" />
+        <Icon className="h-5 w-5" aria-hidden="true" />
       </span>
       <div className="min-w-0">
         <p className="truncate text-xs text-muted-foreground">{label}</p>
-        <p className="text-xl font-semibold text-foreground">{value}</p>
+        <p className="break-words text-lg font-semibold tabular-nums text-foreground sm:text-xl">
+          {value}
+        </p>
         <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
           {caption}
           {infoTitle ? (

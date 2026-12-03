@@ -10,6 +10,7 @@ import {
   Plus,
 } from "lucide-react";
 
+import { usePageChrome } from "@/components/dashboard/PageChromeContext";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatMonth } from "@/lib/attendance-day";
@@ -17,17 +18,25 @@ import { cn } from "@/lib/utils";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/** "Dec 2026" — the phone label of a `compactOnPhone` MonthPicker. */
+function shortMonth(value: string) {
+  return `${MONTHS[Number(value.slice(5, 7)) - 1] ?? ""} ${value.slice(0, 4)}`;
+}
+
 /** "November, 2026" month picker; months after `maxMonth` ("YYYY-MM") are disabled. */
 export function MonthPicker({
   value,
   maxMonth,
   onChange,
   className,
+  compactOnPhone = false,
 }: {
   value: string;
   maxMonth: string;
   onChange: (month: string) => void;
   className?: string;
+  /** Below sm: a short "Dec 2026" label without the chevron, so it can share a row. */
+  compactOnPhone?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState(() => Number(value.slice(0, 4)));
@@ -44,12 +53,22 @@ export function MonthPicker({
       <PopoverTrigger asChild>
         <Button
           variant="outline"
-          className={cn("h-10 gap-2 rounded-xl px-3.5", className)}
+          className={cn("h-10 gap-2 rounded-xl px-3.5", compactOnPhone && "max-sm:px-3", className)}
           aria-label={`Month: ${formatMonth(value)}`}
         >
           <CalendarDays className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          <span className="tabular-nums">{formatMonth(value)}</span>
-          <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          {compactOnPhone ? (
+            <>
+              <span className="tabular-nums max-sm:hidden">{formatMonth(value)}</span>
+              <span className="truncate tabular-nums sm:hidden">{shortMonth(value)}</span>
+            </>
+          ) : (
+            <span className="tabular-nums">{formatMonth(value)}</span>
+          )}
+          <ChevronDown
+            className={cn("h-4 w-4 text-muted-foreground", compactOnPhone && "max-sm:hidden")}
+            aria-hidden="true"
+          />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64 rounded-xl p-3">
@@ -122,6 +141,68 @@ export function AttendancePageHeader({
   /** Extra content before the actions (e.g. the Warden's property name). */
   extra?: ReactNode;
 }) {
+  const { hideTitle } = usePageChrome();
+  // Staff phones (hideTitle, below sm): one row — [month | export icon | Mark Attendance]
+  // with the month and the primary action as the two main columns (2 : 3). With
+  // only one action it is a plain two-column row. sm+ is the regular action row.
+  const exportIconOnly = hideTitle && !!onMarkAttendance;
+  const exportButton = onExport ? (
+    <Button
+      variant="outline"
+      className={cn(
+        "h-10 gap-2 rounded-xl",
+        hideTitle && (exportIconOnly ? "max-sm:w-10 max-sm:shrink-0 max-sm:px-0" : "max-sm:flex-1"),
+      )}
+      onClick={onExport}
+      disabled={isExporting}
+      title="Download the selected day's roster (with the current filters) as CSV"
+    >
+      {isExporting ? (
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      ) : (
+        <Download className="h-4 w-4" aria-hidden="true" />
+      )}
+      <span className={cn(exportIconOnly && "max-sm:sr-only")}>Export</span>
+    </Button>
+  ) : null;
+  const markButton = onMarkAttendance ? (
+    <Button
+      className={cn(
+        "h-10 gap-2 rounded-xl px-4 font-semibold",
+        hideTitle && "max-sm:min-w-0 max-sm:flex-[3_1_0%] max-sm:gap-1.5 max-sm:px-3",
+      )}
+      onClick={onMarkAttendance}
+    >
+      <Plus className="h-4 w-4" aria-hidden="true" />
+      Mark Attendance
+    </Button>
+  ) : null;
+
+  // The shell's top bar shows the screen title (Warden / Accountant): keep an
+  // sr-only <h1> and the actions only.
+  if (hideTitle) {
+    return (
+      <>
+        <h1 className="sr-only">Attendance</h1>
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 lg:justify-end">
+          {extra}
+          <MonthPicker
+            value={month}
+            maxMonth={maxMonth}
+            onChange={onMonthChange}
+            compactOnPhone
+            className={cn(
+              "max-sm:min-w-0",
+              onMarkAttendance ? "max-sm:flex-[2_1_0%]" : "max-sm:flex-1",
+            )}
+          />
+          {exportButton}
+          {markButton}
+        </div>
+      </>
+    );
+  }
+
   return (
     <header className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
       <div className="flex min-w-0 items-center gap-3 sm:gap-4">
@@ -140,28 +221,8 @@ export function AttendancePageHeader({
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         {extra}
         <MonthPicker value={month} maxMonth={maxMonth} onChange={onMonthChange} />
-        {onExport ? (
-          <Button
-            variant="outline"
-            className="h-10 gap-2 rounded-xl"
-            onClick={onExport}
-            disabled={isExporting}
-            title="Download the selected day's roster (with the current filters) as CSV"
-          >
-            {isExporting ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Download className="h-4 w-4" aria-hidden="true" />
-            )}
-            Export
-          </Button>
-        ) : null}
-        {onMarkAttendance ? (
-          <Button className="h-10 gap-2 rounded-xl px-4 font-semibold" onClick={onMarkAttendance}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Mark Attendance
-          </Button>
-        ) : null}
+        {exportButton}
+        {markButton}
       </div>
     </header>
   );

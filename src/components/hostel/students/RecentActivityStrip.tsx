@@ -66,7 +66,7 @@ export function RecentActivityStrip({ propertyId }: { propertyId: string }) {
             <Button
               variant="outline"
               size="sm"
-              className="mt-3"
+              className="mt-3 h-10 lg:h-8"
               onClick={() => activityQ.refetch()}
             >
               Try again

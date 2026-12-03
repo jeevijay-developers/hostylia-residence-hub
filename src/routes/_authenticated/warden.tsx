@@ -1,8 +1,9 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 import { DesktopShell } from "@/components/dashboard/DesktopShell";
+import { PageChromeProvider } from "@/components/dashboard/PageChromeContext";
 import { StudentBottomNav } from "@/components/dashboard/StudentBottomNav";
-import { SIDEBAR_NAV, BOTTOM_NAV, CENTER_NAV, type NavItem } from "@/lib/dashboard-nav";
-import { useWardenPermissions } from "@/lib/staff-scope";
+import { useWardenNav } from "@/components/warden/ui/useWardenNav";
+import type { NavItem } from "@/lib/dashboard-nav";
 
 export const Route = createFileRoute("/_authenticated/warden")({
   head: () => ({ meta: [{ title: "Warden — Hostylia" }, { name: "robots", content: "noindex" }] }),
@@ -11,46 +12,30 @@ export const Route = createFileRoute("/_authenticated/warden")({
 
 const NO_MORE_ITEMS: NavItem[] = [];
 
-// Finance keys the "Finance" sidebar item's synthetic "finance_any" module
-// resolves against — not a real `role_assignments.permissions` entry, just
-// "show the Finance nav item if any one of these is granted" (the landing
-// page at /warden/finance then filters its own cards per-key).
-const FINANCE_ANY_KEYS = ["fee_plans_view", "invoices_view", "payments_view", "refunds"];
-
 function WardenLayout() {
-  const { can: canModule } = useWardenPermissions();
-  // Same "no module tag = always visible" + "module tag -> gate on the
-  // matching PermissionKey" filtering student.tsx already applies, extended
-  // to Warden's own custom-permission matrix (admin.staff.tsx). The mobile
-  // "More" sheet stays empty — unchanged from before, not part of this fix.
-  const moduleFilter = (item: NavItem) => {
-    if (!item.module) return true;
-    if (item.module === "finance_any") return FINANCE_ANY_KEYS.some((k) => canModule(k));
-    return canModule(item.module);
-  };
-  const navItems = (SIDEBAR_NAV.WARDEN ?? []).filter(moduleFilter);
-  const bottomItems = (BOTTOM_NAV.WARDEN ?? []).filter(moduleFilter);
-  const rawCenter = CENTER_NAV.WARDEN;
-  const centerItem =
-    rawCenter && (!rawCenter.module || canModule(rawCenter.module)) ? rawCenter : undefined;
-
-  // Permitted sidebar modules that aren't already on the bottom bar (the
-  // bottom items + center action) — shown in the mobile profile dropdown.
-  const bottomTargets = new Set([...bottomItems.map((i) => i.to), centerItem?.to]);
-  const profileMenuItems = navItems.filter((item) => !bottomTargets.has(item.to));
+  // Permission-filtered nav (sidebar, bottom bar, centre action, and the
+  // secondary modules not on the bottom bar) — shared with the Daily Brief's
+  // "Quick access" grid via useWardenNav / useWardenSecondaryNav.
+  const { navItems, bottomItems, centerItem, secondaryItems } = useWardenNav();
 
   return (
     <DesktopShell
       allow={["WARDEN"]}
       navItems={navItems}
-      mobileProfileMenuItems={profileMenuItems}
+      // Below lg there is no hamburger: the secondary modules live in the
+      // avatar menu's "Tools" group (Topbar) and the Daily Brief's Quick access.
+      mobileProfileMenuItems={secondaryItems}
       hideMobileNavTrigger
       mobileHeaderScrollsWithContent
       mobileBottomNav={
         <StudentBottomNav items={bottomItems} centerItem={centerItem} moreItems={NO_MORE_ITEMS} />
       }
     >
-      <Outlet />
+      {/* The top bar shows every warden screen's title (back arrow + title, or
+          the brand on Home), so in-page headers render sr-only titles only. */}
+      <PageChromeProvider hideTitle>
+        <Outlet />
+      </PageChromeProvider>
     </DesktopShell>
   );
 }

@@ -138,11 +138,8 @@ export function StudentBottomNav({ items, centerItem, moreItems = [] }: StudentB
                       isMoreActive ? "text-primary" : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    <span className="relative">
-                      <MoreHorizontal className="h-5 w-5 shrink-0" />
-                      {isMoreActive && (
-                        <span className="absolute -top-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-primary shadow-tone-glow" />
-                      )}
+                    <span className={tabIndicatorClass(isMoreActive)}>
+                      <MoreHorizontal className="h-5 w-5 shrink-0" aria-hidden="true" />
                     </span>
                     <span className="w-full truncate text-center">More</span>
                   </button>
@@ -221,6 +218,18 @@ function CenterTarget({
 
 /* ── Reusable plain nav tab ─────────────────────────────────────────────── */
 
+/**
+ * The icon's slot in a tab. The active tab gets a tinted pill behind its icon as well as
+ * the primary label colour, so the current tab never relies on colour alone and needs no
+ * dot above it. Inactive tabs keep the same box so every icon and label stays aligned.
+ */
+function tabIndicatorClass(isActive: boolean): string {
+  return cn(
+    "grid h-7 w-12 max-w-full place-items-center rounded-full transition-colors",
+    isActive && "bg-primary/15",
+  );
+}
+
 function NavTab({ item, pathname }: { item: NavItem; pathname: string }) {
   const Icon = item.icon;
   const active = pathname === item.to || pathname.startsWith(`${item.to}/`);
@@ -234,9 +243,14 @@ function NavTab({ item, pathname }: { item: NavItem; pathname: string }) {
           onClick={showLockedToast}
           className="flex h-full w-full min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-[11px] sm:text-sm font-semibold text-muted-foreground/60"
         >
-          <span className="relative">
-            <Icon className="h-5 w-5 shrink-0" />
-            <Lock className="absolute -right-2 -top-1.5 h-3 w-3 text-muted-foreground" />
+          <span className={tabIndicatorClass(false)}>
+            <span className="relative">
+              <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <Lock
+                className="absolute -right-2 -top-1.5 h-3 w-3 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </span>
           </span>
           <span className="w-full truncate text-center">{item.label}</span>
         </button>
@@ -254,11 +268,8 @@ function NavTab({ item, pathname }: { item: NavItem; pathname: string }) {
           active ? "text-primary" : "text-muted-foreground hover:text-foreground",
         )}
       >
-        <span className="relative">
-          <Icon className="h-5 w-5 shrink-0" />
-          {active && (
-            <span className="absolute -top-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-primary shadow-tone-glow" />
-          )}
+        <span className={tabIndicatorClass(active)}>
+          <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
         </span>
         <span className="w-full truncate text-center">{item.label}</span>
       </Link>

@@ -1,19 +1,21 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
+
 import { ParentPageFrame } from "@/components/parent/ParentPageFrame";
-import { InvoiceList } from "@/components/parent/InvoiceList";
-import { SectionHeading } from "@/components/parent/SectionHeading";
+import { ParentPaymentsScreen } from "@/components/parent/payments/ParentPaymentsScreen";
+import { ParentScreen } from "@/components/parent/ui";
 
 export const Route = createFileRoute("/_authenticated/parent/payments")({
   component: ParentPaymentsPage,
 });
 
 function ParentPaymentsPage() {
+  const { t } = useTranslation();
   return (
-    <div className="space-y-6">
-      <SectionHeading>Payments</SectionHeading>
+    <ParentScreen title={t("parent.payments.title")}>
       <ParentPageFrame requirePermission="can_view_finance">
-        {(child) => <InvoiceList studentId={child.student_id} canPay={child.can_pay_fees} />}
+        {(child) => <ParentPaymentsScreen key={child.student_id} child={child} />}
       </ParentPageFrame>
-    </div>
+    </ParentScreen>
   );
 }

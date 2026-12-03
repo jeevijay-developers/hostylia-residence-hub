@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   ChevronLeft,
@@ -24,6 +24,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -50,6 +57,39 @@ import {
   type StudentsPermissions,
 } from "@/lib/students-access";
 import { cn } from "@/lib/utils";
+
+/**
+ * The student's name block: a link to their profile in this area, or plain text where the
+ * caller can't open profiles (an Accountant without a student key), so it never leads to a
+ * page that refuses them. `group` (for the name's hover colour) and the focus ring only apply
+ * to the link.
+ */
+function StudentProfileLink({
+  area,
+  id,
+  canOpen,
+  className,
+  children,
+}: {
+  area: StudentsArea;
+  id: string;
+  canOpen: boolean;
+  className: string;
+  children: ReactNode;
+}) {
+  if (!canOpen) return <div className={className}>{children}</div>;
+  return (
+    <Link
+      {...studentDetailLink(area, id)}
+      className={cn(
+        "group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        className,
+      )}
+    >
+      {children}
+    </Link>
+  );
+}
 
 const FILTER_META: Record<StudentFilter, { label: string; count: (c: StudentCounts) => number }> = {
   ALL: { label: "All", count: (c) => c.total },
@@ -117,6 +157,11 @@ function DuesCell({ dues }: { dues: DuesState }) {
 
 const Dash = () => <span className="text-muted-foreground">—</span>;
 
+/** `tel:` target for a stored phone (digits and a leading +). */
+function telHref(phone: string) {
+  return `tel:${phone.replace(/[^\d+]/g, "")}`;
+}
+
 /**
  * The property's students: search (name, admission ID, email, phone), status
  * chips with counts, 8 rows per page from the database, and each row's
@@ -169,25 +214,67 @@ export function StudentsDirectoryCard({
 
   return (
     <Card className="flex h-full min-w-0 flex-col rounded-2xl border-border/80 shadow-card-ambient">
-      <CardHeader className="space-y-3 pb-3">
+      <CardHeader className="space-y-3 pb-3 max-sm:px-4 max-sm:pt-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2.5 text-base font-semibold">
             <Users className="h-5 w-5 text-primary" aria-hidden="true" />
             Students directory
           </CardTitle>
-          <div className="relative w-full sm:w-72">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, ID, email or phone…"
-              aria-label="Search students by name, admission ID, email or phone"
-              className="h-9 rounded-xl pl-9 text-sm"
-            />
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <div className="relative min-w-0 flex-1 sm:w-72 sm:flex-none">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search name, ID, email or phone…"
+                aria-label="Search students by name, admission ID, email or phone"
+                className="h-10 rounded-xl pl-9 text-sm lg:h-9"
+              />
+            </div>
+            {/* Below lg the status chips collapse into one compact picker beside the search. */}
+            <Select
+              value={filter}
+              onValueChange={(v) => {
+                const next = STUDENT_FILTERS.find((f) => f === v);
+                if (next) setFilter(next);
+              }}
+            >
+              <SelectTrigger
+                className="h-10 w-auto max-w-[11rem] shrink-0 gap-2 rounded-xl text-sm lg:hidden"
+                aria-label="Filter students by status"
+              >
+                {/* Only the dot + label here: the counts live in the list, so the active
+                    filter stays readable at 360px instead of clipping mid-word. */}
+                <SelectValue>
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    {filter !== "ALL" ? <StudentStatusDot status={filter} /> : null}
+                    <span className="truncate">{FILTER_META[filter].label}</span>
+                  </span>
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent align="end">
+                {STUDENT_FILTERS.map((f) => {
+                  const meta = FILTER_META[f];
+                  return (
+                    <SelectItem key={f} value={f}>
+                      <span className="inline-flex items-center gap-2">
+                        {f !== "ALL" ? <StudentStatusDot status={f} /> : null}
+                        {meta.label}
+                        {counts ? (
+                          <span className="tabular-nums text-muted-foreground">
+                            ({meta.count(counts).toLocaleString("en-IN")})
+                          </span>
+                        ) : null}
+                      </span>
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
           </div>
         </div>
         {/* Radix supplies the roving tabindex and Arrow / Home / End keys. */}
@@ -200,7 +287,7 @@ export function StudentsDirectoryCard({
             if (next) setFilter(next);
           }}
           aria-label="Filter students by status"
-          className="justify-start gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]"
+          className="hidden justify-start gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] lg:flex"
         >
           {STUDENT_FILTERS.map((f) => {
             const meta = FILTER_META[f];
@@ -222,7 +309,7 @@ export function StudentsDirectoryCard({
           })}
         </ToggleGroup>
       </CardHeader>
-      <CardContent className="flex flex-1 flex-col">
+      <CardContent className="flex flex-1 flex-col max-sm:px-4 max-sm:pb-4">
         {dirQ.isLoading ? (
           <div className="space-y-2" aria-busy="true" aria-label="Loading students">
             {Array.from({ length: 6 }).map((_, i) => (
@@ -234,7 +321,12 @@ export function StudentsDirectoryCard({
             <p className="text-sm text-muted-foreground">
               Couldn’t load students right now. Please try again.
             </p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => dirQ.refetch()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3 h-10 lg:h-8"
+              onClick={() => dirQ.refetch()}
+            >
               Try again
             </Button>
           </div>
@@ -259,106 +351,178 @@ export function StudentsDirectoryCard({
             className={cn("transition-opacity", dirQ.isFetching && "opacity-70")}
             aria-busy={dirQ.isFetching}
           >
-            <Table className={showDues ? "min-w-[960px]" : "min-w-[860px]"}>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-10">#</TableHead>
-                  <TableHead>Student</TableHead>
-                  <TableHead>Admission ID</TableHead>
-                  <TableHead>Phone</TableHead>
-                  <TableHead>Guardian</TableHead>
-                  <TableHead>Room / Bed</TableHead>
-                  <TableHead>Status</TableHead>
-                  {showDues ? <TableHead>Dues</TableHead> : null}
-                  <TableHead className="w-12 text-right">
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((r, i) => (
-                  <TableRow key={r.id}>
-                    <TableCell className="text-muted-foreground tabular-nums">
-                      {page * DIRECTORY_PAGE_SIZE + i + 1}
-                    </TableCell>
-                    <TableCell>
-                      <Link
-                        {...studentDetailLink(area, r.id)}
-                        className="group flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <StudentAvatar id={r.id} name={r.full_name} />
-                        <span className="min-w-0">
-                          <span className="block max-w-[200px] truncate font-medium text-foreground group-hover:text-primary">
-                            {r.full_name}
-                          </span>
-                          <span className="block max-w-[200px] truncate text-xs text-muted-foreground">
-                            {r.email ?? "No email"}
-                          </span>
+            {/* Phones and tablets: one card per student (the table needs ~900px). */}
+            <ul className="divide-y divide-border/60 lg:hidden" aria-label="Students">
+              {rows.map((r) => {
+                const pending = r.stay ? PENDING_STAY[r.stay.allocationStatus] : undefined;
+                return (
+                  <li key={r.id} className="flex items-center gap-2 py-3 first:pt-0">
+                    <StudentProfileLink
+                      area={area}
+                      id={r.id}
+                      canOpen={permissions.canOpenDetail}
+                      className="flex min-w-0 flex-1 items-start gap-3 rounded-xl"
+                    >
+                      <StudentAvatar id={r.id} name={r.full_name} className="h-10 w-10 text-sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-foreground group-hover:text-primary">
+                          {r.full_name}
                         </span>
-                      </Link>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">
-                      {r.admission_number}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {r.phone ? (
-                        <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                          <Phone className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                          {formatPhone(r.phone)}
+                        <span className="block truncate text-xs text-muted-foreground">
+                          <span className="sr-only">Admission ID </span>
+                          {r.admission_number}
+                          {" · "}
+                          {r.stay ? (
+                            <>
+                              Room {r.stay.room} / {r.stay.bed}
+                            </>
+                          ) : (
+                            "No bed"
+                          )}
                         </span>
-                      ) : (
-                        <Dash />
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {r.guardian ? (
-                        <span className="block max-w-[170px]">
-                          <span className="block truncate text-foreground">{r.guardian.name}</span>
+                        {pending ? (
                           <span className="block truncate text-xs text-muted-foreground">
-                            {r.guardian.relationship ?? "Guardian"}
+                            {pending}
                           </span>
+                        ) : null}
+                        <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                          <StudentStatusPill status={r.archivedAt ? "ARCHIVED" : r.status} />
+                          {showDues ? <DuesCell dues={r.dues} /> : null}
                         </span>
-                      ) : (
-                        <Dash />
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {r.stay ? (
-                        <>
-                          <span className="block text-foreground">
-                            {r.stay.room} / {r.stay.bed}
-                          </span>
-                          {PENDING_STAY[r.stay.allocationStatus] ? (
-                            <span className="block text-xs text-muted-foreground">
-                              {PENDING_STAY[r.stay.allocationStatus]}
-                            </span>
-                          ) : null}
-                        </>
-                      ) : (
-                        <Dash />
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <StudentStatusPill status={r.archivedAt ? "ARCHIVED" : r.status} />
-                    </TableCell>
-                    {showDues ? (
-                      <TableCell className="text-sm">
-                        <DuesCell dues={r.dues} />
-                      </TableCell>
-                    ) : null}
-                    <TableCell className="text-right">
+                      </span>
+                    </StudentProfileLink>
+                    <div className="flex shrink-0 items-center">
+                      {r.phone ? (
+                        <Button
+                          asChild
+                          variant="ghost"
+                          size="icon"
+                          className="h-10 w-10 rounded-full text-primary"
+                        >
+                          <a href={telHref(r.phone)} aria-label={`Call ${r.full_name}`}>
+                            <Phone className="h-4 w-4" aria-hidden="true" />
+                          </a>
+                        </Button>
+                      ) : null}
                       <StudentRowActions
                         row={r}
                         propertyId={propertyId}
                         area={area}
                         permissions={permissions}
                         onOpenDialog={(kind) => setOpenDialog({ kind, row: r })}
+                        triggerClassName="h-10 w-10"
                       />
-                    </TableCell>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="hidden lg:block">
+              <Table className={showDues ? "min-w-[960px]" : "min-w-[860px]"}>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="w-10">#</TableHead>
+                    <TableHead>Student</TableHead>
+                    <TableHead>Admission ID</TableHead>
+                    <TableHead>Phone</TableHead>
+                    <TableHead>Guardian</TableHead>
+                    <TableHead>Room / Bed</TableHead>
+                    <TableHead>Status</TableHead>
+                    {showDues ? <TableHead>Dues</TableHead> : null}
+                    <TableHead className="w-12 text-right">
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((r, i) => (
+                    <TableRow key={r.id}>
+                      <TableCell className="text-muted-foreground tabular-nums">
+                        {page * DIRECTORY_PAGE_SIZE + i + 1}
+                      </TableCell>
+                      <TableCell>
+                        <StudentProfileLink
+                          area={area}
+                          id={r.id}
+                          canOpen={permissions.canOpenDetail}
+                          className="flex items-center gap-2.5 rounded-lg"
+                        >
+                          <StudentAvatar id={r.id} name={r.full_name} />
+                          <span className="min-w-0">
+                            <span className="block max-w-[200px] truncate font-medium text-foreground group-hover:text-primary">
+                              {r.full_name}
+                            </span>
+                            <span className="block max-w-[200px] truncate text-xs text-muted-foreground">
+                              {r.email ?? "No email"}
+                            </span>
+                          </span>
+                        </StudentProfileLink>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground">
+                        {r.admission_number}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {r.phone ? (
+                          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                            <Phone className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                            {formatPhone(r.phone)}
+                          </span>
+                        ) : (
+                          <Dash />
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {r.guardian ? (
+                          <span className="block max-w-[170px]">
+                            <span className="block truncate text-foreground">
+                              {r.guardian.name}
+                            </span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {r.guardian.relationship ?? "Guardian"}
+                            </span>
+                          </span>
+                        ) : (
+                          <Dash />
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {r.stay ? (
+                          <>
+                            <span className="block text-foreground">
+                              {r.stay.room} / {r.stay.bed}
+                            </span>
+                            {PENDING_STAY[r.stay.allocationStatus] ? (
+                              <span className="block text-xs text-muted-foreground">
+                                {PENDING_STAY[r.stay.allocationStatus]}
+                              </span>
+                            ) : null}
+                          </>
+                        ) : (
+                          <Dash />
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <StudentStatusPill status={r.archivedAt ? "ARCHIVED" : r.status} />
+                      </TableCell>
+                      {showDues ? (
+                        <TableCell className="text-sm">
+                          <DuesCell dues={r.dues} />
+                        </TableCell>
+                      ) : null}
+                      <TableCell className="text-right">
+                        <StudentRowActions
+                          row={r}
+                          propertyId={propertyId}
+                          area={area}
+                          permissions={permissions}
+                          onOpenDialog={(kind) => setOpenDialog({ kind, row: r })}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           </div>
         )}
 
@@ -377,7 +541,7 @@ export function StudentsDirectoryCard({
                 <Button
                   variant="outline"
                   size="icon"
-                  className="h-8 w-8 rounded-lg"
+                  className="h-10 w-10 rounded-lg lg:h-8 lg:w-8"
                   disabled={page === 0}
                   onClick={() => setPage(page - 1)}
                   aria-label="Previous page"
@@ -389,7 +553,11 @@ export function StudentsDirectoryCard({
                     key={p}
                     variant={p === page ? "default" : "ghost"}
                     size="icon"
-                    className="h-8 w-8 rounded-lg tabular-nums"
+                    className={cn(
+                      "h-10 w-10 rounded-lg tabular-nums lg:h-8 lg:w-8",
+                      // Phones keep just the current page between the arrows.
+                      p !== page && "max-sm:hidden",
+                    )}
                     onClick={() => setPage(p)}
                     aria-label={`Page ${p + 1}`}
                     aria-current={p === page ? "page" : undefined}
@@ -400,7 +568,7 @@ export function StudentsDirectoryCard({
                 <Button
                   variant="outline"
                   size="icon"
-                  className="h-8 w-8 rounded-lg"
+                  className="h-10 w-10 rounded-lg lg:h-8 lg:w-8"
                   disabled={page + 1 >= pages}
                   onClick={() => setPage(page + 1)}
                   aria-label="Next page"

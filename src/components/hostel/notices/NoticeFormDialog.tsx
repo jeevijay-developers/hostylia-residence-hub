@@ -9,6 +9,8 @@ import {
   AUDIENCE_LABEL,
   CATEGORY_META,
   CHANNEL_META,
+  NOTICE_DIALOG_MOBILE_FOOTER,
+  NOTICE_DIALOG_MOBILE_SHEET,
   audienceText,
 } from "@/components/hostel/notices/notice-meta";
 import {
@@ -320,7 +322,9 @@ export function NoticeFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !save.isPending && onOpenChange(v)}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent
+        className={cn("max-h-[92vh] overflow-y-auto sm:max-w-2xl", NOTICE_DIALOG_MOBILE_SHEET)}
+      >
         <DialogHeader>
           <DialogTitle>{isEdit ? "Edit notice" : "Create notice"}</DialogTitle>
           <DialogDescription>
@@ -607,7 +611,7 @@ export function NoticeFormDialog({
           ) : null}
         </div>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter className={cn("gap-2", NOTICE_DIALOG_MOBILE_FOOTER)}>
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={save.isPending}>
             Cancel
           </Button>

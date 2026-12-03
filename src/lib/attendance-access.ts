@@ -25,6 +25,12 @@ export interface AttendancePermissions {
   canExport: boolean;
   /** The monthly attendance summary (Reports module: reports_view). */
   canViewReports: boolean;
+  /**
+   * Link roster names to the student's profile. Admin and Warden: always. Accountant: only with a
+   * student key (students-access.ts accountantCanOpenStudentProfile), matching the
+   * /accountant/students/$id route guard.
+   */
+  canOpenStudent: boolean;
 }
 
 /** Hostel Admin: everything (each action still re-checked server-side). */
@@ -34,6 +40,7 @@ export const ADMIN_ATTENDANCE_PERMISSIONS: AttendancePermissions = {
   canReviewLeave: true,
   canExport: true,
   canViewReports: true,
+  canOpenStudent: true,
 };
 
 /**
@@ -44,13 +51,17 @@ export const ADMIN_ATTENDANCE_PERMISSIONS: AttendancePermissions = {
  * Export on the Attendance module — their attendance export is the monthly
  * summary under Reports (reports_view, "VX assigned").
  */
-export function staffAttendancePermissions(can: (key: string) => boolean): AttendancePermissions {
+export function staffAttendancePermissions(
+  can: (key: string) => boolean,
+  { canOpenStudent = true }: { canOpenStudent?: boolean } = {},
+): AttendancePermissions {
   return {
     canMark: can("attendance_create") || can("attendance_edit"),
     canClear: can("attendance_delete"),
     canReviewLeave: can("attendance_edit"),
     canExport: false,
     canViewReports: can("reports_view"),
+    canOpenStudent,
   };
 }
 

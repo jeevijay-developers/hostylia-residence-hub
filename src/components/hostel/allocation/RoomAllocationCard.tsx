@@ -134,7 +134,7 @@ function RoomActionsMenu({
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 shrink-0 rounded-lg text-muted-foreground"
+          className="h-10 w-10 shrink-0 rounded-lg text-muted-foreground lg:h-8 lg:w-8"
           aria-label={`Actions for ${roomTitle(room)}`}
         >
           <MoreVertical className="h-4 w-4" />

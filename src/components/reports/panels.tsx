@@ -118,11 +118,17 @@ export function OccupancyReportPanel({
   propertyId,
   showExport = true,
   showPropertyTotal = false,
+  kpiGridClassName,
 }: {
   propertyId: string;
   showExport?: boolean;
   /** Adds a "Property Total" summary row under the block rows (not another block; not in the chart). */
   showPropertyTotal?: boolean;
+  /**
+   * Extra classes merged onto the KPI grid (e.g. "grid-cols-2" for two-up tiles on phones).
+   * Omitted = the original one-column phone layout (Admin / Warden, unchanged).
+   */
+  kpiGridClassName?: string;
 }) {
   const fn = useServerFn(getOccupancyReport);
   const q = useQuery({
@@ -140,7 +146,12 @@ export function OccupancyReportPanel({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4",
+          kpiGridClassName,
+        )}
+      >
         <FinanceKpiTile
           {...kpi}
           icon={BedDouble}

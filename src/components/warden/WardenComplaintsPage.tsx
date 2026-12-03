@@ -1,10 +1,13 @@
 import { useRouterState, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, ShieldOff } from "lucide-react";
-
 import { ComplaintsWorkspace } from "@/components/hostel/complaints/ComplaintsWorkspace";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  NoPermissionState,
+  NoPropertyState,
+  StaffScreenSkeleton,
+} from "@/components/warden/attendance/StaffScreenStates";
+import { ComplaintPhoneKpis } from "@/components/warden/complaints/ComplaintPhoneKpis";
+import { WardenErrorState, WardenScreen } from "@/components/warden/ui";
 import { supabase } from "@/integrations/supabase/client";
 import {
   accountantComplaintsPermissions,
@@ -25,6 +28,11 @@ import { complaintsSearchSchema } from "@/schemas/staff-search";
  * wardenComplaintsPermissions over the Warden's resolver, accountantComplaintsPermissions over the
  * Accountant's (see complaints-access.ts). Both routes keep their StaffModuleGuard (`complaints`)
  * and the ?status= / ?complaintId= deep links.
+ *
+ * Phones get a compact 2x2 of the numbers. Warden phones (`mobileFirst`) also get
+ * search + one Filter sheet, compact list rows and a pager in the card header; the
+ * Accountant keeps the card list with 40px status tabs and inline selects.
+ * From md the table / Kanban board is unchanged.
  */
 export function WardenComplaintsPage() {
   const isAccountantView = useRouterState({
@@ -72,47 +80,35 @@ function StaffComplaintsWorkspace({ area }: { area: "warden" | "accountant" }) {
 
   if (isLoading) {
     return (
-      <div className="space-y-5" aria-busy="true" aria-label="Loading complaints">
-        <Skeleton className="h-12 rounded-2xl" />
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-24 rounded-2xl" />
-          ))}
-        </div>
-        <Skeleton className="h-96 rounded-2xl" />
-      </div>
+      <WardenScreen title="Complaints" width="wide">
+        <StaffScreenSkeleton label="Loading complaints" />
+      </WardenScreen>
     );
   }
 
   const isError = roleQ.isError || propQ.isError || propertyRowQ.isError;
   if (isError) {
     return (
-      <div className="rounded-2xl border border-border/80 bg-card p-8 text-center" role="alert">
-        <p className="text-sm text-foreground">We couldn't load your property. Please try again.</p>
-        <Button
-          variant="outline"
-          className="mt-4"
-          onClick={() => {
+      <WardenScreen title="Complaints" width="wide">
+        <WardenErrorState
+          title="Couldn't load your property"
+          onRetry={() => {
             if (roleQ.isError) void roleQ.refetch();
             if (propQ.isError) void propQ.refetch();
             if (propertyRowQ.isError) void propertyRowQ.refetch();
           }}
-        >
-          Try again
-        </Button>
-      </div>
+          isRetrying={roleQ.isFetching || propQ.isFetching || propertyRowQ.isFetching}
+        />
+      </WardenScreen>
     );
   }
 
   const property = propertyRowQ.data ?? null;
   if (!tenantId || !property) {
     return (
-      <div className="rounded-2xl border border-dashed border-border/80 bg-card p-8 text-center">
-        <Building2 className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden="true" />
-        <p className="mt-3 text-sm text-foreground">
-          No property is assigned to your account yet — contact your Hostel Admin.
-        </p>
-      </div>
+      <WardenScreen title="Complaints" width="wide">
+        <NoPropertyState />
+      </WardenScreen>
     );
   }
 
@@ -120,37 +116,38 @@ function StaffComplaintsWorkspace({ area }: { area: "warden" | "accountant" }) {
   // the same check in case the permission changes while the page is open.
   if (!can("complaints")) {
     return (
-      <div className="rounded-2xl border border-border/80 bg-card p-8 text-center" role="alert">
-        <ShieldOff className="mx-auto h-6 w-6 text-destructive" aria-hidden="true" />
-        <p className="mt-3 text-sm text-foreground">
-          You don't have permission to view complaints. Ask your Hostel Admin for access.
-        </p>
-      </div>
+      <WardenScreen title="Complaints" width="wide">
+        <NoPermissionState what="complaints" />
+      </WardenScreen>
     );
   }
 
+  // No WardenScreen title: the workspace's ModulePageHeader renders the screen's <h1>
+  // (sr-only under the Warden layout, where the top bar shows the title).
   return (
-    <ComplaintsWorkspace
-      // Remount per property so search, filters, pages and open dialogs never leak across.
-      key={property.id}
-      tenantId={tenantId}
-      propertyId={property.id}
-      propertySlug={String(property.slug)}
-      area={area}
-      permissions={
-        area === "accountant"
-          ? accountantComplaintsPermissions(can, blockId)
-          : wardenComplaintsPermissions(can, blockId)
-      }
-      initialStatus={status}
-      initialComplaintId={complaintId}
-      showTitle
-      headerExtra={
-        <span className="inline-flex h-9 items-center gap-2 rounded-xl border border-border/80 px-3 text-sm text-muted-foreground">
-          <Building2 className="h-4 w-4" aria-hidden="true" />
-          {property.name}
-        </span>
-      }
-    />
+    <WardenScreen width="wide">
+      <ComplaintsWorkspace
+        // Remount per property so search, filters, pages and open dialogs never leak across.
+        key={property.id}
+        tenantId={tenantId}
+        propertyId={property.id}
+        propertySlug={String(property.slug)}
+        area={area}
+        permissions={
+          area === "accountant"
+            ? accountantComplaintsPermissions(can, blockId)
+            : wardenComplaintsPermissions(can, blockId)
+        }
+        initialStatus={status}
+        initialComplaintId={complaintId}
+        showTitle
+        // Phones (Warden and Accountant): a compact 2x2 of the numbers so the list starts near
+        // the top. Same stats query as the KPI tiles, so no extra request or wider read.
+        phoneKpis={<ComplaintPhoneKpis propertyId={property.id} />}
+        // Warden phones: Export on the right, search + one Filter sheet (sort and every
+        // filter), compact rows and a header pager. The Accountant keeps today's phone layout.
+        mobileFirst={area === "warden"}
+      />
+    </WardenScreen>
   );
 }

@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { ParentPageFrame } from "@/components/parent/ParentPageFrame";
-import { ComplaintTrackerList } from "@/components/parent/ComplaintTrackerList";
-import { ParentComplaintForm } from "@/components/parent/ParentComplaintForm";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { useResolvedRole } from "@/lib/user-role";
+import { ParentComplaintsScreen } from "@/components/parent/complaints/ParentComplaintsScreen";
+import { ParentPageFrame, useParentChild } from "@/components/parent/ParentPageFrame";
+import { ParentScreen } from "@/components/parent/ui";
+import type { ParentChild } from "@/lib/parent";
 
 export const Route = createFileRoute("/_authenticated/parent/complaints")({
   // `complaintId` lets a notification jump straight to that complaint.
@@ -14,27 +14,26 @@ export const Route = createFileRoute("/_authenticated/parent/complaints")({
 });
 
 function ParentComplaintsPage() {
-  const { data: role } = useResolvedRole();
+  const { t } = useTranslation();
   const { complaintId } = Route.useSearch();
   return (
-    <div className="space-y-6">
+    <ParentScreen title={t("parent.complaints.title")}>
       <ParentPageFrame requirePermission="can_view_complaints">
-        {(child) => (
-          <div className="space-y-6">
-            {child.can_create_complaints && role?.userId && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">File a complaint</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <ParentComplaintForm child={child} userId={role.userId} />
-                </CardContent>
-              </Card>
-            )}
-            <ComplaintTrackerList studentId={child.student_id} highlightId={complaintId} />
-          </div>
-        )}
+        {(child) => <ComplaintsForChild child={child} highlightId={complaintId} />}
       </ParentPageFrame>
-    </div>
+    </ParentScreen>
+  );
+}
+
+function ComplaintsForChild({ child, highlightId }: { child: ParentChild; highlightId?: string }) {
+  const { userId } = useParentChild();
+  // Keyed by child so the filter, open form and details sheet reset on switch.
+  return (
+    <ParentComplaintsScreen
+      key={child.student_id}
+      child={child}
+      userId={userId}
+      highlightId={highlightId}
+    />
   );
 }

@@ -1,9 +1,12 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { DesktopShell } from "@/components/dashboard/DesktopShell";
+import { PageChromeProvider } from "@/components/dashboard/PageChromeContext";
 import { StudentBottomNav } from "@/components/dashboard/StudentBottomNav";
-import { SIDEBAR_NAV, BOTTOM_NAV, MORE_NAV, CENTER_NAV, type NavItem } from "@/lib/dashboard-nav";
-import { useAccountantPermissions } from "@/lib/staff-scope";
+import { useAccountantNav } from "@/components/accountant/ui/useAccountantNav";
+import type { NavItem } from "@/lib/dashboard-nav";
+
+const NO_MORE_ITEMS: NavItem[] = [];
 
 function AccountantLayout() {
   // Lock html/body scroll while on the Accountant section so only the
@@ -20,33 +23,30 @@ function AccountantLayout() {
     };
   }, []);
 
-  const { can: canModule } = useAccountantPermissions();
-  // Same "no module tag = always visible" + "module tag -> gate on the
-  // matching PermissionKey" filtering student.tsx/warden.tsx apply, extended
-  // to Accountant's own custom-permission matrix (admin.staff.tsx).
-  const moduleFilter = (item: NavItem) => !item.module || canModule(item.module);
-  const navItems = (SIDEBAR_NAV.ACCOUNTANT ?? []).filter(moduleFilter);
-  const bottomItems = (BOTTOM_NAV.ACCOUNTANT ?? []).filter(moduleFilter);
-  // Deposit Ledger now lives on the bottom bar; the rest of the former "More"
-  // list moves into the mobile hamburger drawer (same permission filter).
-  const bottomTargets = new Set(bottomItems.map((i) => i.to));
-  const drawerItems = (MORE_NAV.ACCOUNTANT ?? [])
-    .filter(moduleFilter)
-    .filter((i) => !bottomTargets.has(i.to));
-  const rawCenter = CENTER_NAV.ACCOUNTANT;
-  const centerItem =
-    rawCenter && (!rawCenter.module || canModule(rawCenter.module)) ? rawCenter : undefined;
+  // Permission-filtered nav (sidebar, bottom bar, centre action, and the
+  // secondary modules not on the bottom bar) — shared with any in-page quick
+  // access grid via useAccountantNav / useAccountantSecondaryNav.
+  const { navItems, bottomItems, centerItem, secondaryItems } = useAccountantNav();
 
   return (
     <DesktopShell
       allow={["ACCOUNTANT"]}
       navItems={navItems}
+      // Below lg there is no hamburger: the secondary modules live in the
+      // avatar menu's "Tools" group (Topbar).
+      mobileProfileMenuItems={secondaryItems}
       hideMobileNavTrigger
       mobileHeaderScrollsWithContent
-      mobileProfileMenuItems={drawerItems}
-      mobileBottomNav={<StudentBottomNav items={bottomItems} centerItem={centerItem} />}
+      mobileBottomNav={
+        <StudentBottomNav items={bottomItems} centerItem={centerItem} moreItems={NO_MORE_ITEMS} />
+      }
     >
-      <Outlet />
+      {/* The top bar shows every accountant screen's title (back arrow + title,
+          or the brand on the Dashboard), so in-page headers render sr-only
+          titles only. */}
+      <PageChromeProvider hideTitle>
+        <Outlet />
+      </PageChromeProvider>
     </DesktopShell>
   );
 }

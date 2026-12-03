@@ -46,7 +46,7 @@ const DETAIL_ROUTES: Record<string, StudentRouteMeta> = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function isIdSegment(segment: string): boolean {
+export function isIdSegment(segment: string): boolean {
   return UUID_RE.test(segment) || /^\d+$/.test(segment);
 }
 
@@ -59,7 +59,7 @@ function safeDecode(segment: string): string {
 }
 
 /** "gate-pass" -> "Gate Pass". */
-function humanise(segment: string): string {
+export function humanise(segment: string): string {
   return segment
     .split(/[-_\s]+/)
     .filter(Boolean)
@@ -68,7 +68,7 @@ function humanise(segment: string): string {
 }
 
 /** Path segments with empty ones (leading/trailing/double slashes) dropped. */
-function pathSegments(pathname: string): string[] {
+export function pathSegments(pathname: string): string[] {
   return pathname.split("/").filter(Boolean).map(safeDecode);
 }
 

@@ -8,7 +8,7 @@ import { WardenComplaintsPage } from "@/components/warden/WardenComplaintsPage";
 export const Route = createFileRoute("/_authenticated/accountant/complaints")({
   validateSearch: complaintsSearchSchema,
   component: () => (
-    <StaffModuleGuard role="ACCOUNTANT" module="complaints">
+    <StaffModuleGuard role="ACCOUNTANT" module="complaints" title="Complaints">
       <WardenComplaintsPage />
     </StaffModuleGuard>
   ),

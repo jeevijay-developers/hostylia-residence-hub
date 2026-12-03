@@ -38,7 +38,7 @@ export function CardPager({
       <Button
         variant="ghost"
         size="icon"
-        className="h-8 w-8 rounded-lg"
+        className="h-10 w-10 rounded-lg lg:h-8 lg:w-8"
         disabled={page === 0}
         onClick={() => onPageChange(page - 1)}
         aria-label={`Previous ${label}`}
@@ -51,7 +51,7 @@ export function CardPager({
       <Button
         variant="ghost"
         size="icon"
-        className="h-8 w-8 rounded-lg"
+        className="h-10 w-10 rounded-lg lg:h-8 lg:w-8"
         disabled={page + 1 >= pages}
         onClick={() => onPageChange(page + 1)}
         aria-label={`Next ${label}`}
@@ -111,7 +111,11 @@ function KycRow({ row, canReview }: { row: KycQueueRow; canReview: boolean }) {
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-        <KycDocumentViewButton documentId={row.documentId} documentType={row.documentType} />
+        <KycDocumentViewButton
+          documentId={row.documentId}
+          documentType={row.documentType}
+          className="h-10 lg:h-8"
+        />
         {canReview ? (
           <>
             <Popover open={rejectOpen} onOpenChange={setRejectOpen}>
@@ -120,7 +124,7 @@ function KycRow({ row, canReview }: { row: KycQueueRow; canReview: boolean }) {
                   size="sm"
                   variant="outline"
                   disabled={decide.isPending}
-                  className="text-destructive hover:text-destructive"
+                  className="h-10 text-destructive hover:text-destructive lg:h-8"
                 >
                   <X className="h-4 w-4" aria-hidden="true" /> Reject
                 </Button>
@@ -154,7 +158,12 @@ function KycRow({ row, canReview }: { row: KycQueueRow; canReview: boolean }) {
                 </div>
               </PopoverContent>
             </Popover>
-            <Button size="sm" disabled={decide.isPending} onClick={() => run("VERIFIED")}>
+            <Button
+              size="sm"
+              className="h-10 lg:h-8"
+              disabled={decide.isPending}
+              onClick={() => run("VERIFIED")}
+            >
               {decide.isPending && decide.variables?.decision === "VERIFIED" ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
@@ -218,7 +227,12 @@ export function KycApprovalsCard({
         ) : kycQ.isError ? (
           <div className="py-6 text-center" role="alert">
             <p className="text-sm text-muted-foreground">Couldn’t load KYC documents.</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => kycQ.refetch()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3 h-10 lg:h-8"
+              onClick={() => kycQ.refetch()}
+            >
               Try again
             </Button>
           </div>

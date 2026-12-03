@@ -5,7 +5,9 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, ArrowLeft, CheckCircle2, DoorOpen, Loader2 } from "lucide-react";
 
+import { usePageChrome } from "@/components/dashboard/PageChromeContext";
 import { PageHeader } from "@/components/dashboard/PageHeader";
+import { MoveOutStudentBanner } from "@/components/warden/students/MoveOutStudentBanner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,6 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { formatInr } from "@/lib/finance";
+import { formatIstDate } from "@/lib/ist";
 import { initiateRefund } from "@/lib/finance.functions";
 import { moveOutAllocation, previewMoveOut } from "@/lib/student.functions";
 
@@ -52,6 +55,9 @@ interface MoveOutWizardProps {
  */
 export function MoveOutWizard({ studentId, area, canInitiateRefund }: MoveOutWizardProps) {
   const qc = useQueryClient();
+  // Warden layout: the top bar shows the title and PageHeader drops its subtitle,
+  // so the student is shown in a banner instead of the in-page Back link.
+  const { hideTitle } = usePageChrome();
   const [actualEnd, setActualEnd] = useState<string>(todayIst());
   const [completedAllocationId, setCompletedAllocationId] = useState<string | null>(null);
 
@@ -143,9 +149,17 @@ export function MoveOutWizard({ studentId, area, canInitiateRefund }: MoveOutWiz
 
   return (
     <div className="space-y-6">
-      <Button asChild variant="ghost" size="sm">
-        {backLink}
-      </Button>
+      {hideTitle && area === "warden" ? (
+        <MoveOutStudentBanner
+          studentId={studentId}
+          student={studentQ.data ?? null}
+          isLoading={studentQ.isLoading}
+        />
+      ) : (
+        <Button asChild variant="ghost" size="sm">
+          {backLink}
+        </Button>
+      )}
       <PageHeader
         title="Move out"
         description={
@@ -171,13 +185,16 @@ export function MoveOutWizard({ studentId, area, canInitiateRefund }: MoveOutWiz
               <CardContent className="grid gap-4 sm:grid-cols-2">
                 <Info
                   label="Notice given on"
+                  value={alloc.notice_given_at ? formatIstDate(alloc.notice_given_at) : "—"}
+                />
+                <Info
+                  label="Proposed move-out date"
                   value={
-                    alloc.notice_given_at
-                      ? new Date(alloc.notice_given_at).toLocaleDateString("en-IN")
+                    alloc.requested_move_out_date
+                      ? formatIstDate(alloc.requested_move_out_date)
                       : "—"
                   }
                 />
-                <Info label="Proposed move-out date" value={alloc.requested_move_out_date ?? "—"} />
                 <div className="sm:col-span-2">
                   <Info label="Reason" value={alloc.notice_reason ?? "—"} />
                 </div>
@@ -206,8 +223,14 @@ export function MoveOutWizard({ studentId, area, canInitiateRefund }: MoveOutWiz
               <CardContent className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Info label="Notice period" value={`${alloc.notice_period_days ?? 0} days`} />
-                  <Info label="Lock-in until" value={alloc.lock_in_until ?? "—"} />
-                  <Info label="Earliest permissible move-out" value={earliest ?? "…"} />
+                  <Info
+                    label="Lock-in until"
+                    value={alloc.lock_in_until ? formatIstDate(alloc.lock_in_until) : "—"}
+                  />
+                  <Info
+                    label="Earliest permissible move-out"
+                    value={earliest ? formatIstDate(earliest) : "…"}
+                  />
                   <Info
                     label="Provisional refund"
                     value={formatInr(
@@ -231,8 +254,8 @@ export function MoveOutWizard({ studentId, area, canInitiateRefund }: MoveOutWiz
                   {dateTooEarly && (
                     <p className="mt-1.5 flex items-center gap-1.5 text-xs text-warning">
                       <AlertTriangle className="h-3.5 w-3.5" />
-                      Earlier than the earliest permissible date ({earliest}) under the notice
-                      period / lock-in.
+                      Earlier than the earliest permissible date ({formatIstDate(earliest)}) under
+                      the notice period / lock-in.
                     </p>
                   )}
                 </div>
@@ -261,7 +284,9 @@ export function MoveOutWizard({ studentId, area, canInitiateRefund }: MoveOutWiz
               <CardContent className="space-y-4">
                 <p className="text-sm text-muted-foreground">
                   The allocation is closed and the bed has been released.
-                  {alloc.actual_end_date ? ` Moved out on ${alloc.actual_end_date}.` : ""}
+                  {alloc.actual_end_date
+                    ? ` Moved out on ${formatIstDate(alloc.actual_end_date)}.`
+                    : ""}
                 </p>
                 <SettlementTable settlement={settlement} isLoading={previewQ.isLoading} />
                 {settlement && settlement.shortfall_paise > 0 && (
@@ -344,7 +369,9 @@ function SettlementTable({
                 <tr key={inv.id}>
                   <td className="px-3 py-2">
                     {inv.invoice_number}
-                    <span className="ml-2 text-xs text-muted-foreground">due {inv.due_date}</span>
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      due {formatIstDate(inv.due_date)}
+                    </span>
                   </td>
                   <td className="px-3 py-2 text-right">{formatInr(inv.balance_paise)}</td>
                   <td className="px-3 py-2 text-right">{formatInr(inv.deduct_paise)}</td>

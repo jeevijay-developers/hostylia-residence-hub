@@ -17,8 +17,29 @@ import { IconFormField as FormField } from "@/components/ui/icon-field";
 import { supabase } from "@/integrations/supabase/client";
 import { initiateRefund } from "@/lib/finance.functions";
 import { formatInr } from "@/lib/finance";
+import { cn } from "@/lib/utils";
 
-export function RefundRequestForm({ propertyId }: { propertyId: string }) {
+// Stored values are unchanged; only the labels are friendlier.
+const REFUND_MODES = [
+  { value: "ORIGINAL_METHOD", label: "Original payment method" },
+  { value: "BANK_TRANSFER", label: "Bank transfer" },
+  { value: "CASH", label: "Cash" },
+  { value: "OTHER", label: "Other" },
+] as const;
+
+export function RefundRequestForm({
+  propertyId,
+  fitPaymentPickerToPhone = false,
+}: {
+  propertyId: string;
+  /**
+   * Payment picker sized for narrow screens: each option shows the number and amount on one line
+   * and the resident below (the dropdown never grows wider than the screen), the closed field
+   * shows "number · amount", and a hint under it repeats the paid amount and resident. Off by
+   * default (Admin, Warden keep the one-line options).
+   */
+  fitPaymentPickerToPhone?: boolean;
+}) {
   const qc = useQueryClient();
   const submit = useServerFn(initiateRefund);
   const [paymentId, setPaymentId] = useState("");
@@ -64,6 +85,10 @@ export function RefundRequestForm({ propertyId }: { propertyId: string }) {
     onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
   });
 
+  const selectedPayment = fitPaymentPickerToPhone
+    ? ((payments.data ?? []).find((p) => p.id === paymentId) ?? null)
+    : null;
+
   return (
     <div className="space-y-5 rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient sm:p-6">
       <div className="flex items-center gap-3 border-b border-border/80 pb-4">
@@ -83,22 +108,63 @@ export function RefundRequestForm({ propertyId }: { propertyId: string }) {
       <div className="space-y-4">
         <FormField icon={FileText} label="Payment *">
           <Select value={paymentId} onValueChange={setPaymentId}>
-            <SelectTrigger>
-              <SelectValue placeholder="Choose payment" />
+            <SelectTrigger aria-label="Payment to refund">
+              <SelectValue
+                placeholder={
+                  payments.isLoading
+                    ? "Loading payments…"
+                    : payments.isError
+                      ? "Couldn't load payments"
+                      : "Choose payment"
+                }
+              >
+                {selectedPayment
+                  ? `${selectedPayment.payment_number} · ${formatInr(selectedPayment.amount_paise)}`
+                  : undefined}
+              </SelectValue>
             </SelectTrigger>
-            <SelectContent>
-              {(payments.data ?? []).map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.payment_number} — {p.students?.full_name ?? "—"} — {formatInr(p.amount_paise)}
-                </SelectItem>
-              ))}
+            <SelectContent className={cn(fitPaymentPickerToPhone && "max-w-[calc(100vw-2rem)]")}>
+              {(payments.data ?? []).map((p) =>
+                fitPaymentPickerToPhone ? (
+                  <SelectItem key={p.id} value={p.id} className="py-2">
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="font-medium">{p.payment_number}</span>
+                        <span className="shrink-0 font-semibold tabular-nums">
+                          {formatInr(p.amount_paise)}
+                        </span>
+                      </span>
+                      <span className="whitespace-normal break-words text-xs text-muted-foreground">
+                        {p.students?.full_name ?? "—"}
+                      </span>
+                    </span>
+                  </SelectItem>
+                ) : (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.payment_number} — {p.students?.full_name ?? "—"} —{" "}
+                    {formatInr(p.amount_paise)}
+                  </SelectItem>
+                ),
+              )}
             </SelectContent>
           </Select>
+          {selectedPayment ? (
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              Paid{" "}
+              <span className="font-semibold tabular-nums text-foreground">
+                {formatInr(selectedPayment.amount_paise)}
+              </span>
+              {selectedPayment.students?.full_name
+                ? ` by ${selectedPayment.students.full_name}`
+                : null}
+            </p>
+          ) : null}
         </FormField>
         <FormField icon={IndianRupee} label="Amount (INR) *" htmlFor="refund-amount">
           <Input
             id="refund-amount"
             type="number"
+            inputMode="decimal"
             step="0.01"
             placeholder="Enter amount"
             value={amount}
@@ -106,14 +172,20 @@ export function RefundRequestForm({ propertyId }: { propertyId: string }) {
           />
         </FormField>
         <FormField icon={CreditCard} label="Mode">
-          <Select value={mode} onValueChange={(v) => setMode(v as never)}>
-            <SelectTrigger>
+          <Select
+            value={mode}
+            onValueChange={(v) => {
+              const next = REFUND_MODES.find((x) => x.value === v);
+              if (next) setMode(next.value);
+            }}
+          >
+            <SelectTrigger aria-label="Refund mode">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {["ORIGINAL_METHOD", "BANK_TRANSFER", "CASH", "OTHER"].map((x) => (
-                <SelectItem key={x} value={x}>
-                  {x}
+              {REFUND_MODES.map((x) => (
+                <SelectItem key={x.value} value={x.value}>
+                  {x.label}
                 </SelectItem>
               ))}
             </SelectContent>

@@ -1,6 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRightLeft,
+  ChevronLeft,
+  ChevronRight,
   CircleAlert,
   CircleDot,
   Columns3,
@@ -18,10 +20,12 @@ import {
   ComplaintNumberPill,
   ComplaintPriorityPill,
   ComplaintSlaPill,
+  ComplaintSlaText,
   ComplaintStatusPill,
 } from "@/components/hostel/complaints/ComplaintBadges";
 import {
   SLA_TONE,
+  categoryIcon,
   STATUS_META,
   TARGET_LABEL,
   useStatusTargets,
@@ -56,6 +60,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { complaintLocation, type ComplaintsPermissions } from "@/lib/complaints-access";
 import {
   COMPLAINT_PAGE,
@@ -247,24 +252,210 @@ function ComplaintTableRow({
   );
 }
 
+/**
+ * One complaint as a phone card (the table stays from md up): number, priority,
+ * title, student / room, category, status and SLA, raised time and assignee.
+ * Tapping the card opens the details dialog; the menu has the same actions as a
+ * table row.
+ */
+function ComplaintMobileCard({
+  c,
+  actions,
+  permissions,
+}: {
+  c: ComplaintListRow;
+  actions: BoardActions;
+  permissions: ComplaintsPermissions;
+}) {
+  const assignee = c.assigned_to ? (actions.assigneeName(c.assigned_to) ?? "Assigned") : null;
+  return (
+    <li
+      className={cn(
+        "rounded-2xl border border-l-4 border-border/80 bg-card shadow-card-ambient",
+        SLA_TONE[complaintSla(c).tone].accent,
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => actions.onOpen(c)}
+        className="w-full space-y-2 rounded-t-2xl p-3.5 text-left hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="flex items-center justify-between gap-2">
+          <ComplaintNumberPill number={c.complaint_number} />
+          <ComplaintPriorityPill priority={c.priority} />
+        </span>
+        <span className="line-clamp-2 block text-sm font-semibold text-foreground">{c.title}</span>
+        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{studentLine(c, permissions)}</span>
+        </span>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <ComplaintStatusPill status={c.status} />
+          <ComplaintSlaPill complaint={c} />
+          <ComplaintCategoryChip name={c.category_name} />
+        </span>
+        <span className="sr-only">Open details</span>
+      </button>
+      <div className="flex items-center justify-between gap-2 border-t border-border/60 py-1 pl-3.5 pr-1.5">
+        <span className="min-w-0 truncate text-xs text-muted-foreground">
+          {formatRaised(c.created_at)} · {assignee ?? "Unassigned"}
+        </span>
+        <ComplaintActionsMenu
+          c={c}
+          actions={actions}
+          permissions={permissions}
+          triggerClassName="h-10 w-10 border-transparent"
+        />
+      </div>
+    </li>
+  );
+}
+
+/**
+ * One complaint as a compact phone list row (`mobileFirst`): number and SLA state, title,
+ * student / room, then status + priority pills (icon + text) and the category. The whole
+ * row opens the details sheet, which carries the status actions.
+ */
+function ComplaintCompactRow({
+  c,
+  actions,
+  permissions,
+}: {
+  c: ComplaintListRow;
+  actions: BoardActions;
+  permissions: ComplaintsPermissions;
+}) {
+  const CategoryIcon = categoryIcon(c.category_name);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => actions.onOpen(c)}
+        className="flex w-full items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="min-w-0 flex-1 space-y-1">
+          <span className="flex items-center justify-between gap-2">
+            <span className="shrink-0 font-mono text-xs font-semibold text-muted-foreground">
+              {c.complaint_number}
+            </span>
+            <ComplaintSlaText complaint={c} className="justify-end" />
+          </span>
+          <span className="block truncate text-sm font-semibold text-foreground">{c.title}</span>
+          <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{studentLine(c, permissions)}</span>
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 pt-0.5">
+            <span className="flex shrink-0 items-center gap-1.5">
+              <ComplaintStatusPill status={c.status} />
+              <ComplaintPriorityPill priority={c.priority} />
+            </span>
+            <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+              <CategoryIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{c.category_name ?? "Uncategorised"}</span>
+            </span>
+          </span>
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="sr-only">Open details</span>
+      </button>
+    </li>
+  );
+}
+
+/**
+ * Phone pager (`mobileFirst`): 40px previous / next around "page / pages", optionally with
+ * the "11–20 of 134" range. Shown in the card header and under the list, so changing page
+ * never needs a scroll to the bottom.
+ */
+function ComplaintsPhonePager({
+  page,
+  total,
+  onPageChange,
+  isBusy,
+  showRange = false,
+  label,
+}: {
+  page: number;
+  total: number;
+  onPageChange: (page: number) => void;
+  isBusy?: boolean;
+  showRange?: boolean;
+  label: string;
+}) {
+  const pages = Math.max(1, Math.ceil(total / COMPLAINT_PAGE));
+  const from = total === 0 ? 0 : page * COMPLAINT_PAGE + 1;
+  const to = Math.min(total, (page + 1) * COMPLAINT_PAGE);
+  return (
+    <nav
+      aria-label={label}
+      className={cn("flex items-center gap-1", showRange && "justify-between gap-3")}
+    >
+      {showRange ? (
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {from.toLocaleString("en-IN")}–{to.toLocaleString("en-IN")} of{" "}
+          {total.toLocaleString("en-IN")}
+        </span>
+      ) : null}
+      <span className="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-10 w-10 rounded-xl"
+          disabled={page <= 0 || isBusy}
+          onClick={() => onPageChange(page - 1)}
+          aria-label="Previous page"
+        >
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+        </Button>
+        <span className="min-w-11 text-center text-xs font-medium tabular-nums text-muted-foreground">
+          <span className="sr-only">Page </span>
+          {page + 1}
+          <span aria-hidden="true"> / </span>
+          <span className="sr-only"> of </span>
+          {pages}
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-10 w-10 rounded-xl"
+          disabled={page + 1 >= pages || isBusy}
+          onClick={() => onPageChange(page + 1)}
+          aria-label="Next page"
+        >
+          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </span>
+    </nav>
+  );
+}
+
 function ComplaintsTable({
   filters,
   listQ,
   page,
   setPage,
+  onBottomPageChange,
   sort,
   onSortChange,
   actions,
   permissions,
+  mobileFirst = false,
 }: {
   filters: ComplaintFilters;
   listQ: ReturnType<typeof usePropertyComplaintsPage>;
   page: number;
   setPage: (n: number) => void;
+  /** Phone pager under the list (`mobileFirst`): pages and brings the card's top into view. */
+  onBottomPageChange: (n: number) => void;
   sort: ComplaintSort;
   onSortChange: (s: ComplaintSort) => void;
   actions: BoardActions;
   permissions: ComplaintsPermissions;
+  /** Phones get compact list rows and a 40px pager instead of the cards + PaginationBar. */
+  mobileFirst?: boolean;
 }) {
   const rows = listQ.data?.rows ?? [];
   const total = listQ.data?.total ?? 0;
@@ -326,7 +517,25 @@ function ComplaintsTable({
 
   return (
     <>
-      <div className={cn("overflow-x-auto", listQ.isFetching && "opacity-70")}>
+      {mobileFirst ? (
+        <ul
+          className={cn(
+            "divide-y divide-border/60 overflow-hidden rounded-xl border border-border/80 md:hidden",
+            listQ.isFetching && "opacity-70",
+          )}
+        >
+          {rows.map((c) => (
+            <ComplaintCompactRow key={c.id} c={c} actions={actions} permissions={permissions} />
+          ))}
+        </ul>
+      ) : (
+        <ul className={cn("space-y-2.5 md:hidden", listQ.isFetching && "opacity-70")}>
+          {rows.map((c) => (
+            <ComplaintMobileCard key={c.id} c={c} actions={actions} permissions={permissions} />
+          ))}
+        </ul>
+      )}
+      <div className={cn("hidden overflow-x-auto md:block", listQ.isFetching && "opacity-70")}>
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -352,14 +561,30 @@ function ComplaintsTable({
         </Table>
       </div>
       {total > COMPLAINT_PAGE ? (
-        <div className="mt-auto border-t border-border/60 pt-2">
-          <PaginationBar
-            page={page}
-            pageSize={COMPLAINT_PAGE}
-            total={total}
-            onPageChange={setPage}
-          />
-        </div>
+        <>
+          {mobileFirst ? (
+            <div className="mt-3 md:hidden">
+              <ComplaintsPhonePager
+                page={page}
+                total={total}
+                onPageChange={onBottomPageChange}
+                isBusy={listQ.isFetching}
+                showRange
+                label="Complaint pages (bottom)"
+              />
+            </div>
+          ) : null}
+          <div
+            className={cn("mt-auto border-t border-border/60 pt-2", mobileFirst && "max-md:hidden")}
+          >
+            <PaginationBar
+              page={page}
+              pageSize={COMPLAINT_PAGE}
+              total={total}
+              onPageChange={setPage}
+            />
+          </div>
+        </>
       ) : null}
     </>
   );
@@ -496,6 +721,8 @@ export function ComplaintsBoardCard({
   onClearUnresolved,
   actions,
   permissions,
+  onFirstLoad,
+  mobileFirst = false,
 }: {
   filters: ComplaintFilters;
   view: ComplaintsView;
@@ -510,11 +737,26 @@ export function ComplaintsBoardCard({
   actions: BoardActions;
   /** What the signed-in staff member may do (UI only; every write is re-checked server-side). */
   permissions: ComplaintsPermissions;
+  /**
+   * Called once the main list (or, in Kanban, the total) has loaded or failed, so the page can
+   * hold back its side panels' requests until then.
+   */
+  onFirstLoad?: () => void;
+  /**
+   * Phones only: compact list rows, a 40px pager in the header and under the list, and no sort
+   * select (the workspace's filter sheet carries the sort). md+ is unchanged.
+   */
+  mobileFirst?: boolean;
 }) {
+  const cardRef = useRef<HTMLDivElement>(null);
   const pageKey = JSON.stringify([filters, sort]);
   const [paging, setPaging] = useState({ key: pageKey, page: 0 });
   const page = paging.key === pageKey ? paging.page : 0;
-  const listQ = usePropertyComplaintsPage(filters, sort, page, view === "list");
+  // Phones always get the card list: a Kanban picked on a wider screen (landscape, split view)
+  // falls back to the list once the screen narrows, and comes back when it widens again.
+  const isPhone = useIsMobile();
+  const shownView: ComplaintsView = isPhone ? "list" : view;
+  const listQ = usePropertyComplaintsPage(filters, sort, page, shownView === "list");
   // The total can shrink under the current page (a complaint resolved here or by someone else, a
   // realtime refresh): step back to the last page that still has rows instead of an empty page.
   const loadedTotal = listQ.isPlaceholderData ? undefined : listQ.data?.total;
@@ -522,17 +764,36 @@ export function ComplaintsBoardCard({
     if (loadedTotal === undefined || page === 0 || page * COMPLAINT_PAGE < loadedTotal) return;
     setPaging({ key: pageKey, page: Math.max(0, Math.ceil(loadedTotal / COMPLAINT_PAGE) - 1) });
   }, [loadedTotal, page, pageKey]);
-  const countQ = useComplaintCount(filters, view === "kanban");
-  const total = view === "list" ? listQ.data?.total : countQ.data;
+  const countQ = useComplaintCount(filters, shownView === "kanban");
+  const total = shownView === "list" ? listQ.data?.total : countQ.data;
+  const firstLoadDone =
+    shownView === "list" ? listQ.isFetched || listQ.isError : countQ.isFetched || countQ.isError;
+  useEffect(() => {
+    if (firstLoadDone) onFirstLoad?.();
+  }, [firstLoadDone, onFirstLoad]);
+  const setPage = (n: number) => setPaging({ key: pageKey, page: n });
+  const showPhonePager = mobileFirst && shownView === "list" && (total ?? 0) > COMPLAINT_PAGE;
   const groups = (filters.status === "ALL" ? STATUS_FILTERS.slice(1) : [filters.status]).filter(
     (g): g is Exclude<StatusFilter, "ALL"> => g !== "ALL",
   );
   const preset = SORT_PRESETS.find((p) => p.sort.key === sort.key && p.sort.dir === sort.dir);
 
   return (
-    <Card className="flex flex-1 flex-col rounded-2xl border-border/80 shadow-card-ambient">
-      <CardHeader className="space-y-3 pb-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <Card
+      ref={cardRef}
+      className={cn(
+        "flex flex-1 flex-col rounded-2xl border-border/80 shadow-card-ambient",
+        // Clears the floating top bar when the bottom pager scrolls the card into view.
+        mobileFirst && "max-md:scroll-mt-24",
+      )}
+    >
+      <CardHeader className="space-y-3 pb-3 max-sm:p-4 max-sm:pb-3">
+        <div
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-3",
+            mobileFirst && "max-md:flex-nowrap",
+          )}
+        >
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <ModuleCardTitle
               icon={CircleAlert}
@@ -547,7 +808,7 @@ export function ComplaintsBoardCard({
                 <button
                   type="button"
                   onClick={onClearUrgent}
-                  className="grid h-5 w-5 place-items-center rounded-full hover:bg-destructive/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="relative grid h-5 w-5 place-items-center rounded-full hover:bg-destructive/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:after:absolute max-md:after:-inset-2.5"
                   aria-label="Show all priorities"
                 >
                   <X className="h-3 w-3" />
@@ -561,7 +822,7 @@ export function ComplaintsBoardCard({
                 <button
                   type="button"
                   onClick={onClearUnresolved}
-                  className="grid h-5 w-5 place-items-center rounded-full hover:bg-info/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="relative grid h-5 w-5 place-items-center rounded-full hover:bg-info/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:after:absolute max-md:after:-inset-2.5"
                   aria-label="Show resolved and closed complaints too"
                 >
                   <X className="h-3 w-3" />
@@ -569,8 +830,24 @@ export function ComplaintsBoardCard({
               </span>
             ) : null}
           </div>
-          <div className="flex items-center gap-2">
-            {view === "kanban" ? (
+          <div className="flex shrink-0 items-center gap-2">
+            {showPhonePager ? (
+              <div className="md:hidden">
+                <ComplaintsPhonePager
+                  page={page}
+                  total={total ?? 0}
+                  onPageChange={setPage}
+                  isBusy={listQ.isFetching}
+                  label="Complaint pages"
+                />
+              </div>
+            ) : null}
+            {/* Sort presets: always in Kanban; in the list only on phones, whose cards have no
+                sortable column headers (the md+ table sorts from its headers). With
+                mobileFirst the phone sort lives in the workspace's filter sheet instead. */}
+            <div
+              className={cn(shownView === "list" && "md:hidden", mobileFirst && "max-md:hidden")}
+            >
               <Select
                 value={preset?.value ?? "raised-desc"}
                 onValueChange={(v) => {
@@ -578,7 +855,10 @@ export function ComplaintsBoardCard({
                   if (next) onSortChange(next.sort);
                 }}
               >
-                <SelectTrigger className="h-9 w-auto gap-1.5 rounded-xl text-sm" aria-label="Sort">
+                <SelectTrigger
+                  className="h-9 w-auto gap-1.5 rounded-xl text-sm max-md:h-10"
+                  aria-label="Sort"
+                >
                   <span className="text-muted-foreground">Sort:</span>
                   <SelectValue />
                 </SelectTrigger>
@@ -590,9 +870,10 @@ export function ComplaintsBoardCard({
                   ))}
                 </SelectContent>
               </Select>
-            ) : null}
+            </div>
+            {/* Phones always get the card list, so the Table / Kanban switch starts at md. */}
             <div
-              className="flex shrink-0 gap-1 rounded-xl border border-border/80 bg-card p-1"
+              className="hidden shrink-0 gap-1 rounded-xl border border-border/80 bg-card p-1 md:flex"
               role="group"
               aria-label="Layout"
             >
@@ -623,17 +904,22 @@ export function ComplaintsBoardCard({
         </div>
         {toolbar}
       </CardHeader>
-      <CardContent className="flex flex-1 flex-col">
-        {view === "list" ? (
+      <CardContent className="flex flex-1 flex-col max-sm:px-3 max-sm:pb-3">
+        {shownView === "list" ? (
           <ComplaintsTable
             filters={filters}
             listQ={listQ}
             page={page}
-            setPage={(n) => setPaging({ key: pageKey, page: n })}
+            setPage={setPage}
+            onBottomPageChange={(n) => {
+              setPage(n);
+              cardRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+            }}
             sort={sort}
             onSortChange={onSortChange}
             actions={actions}
             permissions={permissions}
+            mobileFirst={mobileFirst}
           />
         ) : (
           <div className="grid auto-cols-[minmax(250px,1fr)] grid-flow-col gap-3 overflow-x-auto pb-1">

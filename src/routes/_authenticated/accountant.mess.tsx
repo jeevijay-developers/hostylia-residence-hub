@@ -6,7 +6,7 @@ import { WardenMessPage } from "@/components/warden/WardenMessPage";
 // mess page as-is; the guard + RLS enforce the `mess_menus` key.
 export const Route = createFileRoute("/_authenticated/accountant/mess")({
   component: () => (
-    <StaffModuleGuard role="ACCOUNTANT" module="mess_menus">
+    <StaffModuleGuard role="ACCOUNTANT" module="mess_menus" title="Mess">
       <WardenMessPage />
     </StaffModuleGuard>
   ),

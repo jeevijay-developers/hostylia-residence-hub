@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { StaffModuleGuard } from "@/components/dashboard/RoleGuard";
 import { RevenueWorkspace } from "@/components/finance/RevenueWorkspace";
+import { WardenFinanceFrame } from "@/components/warden/finance/WardenFinanceFrame";
 import { useWardenPermissions } from "@/lib/staff-scope";
 
 /**
@@ -23,13 +24,9 @@ export const Route = createFileRoute("/_authenticated/warden/revenue")({
 
 function WardenRevenuePage() {
   const { propertyId, isLoading } = useWardenPermissions();
-  if (isLoading) return null;
-  if (!propertyId)
-    return (
-      <p className="rounded-2xl border border-dashed border-border/80 bg-card p-6 text-sm text-muted-foreground">
-        No property assigned to your account yet — contact your Hostel Admin.
-      </p>
-    );
-
-  return <RevenueWorkspace key={propertyId} propertyId={propertyId} showExport={false} />;
+  return (
+    <WardenFinanceFrame title="Revenue & Collections" isLoading={isLoading} propertyId={propertyId}>
+      {(id) => <RevenueWorkspace key={id} propertyId={id} showExport={false} />}
+    </WardenFinanceFrame>
+  );
 }

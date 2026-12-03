@@ -36,50 +36,58 @@ export function FinanceKpiTile({
   /** Accessible name for the clickable tile. */
   actionLabel?: string;
 }) {
+  // `@container`: a tile narrower than 11rem (two-up KPI grids on phones) stacks its icon above
+  // the figures with a smaller icon and lets the label / caption wrap (phones have no hover, so a
+  // `title` tooltip can't reveal truncated text); wider tiles (every sm+ layout) keep the original
+  // single-line row.
   const body = (
     <div
       className={cn(
-        "flex h-full items-center gap-3.5 rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient",
+        "@container h-full rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient",
         onClick && "transition-colors hover:border-primary/30 hover:bg-primary/5",
       )}
     >
-      <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-        <Icon className="h-6 w-6" aria-hidden="true" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-muted-foreground">{label}</p>
-        {isLoading ? (
-          <Skeleton className="mt-1 h-8 w-24" />
-        ) : isError ? (
-          <div className="mt-1 flex items-center gap-2">
-            <p className="font-display text-2xl font-semibold text-muted-foreground">—</p>
-            {onRetry ? (
-              <button
-                type="button"
-                onClick={onRetry}
-                className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      <div className="flex h-full flex-col items-start gap-2.5 @[11rem]:flex-row @[11rem]:items-center @[11rem]:gap-3.5">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary @[11rem]:h-12 @[11rem]:w-12">
+          <Icon className="h-5 w-5 @[11rem]:h-6 @[11rem]:w-6" aria-hidden="true" />
+        </span>
+        <div className="w-full min-w-0 flex-1">
+          <p className="break-words text-sm leading-snug text-muted-foreground @[11rem]:truncate @[11rem]:leading-normal">
+            {label}
+          </p>
+          {isLoading ? (
+            <Skeleton className="mt-1 h-8 w-24" />
+          ) : isError ? (
+            <div className="mt-1 flex items-center gap-2">
+              <p className="font-display text-2xl font-semibold text-muted-foreground">—</p>
+              {onRetry ? (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <RotateCw className="h-3 w-3" aria-hidden="true" /> Try again
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <p
+                className="font-display text-2xl font-semibold tracking-tight text-foreground tabular-nums sm:text-[28px]"
+                title={valueTitle}
               >
-                <RotateCw className="h-3 w-3" aria-hidden="true" /> Try again
-              </button>
-            ) : null}
-          </div>
-        ) : (
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <p
-              className="font-display text-2xl font-semibold tracking-tight text-foreground tabular-nums sm:text-[28px]"
-              title={valueTitle}
-            >
-              {value}
-            </p>
-            {badge}
-          </div>
-        )}
-        <p
-          className="mt-0.5 truncate text-xs text-muted-foreground"
-          title={isError ? undefined : caption}
-        >
-          {isError ? "Couldn’t load this figure." : caption}
-        </p>
+                {value}
+              </p>
+              {badge}
+            </div>
+          )}
+          <p
+            className="mt-0.5 break-words text-xs text-muted-foreground @[11rem]:truncate"
+            title={isError ? undefined : caption}
+          >
+            {isError ? "Couldn’t load this figure." : caption}
+          </p>
+        </div>
       </div>
     </div>
   );
