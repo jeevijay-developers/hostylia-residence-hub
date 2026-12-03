@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Bell, BellOff, Check, CheckCheck, Loader2 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { formatDistanceToNow } from "date-fns";
+import { formatDistanceToNowStrict } from "date-fns";
 import { toast } from "sonner";
 
 import {
@@ -121,10 +121,10 @@ export function NotificationBell({ className }: { className?: string }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-2xl p-0"
+        className="w-[calc(100vw-1.5rem)] max-w-[22rem] overflow-hidden rounded-2xl p-0"
       >
         <TooltipProvider delayDuration={300}>
-          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="flex items-center justify-between gap-2 border-b border-border py-1.5 pl-4 pr-2">
             <div className="flex items-center gap-2">
               <p className="text-sm font-semibold text-foreground">Notifications</p>
               {data.length > 0 ? (
@@ -155,9 +155,10 @@ export function NotificationBell({ className }: { className?: string }) {
             </Tooltip>
           </div>
 
-          <div className="max-h-[26rem] overflow-y-auto overscroll-contain">
+          {/* Compact rows (~56px): about 5–6 fit before the list scrolls. */}
+          <div className="max-h-[min(21rem,55vh)] overflow-y-auto overscroll-contain">
             {data.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+              <div className="flex flex-col items-center gap-2 px-6 py-8 text-center">
                 <span className="grid h-11 w-11 place-items-center rounded-full bg-muted text-muted-foreground">
                   <BellOff className="h-5 w-5" aria-hidden="true" />
                 </span>
@@ -172,24 +173,35 @@ export function NotificationBell({ className }: { className?: string }) {
                   const p = (n.payload ?? {}) as Record<string, unknown>;
                   const title = String(p.title ?? n.event_type.replaceAll("_", " "));
                   const body = String(p.body ?? p.invoice_number ?? p.complaint_number ?? "");
+                  const created = new Date(n.created_at);
                   const content = (
                     <>
                       <span
-                        className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
+                        className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
                         aria-hidden="true"
                       />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-medium leading-snug text-foreground">
-                          {title}
+                        {/* Title and age share one line; the message is one line under it. */}
+                        <span className="flex items-baseline gap-2">
+                          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                            {title}
+                          </span>
+                          <time
+                            dateTime={n.created_at}
+                            title={created.toLocaleString("en-IN")}
+                            className="shrink-0 text-[11px] text-muted-foreground"
+                          >
+                            {formatDistanceToNowStrict(created, { addSuffix: true })}
+                          </time>
                         </span>
                         {body ? (
-                          <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
+                          <span
+                            className="block truncate text-xs text-muted-foreground"
+                            title={body}
+                          >
                             {body}
                           </span>
                         ) : null}
-                        <span className="mt-1 block text-[11px] text-muted-foreground">
-                          {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
-                        </span>
                       </span>
                     </>
                   );
@@ -199,12 +211,12 @@ export function NotificationBell({ className }: { className?: string }) {
                         <button
                           type="button"
                           onClick={() => handleItemClick(n)}
-                          className="flex w-full gap-3 py-3 pl-4 pr-12 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                          className="flex w-full gap-2.5 py-2 pl-4 pr-11 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
                         >
                           {content}
                         </button>
                       ) : (
-                        <div className="flex gap-3 py-3 pl-4 pr-12">{content}</div>
+                        <div className="flex gap-2.5 py-2 pl-4 pr-11">{content}</div>
                       )}
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -214,7 +226,7 @@ export function NotificationBell({ className }: { className?: string }) {
                             size="icon"
                             onClick={() => void dismiss([n.id])}
                             aria-label={`Mark "${title}" as read`}
-                            className="absolute right-2 top-2.5 h-8 w-8 rounded-lg text-muted-foreground hover:text-primary"
+                            className="absolute right-1.5 top-1/2 h-8 w-8 -translate-y-1/2 rounded-lg text-muted-foreground hover:text-primary"
                           >
                             <Check className="h-4 w-4" aria-hidden="true" />
                           </Button>
@@ -228,7 +240,7 @@ export function NotificationBell({ className }: { className?: string }) {
             )}
           </div>
           {!showAll && data.length > visible.length && (
-            <div className="border-t border-border px-4 py-2">
+            <div className="border-t border-border px-4 py-1.5">
               <button
                 type="button"
                 onClick={() => setShowAll(true)}

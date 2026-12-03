@@ -32,7 +32,8 @@ export const PROFILE_SECTION_FIELDS: Record<ProfileEditSection, readonly Profile
   personal: ["fullName", "dateOfBirth", "gender", "phone", "email", "bloodGroup"],
   academic: ["academicInstitute", "courseName", "academicYear"],
   emergency: ["emergencyContactName", "emergencyContactNumber"],
-  address: ["addrLine1", "addrCity", "addrState", "addrPincode"],
+  // PIN first: entering it fills City and State; the street address is typed by hand.
+  address: ["addrPincode", "addrCity", "addrState", "addrLine1"],
 };
 
 export const PROFILE_SECTION_LABELS: Record<ProfileEditSection, string> = {

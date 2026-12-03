@@ -1171,3 +1171,13 @@ _End of Memory.md_
 - Config: `[auth.captcha]` removed from `supabase/config.toml`; `https://challenges.cloudflare.com` removed from the `vercel.json` CSP (script-src, connect-src; frame-src dropped so it falls back to default-src 'self').
 - To do by the user: switch off captcha in the hosted Supabase dashboard if it is on, and delete `VITE_TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` from `.env` and the hosting env vars.
 - Not touched: the `cloudflare` nitro build-preset note in `vite.config.ts`, the `.wrangler/` ignore rule, and "Cloudflare Workers" runtime comments in `admin-staff.functions.ts` / `student.functions.ts` (deployment target, not captcha).
+
+### 2026-12-03 — Migration history reconciled with production; profile/notification/sign-out polish
+- Read-only audit (16 local files missing from prod history): 13 were already live under other versions or applied out of band, 2 were duplicates, 2 were never applied.
+  - Deleted duplicates `20261119150000_kyc_shared_review_workflow` (= 20261119130556) and `20261127090000_finance_overview_collection_series` (superseded; also clashed with the gate-pass file's version).
+  - Renamed 7 files to the versions prod recorded: 20261123062358, 20261125065223, 20261126112936, 20261125102640, 20261125102649, 20261125102714, 20261125102724.
+  - `migration repair --status applied` for 20261202090000, 20261203090000, 20261203094500, 20261203094700 (and earlier 20261205090000/100000).
+  - Applied with `db push --include-all`: 20261204090000 (students tab admin flows — admit/add-charge RPCs with p_request_id were failing in prod) and 20261204090100 (closes a hole: students could change protected columns on their own students row). Verified: new columns/functions exist; a student's admission_number update is now blocked; student gate-pass cancel still works.
+  - `npx supabase migration list --remote` is now fully aligned. CLI needs `SEND_SMS_HOOK_SECRET` in the environment (it is in supabase/functions/.env, not root .env).
+- Profile: Address sheet starts with PIN code, which fills City/State via the existing `lookupIndianPincode` server fn (India Post, signed-in only, cached); street address is manual. Batch is a dropdown of academic years (`academic-options.ts`); Course has typeahead suggestions (static list of coaching programmes + degrees, free text still allowed).
+- Notification dropdown compacted (~56px rows: title + age on one line, one-line message). Sign-out dialog redesigned (icon, "Signed in as", spinner, can't be dismissed mid sign-out).
