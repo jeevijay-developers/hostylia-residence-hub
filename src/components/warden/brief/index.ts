@@ -1,4 +1,5 @@
 export * from "./BriefGreeting";
+export * from "./BriefKpiTile";
 export * from "./BriefPanel";
 export * from "./BriefQuickAccess";
 export * from "./BriefRecentActivity";

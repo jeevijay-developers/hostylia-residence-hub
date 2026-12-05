@@ -23,14 +23,18 @@ export function GateQueryError({
   title,
   onRetry,
   isRetrying,
+  className,
 }: {
   error: unknown;
   title: string;
   onRetry: () => void;
   isRetrying?: boolean;
+  /** Desktop cards drop the nested card chrome ("border-0 shadow-none"). */
+  className?: string;
 }) {
   return (
     <WardenErrorState
+      className={className}
       title={title}
       description={getErrorMessage(error, "Something went wrong loading this data.")}
       onRetry={onRetry}

@@ -1,10 +1,11 @@
-import { CalendarSearch, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDays, CalendarSearch, ChevronLeft, ChevronRight } from "lucide-react";
 
+import { ModuleCardTitle } from "@/components/dashboard/ModuleHeader";
 import { softCardClasses } from "@/components/student/ui";
 import { addDaysIso } from "@/components/student/mess/meals";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { MEAL_SLOTS, weekStartIso } from "./mess-data";
+import { MEAL_SLOTS, weekRangeLabel, weekStartIso } from "./mess-data";
 
 export interface MessDayStripProps {
   /** Selected day ("YYYY-MM-DD"). */
@@ -25,21 +26,7 @@ const fmt = (opts: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat("en-IN", { ...opts, timeZone: "UTC" });
 const WEEKDAY = fmt({ weekday: "short" });
 const DAY = fmt({ day: "numeric" });
-const DAY_MONTH = fmt({ day: "numeric", month: "short" });
-const DAY_MONTH_YEAR = fmt({ day: "numeric", month: "short", year: "numeric" });
 const FULL = fmt({ weekday: "long", day: "numeric", month: "long" });
-
-/** "1 – 7 Dec 2026" / "29 Dec 2026 – 4 Jan 2027". */
-function weekRangeLabel(start: string): string {
-  const end = addDaysIso(start, 6);
-  const sameYear = start.slice(0, 4) === end.slice(0, 4);
-  const sameMonth = sameYear && start.slice(5, 7) === end.slice(5, 7);
-  if (sameMonth) return `${DAY.format(isoToUtc(start))} – ${DAY_MONTH_YEAR.format(isoToUtc(end))}`;
-  if (sameYear) {
-    return `${DAY_MONTH.format(isoToUtc(start))} – ${DAY_MONTH_YEAR.format(isoToUtc(end))}`;
-  }
-  return `${DAY_MONTH_YEAR.format(isoToUtc(start))} – ${DAY_MONTH_YEAR.format(isoToUtc(end))}`;
-}
 
 /**
  * Week planner strip: a Monday–Sunday row of day chips (each showing how many
@@ -54,8 +41,20 @@ export function MessDayStrip({ value, today, onChange, coverage }: MessDayStripP
   return (
     <section
       aria-label="Choose a day to plan"
-      className={cn(softCardClasses, "space-y-3 p-3 sm:p-4")}
+      className={cn(
+        softCardClasses,
+        "space-y-3 p-3 sm:p-4",
+        // lg+: the reference Card anatomy (padding, border) with a ModuleCardTitle header.
+        "lg:space-y-4 lg:border-border/80 lg:p-6",
+      )}
     >
+      <div className="hidden lg:block">
+        <ModuleCardTitle
+          icon={CalendarDays}
+          title="Week planner"
+          description="Pick a day to see and plan its meals"
+        />
+      </div>
       {/* Phones: the week label gets its own first line so the month / year is never cut off
           by the controls (the day chips only show weekday + day number). sm+: one row. */}
       <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">

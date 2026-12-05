@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { addDaysIso } from "@/components/student/mess/meals";
+import { addDaysIso, formatMenuDate, relativeDayLabel } from "@/components/student/mess/meals";
 import { supabase } from "@/integrations/supabase/client";
 import type { MessHeadcountRow, MessMenuItemRow, MessMenuRow } from "@/lib/ops";
 
@@ -97,4 +97,34 @@ export function useMessWeekCoverage(propertyId: string | null, weekStart: string
       return new Map([...byDate].map(([date, meals]) => [date, meals.size]));
     },
   });
+}
+
+const utcFmt = (opts: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat("en-IN", { ...opts, timeZone: "UTC" });
+const RANGE_DAY = utcFmt({ day: "numeric" });
+const RANGE_DAY_MONTH = utcFmt({ day: "numeric", month: "short" });
+const RANGE_DAY_MONTH_YEAR = utcFmt({ day: "numeric", month: "short", year: "numeric" });
+
+function isoToUtcDate(iso: string): Date {
+  const [y, m, d] = iso.split("-").map((p) => Number.parseInt(p, 10));
+  return new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1));
+}
+
+/** "1 – 7 Dec 2026" / "29 Dec 2026 – 4 Jan 2027" for the week starting `start`. */
+export function weekRangeLabel(start: string): string {
+  const end = addDaysIso(start, 6);
+  const s = isoToUtcDate(start);
+  const e = isoToUtcDate(end);
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  const sameMonth = sameYear && start.slice(5, 7) === end.slice(5, 7);
+  if (sameMonth) return `${RANGE_DAY.format(s)} – ${RANGE_DAY_MONTH_YEAR.format(e)}`;
+  if (sameYear) return `${RANGE_DAY_MONTH.format(s)} – ${RANGE_DAY_MONTH_YEAR.format(e)}`;
+  return `${RANGE_DAY_MONTH_YEAR.format(s)} – ${RANGE_DAY_MONTH_YEAR.format(e)}`;
+}
+
+/** "Today · Sat, 5 Dec"; other days just "Sat, 5 Dec" (the day hero's wording). */
+export function dayLabel(date: string, today: string): string {
+  const relative = relativeDayLabel(date, today);
+  const isNear = relative === "Today" || relative === "Tomorrow" || relative === "Yesterday";
+  return isNear ? `${relative} · ${formatMenuDate(date)}` : formatMenuDate(date);
 }

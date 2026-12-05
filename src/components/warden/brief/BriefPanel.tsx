@@ -2,9 +2,18 @@ import { useId, type ReactNode } from "react";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import { ArrowRight, type LucideIcon } from "lucide-react";
 
+import { ModuleCardTitle } from "@/components/dashboard/ModuleHeader";
 import { IconTile, softCardClasses, type StudentTone } from "@/components/student/ui";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+
+/**
+ * "soft" = the phone/tablet student-kit card (default, unchanged).
+ * "card" = the desktop (lg+) shadcn Card with a ModuleCardTitle header, matching
+ * the Complaints / Allocations / Attendance screens.
+ */
+export type BriefPanelVariant = "soft" | "card";
 
 export interface BriefPanelProps {
   icon: LucideIcon;
@@ -12,12 +21,15 @@ export interface BriefPanelProps {
   title: string;
   /** Count badge next to the title; omit while unknown (loading / error). */
   count?: number | null;
+  /** One-line subtitle under the title ("card" variant only). */
+  description?: string;
   /** "See all" target (search params allowed). */
   seeAll?: LinkProps;
   /** Accessible name suffix for "See all", e.g. "pending complaints". */
   seeAllLabel?: string;
-  /** Heading level — h3 under a section's h2 (default), h2 when standalone. */
+  /** Heading level — h3 under a section's h2 (default), h2 when standalone. "card" is always h2. */
   as?: "h2" | "h3";
+  variant?: BriefPanelVariant;
   className?: string;
   children: ReactNode;
 }
@@ -25,20 +37,49 @@ export interface BriefPanelProps {
 /**
  * Soft card section used by the Daily Brief: tinted icon, h3 title with an
  * optional count badge, a 40px "See all" link, then the body. The section is
- * labelled by its heading.
+ * labelled by its heading. The "card" variant (desktop) renders the same body
+ * inside a shadcn Card with the module card header and a "View all" link.
  */
 export function BriefPanel({
   icon,
   tone = "primary",
   title,
   count,
+  description,
   seeAll,
   seeAllLabel,
   as: Heading = "h3",
+  variant = "soft",
   className,
   children,
 }: BriefPanelProps) {
   const headingId = useId();
+
+  if (variant === "card") {
+    return (
+      <Card
+        role="region"
+        aria-label={title}
+        className={cn("flex flex-col rounded-2xl border-border/80 shadow-card-ambient", className)}
+      >
+        <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 pb-3">
+          <ModuleCardTitle icon={icon} title={title} count={count} description={description} />
+          {seeAll ? (
+            <Link
+              {...seeAll}
+              className="-my-1.5 -mr-2 inline-flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              View all
+              {seeAllLabel ? <span className="sr-only"> {seeAllLabel}</span> : null}
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          ) : null}
+        </CardHeader>
+        <CardContent className="flex-1">{children}</CardContent>
+      </Card>
+    );
+  }
+
   return (
     <section aria-labelledby={headingId} className={cn(softCardClasses, "p-4 sm:p-5", className)}>
       <div className="flex items-center justify-between gap-3">

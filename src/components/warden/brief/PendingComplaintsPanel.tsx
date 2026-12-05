@@ -12,7 +12,7 @@ import { complaintPriorityMeta } from "@/components/student/complaints/complaint
 import { IconTile, TonePill, type StudentTone } from "@/components/student/ui";
 import { WardenErrorState } from "@/components/warden/ui";
 import { slaMeta, type ComplaintWithRelations } from "@/lib/complaint";
-import { BriefAllClear, BriefPanel, BriefRowsSkeleton } from "./BriefPanel";
+import { BriefAllClear, BriefPanel, BriefRowsSkeleton, type BriefPanelVariant } from "./BriefPanel";
 
 const PREVIEW_LIMIT = 3;
 
@@ -33,6 +33,8 @@ export interface PendingComplaintsPanelProps {
   isError: boolean;
   isRetrying: boolean;
   onRetry: () => void;
+  /** "card" on desktop (lg+); the phone soft card otherwise. */
+  variant?: BriefPanelVariant;
 }
 
 /**
@@ -46,12 +48,15 @@ export function PendingComplaintsPanel({
   isError,
   isRetrying,
   onRetry,
+  variant,
 }: PendingComplaintsPanelProps) {
   return (
     <BriefPanel
       icon={MessageSquareWarning}
       tone="warning"
       title="Pending complaints"
+      description="Closest to their SLA first"
+      variant={variant}
       count={isLoading || isError ? null : complaints.length}
       seeAll={{ to: "/warden/complaints", search: { status: "PENDING" } }}
       seeAllLabel="pending complaints"

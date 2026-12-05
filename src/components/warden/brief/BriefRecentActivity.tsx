@@ -3,7 +3,7 @@ import { Clock } from "lucide-react";
 import { ActivityTimeline } from "@/components/warden/activity";
 import { WardenErrorState } from "@/components/warden/ui";
 import type { ActivityItem } from "@/lib/warden-activity";
-import { BriefPanel, BriefRowsSkeleton } from "./BriefPanel";
+import { BriefPanel, BriefRowsSkeleton, type BriefPanelVariant } from "./BriefPanel";
 
 const PREVIEW_LIMIT = 5;
 
@@ -19,6 +19,7 @@ export function BriefRecentActivity({
   isError = false,
   isRetrying = false,
   onRetry,
+  variant,
 }: {
   items: ActivityItem[];
   isLoading: boolean;
@@ -26,6 +27,8 @@ export function BriefRecentActivity({
   isError?: boolean;
   isRetrying?: boolean;
   onRetry?: () => void;
+  /** "card" on desktop (lg+); the phone soft card otherwise. */
+  variant?: BriefPanelVariant;
 }) {
   return (
     <BriefPanel
@@ -33,6 +36,8 @@ export function BriefRecentActivity({
       tone="info"
       as="h2"
       title="Recent activity"
+      description="Latest updates in your hostel today"
+      variant={variant}
       seeAll={items.length > 0 && !isError ? { to: "/warden/activity" } : undefined}
       seeAllLabel="recent activity"
     >

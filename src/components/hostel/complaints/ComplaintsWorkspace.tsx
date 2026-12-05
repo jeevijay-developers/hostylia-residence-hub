@@ -109,6 +109,39 @@ const CHIP_DOT: Record<Exclude<StatusFilter, "ALL">, string> = {
   CANCELLED: "bg-chart-cat-3",
 };
 
+/**
+ * When the md+ toolbar (search, 7 status chips, 1-4 selects) switches from two rows to one row.
+ * The container is the toolbar itself from lg (the card's inner width), so the threshold is the
+ * row's real width: search min 128px + chips ~780px + the selects at their default labels
+ * (Category ~112, Block 96, Priority ~100, Everyone's ~122) + 8px gaps, plus ~40-60px slack:
+ * 1 select ~1036px -> 68rem, 2 ~1143px -> 75rem, 3 ~1273px -> 82rem, 4 ~1377px -> 90rem.
+ * Below lg the nearest container is the page column (under 61rem there), so none of these
+ * ever match and tablets keep the two-row layout exactly as before. Literal strings so
+ * Tailwind generates them.
+ */
+const TOOLBAR_ONE_ROW: Record<1 | 2 | 3 | 4, { row: string; search: string; chips: string }> = {
+  1: {
+    row: "@[68rem]:flex-nowrap",
+    search: "@[68rem]:w-auto @[68rem]:min-w-32 @[68rem]:max-w-56 @[68rem]:flex-1",
+    chips: "@[68rem]:order-none @[68rem]:w-auto @[68rem]:min-w-0",
+  },
+  2: {
+    row: "@[75rem]:flex-nowrap",
+    search: "@[75rem]:w-auto @[75rem]:min-w-32 @[75rem]:max-w-56 @[75rem]:flex-1",
+    chips: "@[75rem]:order-none @[75rem]:w-auto @[75rem]:min-w-0",
+  },
+  3: {
+    row: "@[82rem]:flex-nowrap",
+    search: "@[82rem]:w-auto @[82rem]:min-w-32 @[82rem]:max-w-56 @[82rem]:flex-1",
+    chips: "@[82rem]:order-none @[82rem]:w-auto @[82rem]:min-w-0",
+  },
+  4: {
+    row: "@[90rem]:flex-nowrap",
+    search: "@[90rem]:w-auto @[90rem]:min-w-32 @[90rem]:max-w-56 @[90rem]:flex-1",
+    chips: "@[90rem]:order-none @[90rem]:w-auto @[90rem]:min-w-0",
+  },
+};
+
 // Urgent first, like the priority queue.
 const PRIORITY_OPTIONS = [...complaintPriorityEnum.options].reverse();
 const isPriority = (v: string): v is ComplaintPriority =>
@@ -533,127 +566,137 @@ export function ComplaintsWorkspace({
     !!headerExtra || permissions.canAssign || permissions.canExport || permissions.canCreate;
 
   // Search and filters, shown inside the complaints card header.
+  const selectCount = (1 +
+    (blocks.length > 0 ? 1 : 0) +
+    (isStaff ? 1 : 0) +
+    (isStaff && isWarden ? 1 : 0)) as 1 | 2 | 3 | 4;
+  const oneRow = TOOLBAR_ONE_ROW[selectCount];
   const toolbar = (
     <>
       {phoneToolbar}
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-2 @[72rem]:flex-nowrap",
-          mobileFirst && "max-md:hidden",
-        )}
-      >
-        {searchField(
-          "w-full @[30rem]:w-60 @[72rem]:w-auto @[72rem]:min-w-32 @[72rem]:max-w-56 @[72rem]:flex-1",
-        )}
-        <div
-          className="order-last flex w-full flex-wrap gap-1 rounded-xl border border-border/80 bg-card p-1 max-md:flex-nowrap max-md:overflow-x-auto max-md:[scrollbar-width:none] @[72rem]:order-none @[72rem]:w-auto @[72rem]:shrink-0 @[72rem]:flex-nowrap max-md:[&::-webkit-scrollbar]:hidden"
-          role="radiogroup"
-          aria-label="Filter complaints by status"
-        >
-          {STATUS_FILTERS.map((s) => {
-            const on = status === s;
-            const n = chipCountsQ.data?.[s];
-            return (
-              <button
-                key={s}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => setStatus(s)}
-                className={cn(
-                  "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:px-3 max-md:focus-visible:ring-inset",
-                  on
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-              >
-                {s !== "ALL" ? (
-                  <span className={cn("h-2 w-2 rounded-full", CHIP_DOT[s])} aria-hidden="true" />
-                ) : null}
-                {s === "ALL" ? "All" : (STATUS_META[s]?.label ?? s)}
-                {n !== undefined ? (
-                  <span className="tabular-nums opacity-70">{n.toLocaleString("en-IN")}</span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-        <Select value={categoryId} onValueChange={setCategoryId}>
-          <SelectTrigger
-            className="h-9 w-auto min-w-24 max-md:h-10 max-w-40 gap-2 rounded-xl text-sm"
-            aria-label="Category"
+      {/* From lg the toolbar measures itself (the card's inner width), not the page column, so
+          the one-row layout only kicks in when it really fits. In one row the chips may still
+          shrink and wrap inside their box and the selects never shrink, so the row can't spill
+          past the card. */}
+      <div className={cn("lg:@container", mobileFirst && "max-md:hidden")}>
+        <div className={cn("flex flex-wrap items-center gap-2", oneRow.row)}>
+          {searchField(cn("w-full @[30rem]:w-60", oneRow.search))}
+          <div
+            className={cn(
+              "order-last flex w-full flex-wrap gap-1 rounded-xl border border-border/80 bg-card p-1 max-md:flex-nowrap max-md:overflow-x-auto max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden",
+              oneRow.chips,
+            )}
+            role="radiogroup"
+            aria-label="Filter complaints by status"
           >
-            {/* Short label for "All", like the mockup; otherwise the chosen item's text. */}
-            <SelectValue>{categoryId === "ALL" ? "Category" : undefined}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ALL">All categories</SelectItem>
-            {(categoriesQ.data ?? []).map((c) => (
-              <SelectItem key={c.id} value={c.id}>
-                {c.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {blocks.length > 0 ? (
-          <Select value={blockId} onValueChange={setBlockId}>
+            {STATUS_FILTERS.map((s) => {
+              const on = status === s;
+              const n = chipCountsQ.data?.[s];
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setStatus(s)}
+                  className={cn(
+                    "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:px-3 max-md:focus-visible:ring-inset",
+                    on
+                      ? "bg-primary/10 text-primary"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  {s !== "ALL" ? (
+                    <span className={cn("h-2 w-2 rounded-full", CHIP_DOT[s])} aria-hidden="true" />
+                  ) : null}
+                  {s === "ALL" ? "All" : (STATUS_META[s]?.label ?? s)}
+                  {n !== undefined ? (
+                    <span className="tabular-nums opacity-70">{n.toLocaleString("en-IN")}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+          <Select value={categoryId} onValueChange={setCategoryId}>
             <SelectTrigger
-              className="h-9 w-auto min-w-24 max-md:h-10 max-w-36 gap-2 rounded-xl text-sm"
-              aria-label="Block"
+              className="h-9 w-auto min-w-24 max-md:h-10 max-w-40 gap-2 rounded-xl text-sm lg:shrink-0"
+              aria-label="Category"
             >
-              <SelectValue>{blockId === "ALL" ? "Block" : undefined}</SelectValue>
+              {/* Short label for "All", like the mockup; otherwise the chosen item's text. */}
+              <SelectValue>{categoryId === "ALL" ? "Category" : undefined}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="ALL">All blocks</SelectItem>
-              {blocks.map((b) => (
-                <SelectItem key={b.id} value={b.id}>
-                  {b.name}
+              <SelectItem value="ALL">All categories</SelectItem>
+              {(categoriesQ.data ?? []).map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.name}
                 </SelectItem>
               ))}
-              <SelectItem value="none">No block</SelectItem>
             </SelectContent>
           </Select>
-        ) : null}
-        {isStaff ? (
-          <>
-            {/* The Warden's former complaints page filtered by priority and showed their own
-                    queue (unassigned + assigned to them); both stay available here. Complaints are
-                    only ever assigned to Wardens, so an Accountant gets the priority filter only. */}
-            <Select value={priority} onValueChange={(v) => setPriority(isPriority(v) ? v : "ALL")}>
+          {blocks.length > 0 ? (
+            <Select value={blockId} onValueChange={setBlockId}>
               <SelectTrigger
-                className="h-9 w-auto min-w-24 max-md:h-10 max-w-36 gap-2 rounded-xl text-sm"
-                aria-label="Priority"
+                className="h-9 w-auto min-w-24 max-md:h-10 max-w-36 gap-2 rounded-xl text-sm lg:shrink-0"
+                aria-label="Block"
               >
-                <SelectValue>{priority === "ALL" ? "Priority" : undefined}</SelectValue>
+                <SelectValue>{blockId === "ALL" ? "Block" : undefined}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="ALL">All priorities</SelectItem>
-                {PRIORITY_OPTIONS.map((p) => (
-                  <SelectItem key={p} value={p}>
-                    {PRIORITY_META[p]?.label ?? p}
+                <SelectItem value="ALL">All blocks</SelectItem>
+                {blocks.map((b) => (
+                  <SelectItem key={b.id} value={b.id}>
+                    {b.name}
                   </SelectItem>
                 ))}
+                <SelectItem value="none">No block</SelectItem>
               </SelectContent>
             </Select>
-            {isWarden ? (
+          ) : null}
+          {isStaff ? (
+            <>
+              {/* The Warden's former complaints page filtered by priority and showed their own
+                    queue (unassigned + assigned to them); both stay available here. Complaints are
+                    only ever assigned to Wardens, so an Accountant gets the priority filter only. */}
               <Select
-                value={mineOnly ? "MINE" : "ALL"}
-                onValueChange={(v) => setMineOnly(v === "MINE")}
+                value={priority}
+                onValueChange={(v) => setPriority(isPriority(v) ? v : "ALL")}
               >
                 <SelectTrigger
-                  className="h-9 w-auto min-w-24 max-md:h-10 max-w-48 gap-2 rounded-xl text-sm"
-                  aria-label="Assignee"
+                  className="h-9 w-auto min-w-24 max-md:h-10 max-w-36 gap-2 rounded-xl text-sm lg:shrink-0"
+                  aria-label="Priority"
                 >
-                  <SelectValue />
+                  <SelectValue>{priority === "ALL" ? "Priority" : undefined}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="ALL">Everyone's</SelectItem>
-                  <SelectItem value="MINE">Mine &amp; unassigned</SelectItem>
+                  <SelectItem value="ALL">All priorities</SelectItem>
+                  {PRIORITY_OPTIONS.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {PRIORITY_META[p]?.label ?? p}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
-            ) : null}
-          </>
-        ) : null}
+              {isWarden ? (
+                <Select
+                  value={mineOnly ? "MINE" : "ALL"}
+                  onValueChange={(v) => setMineOnly(v === "MINE")}
+                >
+                  <SelectTrigger
+                    className="h-9 w-auto min-w-24 max-md:h-10 max-w-48 gap-2 rounded-xl text-sm lg:shrink-0"
+                    aria-label="Assignee"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">Everyone's</SelectItem>
+                    <SelectItem value="MINE">Mine &amp; unassigned</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : null}
+            </>
+          ) : null}
+        </div>
       </div>
     </>
   );

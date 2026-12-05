@@ -4,7 +4,7 @@ import { ChevronRight, CircleCheck, DoorOpen, Hourglass, UserRound } from "lucid
 import { IconTile, TonePill, type StudentTone } from "@/components/student/ui";
 import { WardenErrorState } from "@/components/warden/ui";
 import type { useGatePasses } from "@/lib/ops";
-import { BriefAllClear, BriefPanel, BriefRowsSkeleton } from "./BriefPanel";
+import { BriefAllClear, BriefPanel, BriefRowsSkeleton, type BriefPanelVariant } from "./BriefPanel";
 
 type GatePassRow = NonNullable<ReturnType<typeof useGatePasses>["data"]>[number];
 
@@ -45,6 +45,8 @@ export interface PendingGatePassesPanelProps {
   isError: boolean;
   isRetrying: boolean;
   onRetry: () => void;
+  /** "card" on desktop (lg+); the phone soft card otherwise. */
+  variant?: BriefPanelVariant;
 }
 
 /**
@@ -58,12 +60,15 @@ export function PendingGatePassesPanel({
   isError,
   isRetrying,
   onRetry,
+  variant,
 }: PendingGatePassesPanelProps) {
   return (
     <BriefPanel
       icon={DoorOpen}
       tone="primary"
       title="Pending gate passes"
+      description="Waiting for a warden or parent decision"
+      variant={variant}
       count={isLoading || isError ? null : passes.length}
       seeAll={{ to: "/warden/gate" }}
       seeAllLabel="gate passes"

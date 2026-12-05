@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { CalendarDays } from "lucide-react";
 
 import { fetchOwnProfile } from "@/components/dashboard/EditProfileDialog";
 import { getGreeting } from "@/lib/greeting";
@@ -15,8 +16,12 @@ const dateEyebrowFmt = new Intl.DateTimeFormat("en-IN", {
  * Warden works in one property, so its name would only repeat on every
  * screen. The name shares the top bar's ["own-profile"] cache entry. Visual
  * only — the screen's sr-only <h1> comes from WardenScreen.
+ *
+ * `variant="inline"` (desktop, lg+): the reference screens have no big visible
+ * heading, so the greeting becomes one modest line with the date as a chip on
+ * the right of the row (like the module pages' right-aligned actions row).
  */
-export function BriefGreeting() {
+export function BriefGreeting({ variant = "hero" }: { variant?: "hero" | "inline" }) {
   const { data: profile } = useQuery({
     queryKey: ["own-profile"],
     queryFn: fetchOwnProfile,
@@ -24,6 +29,28 @@ export function BriefGreeting() {
   const name = (profile?.preferred_name || profile?.full_name || "").trim();
   const firstName = name.split(/\s+/)[0] ?? "";
   const now = new Date();
+
+  if (variant === "inline") {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="min-w-0 text-sm text-muted-foreground" suppressHydrationWarning>
+          <span className="font-semibold text-foreground">
+            {getGreeting(now.getHours())}
+            {firstName ? `, ${firstName}` : ""}
+          </span>
+          <span aria-hidden="true"> · </span>
+          Here&apos;s your hostel at a glance today
+        </p>
+        <span
+          className="inline-flex h-10 items-center gap-2 rounded-xl border border-border/80 bg-card px-3 text-sm font-medium text-foreground shadow-card-ambient"
+          suppressHydrationWarning
+        >
+          <CalendarDays className="h-4 w-4 text-primary" aria-hidden="true" />
+          {dateEyebrowFmt.format(now)}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className="relative overflow-hidden">

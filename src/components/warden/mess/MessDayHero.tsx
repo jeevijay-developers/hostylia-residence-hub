@@ -12,6 +12,8 @@ export interface MessDayHeroProps {
   menus: ReadonlyArray<MenuWithChildren> | undefined;
   isLoading: boolean;
   isError: boolean;
+  /** Merged onto the banner (the screen hides it from lg, where KPI tiles replace it). */
+  className?: string;
 }
 
 function HeroPill({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
@@ -29,7 +31,14 @@ function HeroPill({ icon: Icon, children }: { icon: LucideIcon; children: ReactN
  * what is still to plan, and the served headcount once recorded — with the
  * mess thali artwork. A failed load shows "—", never "0 of 4".
  */
-export function MessDayHero({ date, today, menus, isLoading, isError }: MessDayHeroProps) {
+export function MessDayHero({
+  date,
+  today,
+  menus,
+  isLoading,
+  isError,
+  className,
+}: MessDayHeroProps) {
   // "Today · Wed, 3 Dec"; other days just "Wed, 3 Dec" (the weekday is already in the date).
   const relative = relativeDayLabel(date, today);
   const isNear = relative === "Today" || relative === "Tomorrow" || relative === "Yesterday";
@@ -87,6 +96,7 @@ export function MessDayHero({ date, today, menus, isLoading, isError }: MessDayH
       title={title}
       titleAs="p"
       artwork={{ src: thaliBanner, width: 960, height: 389, className: "w-[42%] sm:w-2/5" }}
+      className={className}
     >
       {pills}
     </HeroBanner>

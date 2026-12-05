@@ -6,7 +6,9 @@ import { Building2, Info, ShieldOff } from "lucide-react";
 import { AccountantScreen } from "@/components/accountant/ui/AccountantScreen";
 import { NoticesWorkspace } from "@/components/hostel/notices/NoticesWorkspace";
 import { IconTile, softCardClasses } from "@/components/student/ui";
+import { WardenDesktopStateCard } from "@/components/warden/finance/WardenDesktopStateCard";
 import { WardenErrorState, WardenScreen } from "@/components/warden/ui";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import { accountantNoticesPermissions, wardenNoticesPermissions } from "@/lib/notices-access";
@@ -23,6 +25,10 @@ import { cn } from "@/lib/utils";
  * uses (NoticesWorkspace, shared — not duplicated) for the staff member's own assigned property, with
  * actions gated by their real permissions — wardenNoticesPermissions over the Warden's resolver,
  * accountantNoticesPermissions over the Accountant's (see notices-access.ts).
+ *
+ * Desktop (lg+) only: the Warden screen is full width, and the loading / no-property / denied states
+ * use the reference module-card style (both areas, as they share this component); phones keep the
+ * student-kit states untouched.
  */
 export function WardenNoticesPage() {
   const isAccountantView = useRouterState({
@@ -45,7 +51,14 @@ function Frame({
   title?: string;
   children: ReactNode;
 }) {
-  if (area === "warden") return <WardenScreen title={title}>{children}</WardenScreen>;
+  // Warden: full shell width at desktop ("wide", like Allocations / Attendance / Complaints) — the
+  // default 1152px cap only ever applied above ~1200px viewports, so phones / tablets are unchanged.
+  if (area === "warden")
+    return (
+      <WardenScreen title={title} width="wide">
+        {children}
+      </WardenScreen>
+    );
   return <AccountantScreen title={title}>{children}</AccountantScreen>;
 }
 
@@ -96,13 +109,32 @@ function StaffNoticesWorkspace({ area }: { area: "warden" | "accountant" }) {
     return (
       <Frame area={area} title="Notices">
         <div className="space-y-5" aria-busy="true" aria-label="Loading notices">
-          <Skeleton className="h-10 w-48 rounded-xl" />
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          {/* lg+: mirrors the loaded layout — right-aligned actions row, the workspace's KPI
+              grid (2-up until xl) and a module card with its header row. */}
+          <Skeleton className="h-10 w-48 rounded-xl lg:ml-auto" />
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
               <Skeleton key={i} className="h-24 rounded-2xl" />
             ))}
           </div>
-          <Skeleton className="h-96 rounded-2xl" />
+          {/* One wrapper, so the phone skeleton stays the stack's last child (no extra margin). */}
+          <div>
+            <Skeleton className="h-96 rounded-2xl lg:hidden" />
+            <Card className="hidden rounded-2xl border-border/80 shadow-card-ambient lg:block">
+              <CardHeader className="flex flex-row items-center gap-3 space-y-0 pb-3">
+                <Skeleton className="h-10 w-10 rounded-xl" />
+                <div className="space-y-2">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-64" />
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <Skeleton key={i} className="h-12 w-full rounded-lg" />
+                ))}
+              </CardContent>
+            </Card>
+          </div>
         </div>
       </Frame>
     );
@@ -129,11 +161,23 @@ function StaffNoticesWorkspace({ area }: { area: "warden" | "accountant" }) {
   if (!tenantId || !property) {
     return (
       <Frame area={area} title="Notices">
-        <div className={cn(softCardClasses, "flex flex-col items-center gap-3 p-8 text-center")}>
-          <IconTile icon={Building2} tone="muted" shape="circle" />
-          <p className="text-sm text-foreground">
-            No property is assigned to your account yet — contact your Hostel Admin.
-          </p>
+        <div>
+          <div
+            className={cn(
+              softCardClasses,
+              "flex flex-col items-center gap-3 p-8 text-center lg:hidden",
+            )}
+          >
+            <IconTile icon={Building2} tone="muted" shape="circle" />
+            <p className="text-sm text-foreground">
+              No property is assigned to your account yet — contact your Hostel Admin.
+            </p>
+          </div>
+          <WardenDesktopStateCard
+            icon={Building2}
+            title="No property assigned"
+            description="No property is assigned to your account yet — contact your Hostel Admin."
+          />
         </div>
       </Frame>
     );
@@ -146,14 +190,26 @@ function StaffNoticesWorkspace({ area }: { area: "warden" | "accountant" }) {
   if (!permissions.canView) {
     return (
       <Frame area={area} title="Notices">
-        <div
-          className={cn(softCardClasses, "flex flex-col items-center gap-3 p-8 text-center")}
-          role="alert"
-        >
-          <IconTile icon={ShieldOff} tone="danger" shape="circle" />
-          <p className="text-sm text-foreground">
-            You don&apos;t have permission to manage notices. Ask your Hostel Admin for access.
-          </p>
+        <div>
+          <div
+            className={cn(
+              softCardClasses,
+              "flex flex-col items-center gap-3 p-8 text-center lg:hidden",
+            )}
+            role="alert"
+          >
+            <IconTile icon={ShieldOff} tone="danger" shape="circle" />
+            <p className="text-sm text-foreground">
+              You don&apos;t have permission to manage notices. Ask your Hostel Admin for access.
+            </p>
+          </div>
+          <WardenDesktopStateCard
+            icon={ShieldOff}
+            tone="danger"
+            isAlert
+            title="No access to Notices"
+            description="You don't have permission to manage notices. Ask your Hostel Admin for access."
+          />
         </div>
       </Frame>
     );

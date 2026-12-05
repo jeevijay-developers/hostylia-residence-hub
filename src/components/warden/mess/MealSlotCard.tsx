@@ -48,7 +48,7 @@ import {
 export function EmptyMealSlot({ meal, onAdd }: { meal: string; onAdd: () => void }) {
   const p = mealPresentation(meal);
   return (
-    <article className="flex items-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 p-4">
+    <article className="flex items-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 p-4 lg:rounded-xl">
       <IconTile icon={p.icon} tone="muted" />
       <div className="min-w-0 flex-1">
         <h3 className="font-display text-base font-bold text-foreground">{p.label}</h3>
@@ -134,7 +134,10 @@ export function PlannedMealCard({
       : null;
 
   return (
-    <article className={cn(softCardClasses, "flex flex-col gap-3 p-4")}>
+    // lg+: an inner tile of the Meal plan Card (rounded-xl, no second shadow).
+    <article
+      className={cn(softCardClasses, "flex flex-col gap-3 p-4", "lg:rounded-xl lg:shadow-none")}
+    >
       <header className="flex items-start gap-3">
         <IconTile icon={p.icon} tone={p.tone} />
         <div className="min-w-0 flex-1">

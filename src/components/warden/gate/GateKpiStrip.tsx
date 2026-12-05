@@ -1,5 +1,6 @@
 import { ChevronRight, type LucideIcon } from "lucide-react";
 
+import { FinanceKpiTile } from "@/components/hostel/finance/FinanceKpiTile";
 import { IconTile, softCardClasses, type StudentTone } from "@/components/student/ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -16,19 +17,20 @@ export interface GateKpi {
   onSelect: () => void;
 }
 
-// Static class names (Tailwind can't see dynamically built ones).
-const LG_COLS: Record<number, string> = {
+// Static class names (Tailwind can't see dynamically built ones). lg+ reference KPI grid:
+// up to three per row next to the sidebar, all of them in one row from 2xl.
+const DESK_COLS: Record<number, string> = {
   1: "lg:grid-cols-1",
   2: "lg:grid-cols-2",
   3: "lg:grid-cols-3",
-  4: "lg:grid-cols-4",
-  5: "lg:grid-cols-5",
+  4: "lg:grid-cols-2 xl:grid-cols-4",
+  5: "lg:grid-cols-3 2xl:grid-cols-5",
 };
 
 /**
  * Today-at-the-gate numbers. Each tile is a button that jumps to the matching
  * list. Phones: one swipeable row (edge to edge, the next tile peeks in) so the
- * tabs stay near the top; tablets: three per row; lg: all in one row.
+ * tabs stay near the top; tablets: three per row; lg+: reference FinanceKpiTiles.
  *
  * Phone row: the scroller bleeds to the screen edge (-mx-4) but keeps the page's
  * 16px inset as padding AND as scroll-padding, so mandatory snapping rests the
@@ -39,12 +41,43 @@ const LG_COLS: Record<number, string> = {
 export function GateKpiStrip({ items }: { items: GateKpi[] }) {
   if (items.length === 0) return null;
   return (
+    <>
+      <GateKpiPhoneStrip items={items} />
+      {/* lg+: reference KPI tiles (FinanceKpiTile), same numbers and click targets. */}
+      <ul
+        aria-label="Today at the gate"
+        className={cn(
+          "hidden gap-4 lg:grid",
+          DESK_COLS[Math.min(items.length, 5)] ?? "lg:grid-cols-3 2xl:grid-cols-5",
+        )}
+      >
+        {items.map((item) => (
+          <li key={item.key} className="min-w-0">
+            <FinanceKpiTile
+              icon={item.icon}
+              label={item.label}
+              value={item.value.toLocaleString("en-IN")}
+              caption={item.caption}
+              isLoading={item.isLoading}
+              onClick={item.onSelect}
+              actionLabel={`${item.label}: ${item.value.toLocaleString("en-IN")}. ${item.caption}. Show list`}
+            />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** Phones and tablets (below lg): the swipeable soft-tile strip, unchanged. */
+function GateKpiPhoneStrip({ items }: { items: GateKpi[] }) {
+  return (
     <ul
       aria-label="Today at the gate"
       className={cn(
         "-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         "sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:scroll-px-0 sm:px-0 sm:pb-0 sm:pt-0",
-        LG_COLS[Math.min(items.length, 5)] ?? "lg:grid-cols-5",
+        "lg:hidden",
       )}
     >
       {items.map((item) => (

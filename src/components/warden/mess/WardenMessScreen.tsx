@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, Plus } from "lucide-react";
+import { Building2, Plus, UtensilsCrossed } from "lucide-react";
 
+import { ModuleCardTitle } from "@/components/dashboard/ModuleHeader";
 import { SectionTitle, softCardClasses } from "@/components/student/ui";
 import { sortMenus } from "@/components/student/mess/meals";
 import { WardenErrorState, WardenScreen } from "@/components/warden/ui";
@@ -21,8 +22,10 @@ import { EmptyMealSlot, PlannedMealCard } from "./MealSlotCard";
 import { MenuFormSheet, type MenuFormMode } from "./MenuFormSheet";
 import { MessDayHero } from "./MessDayHero";
 import { MessDayStrip } from "./MessDayStrip";
+import { MessKpiRow } from "./MessKpiRow";
 import {
   MEAL_SLOTS,
+  dayLabel,
   isMealSlot,
   useMessWeekCoverage,
   weekStartIso,
@@ -135,7 +138,7 @@ export function WardenMessScreen() {
   const isScopeLoading = role.isLoading || (!!userId && propQ.isLoading);
   if (isScopeLoading) {
     return (
-      <WardenScreen title="Mess">
+      <WardenScreen title="Mess" width="wide">
         <div className="space-y-5" aria-busy="true" aria-label="Loading mess menus">
           <Skeleton className="h-36 rounded-3xl" />
           <Skeleton className="h-32 rounded-2xl" />
@@ -151,7 +154,7 @@ export function WardenMessScreen() {
 
   if (role.isError || propQ.isError) {
     return (
-      <WardenScreen title="Mess">
+      <WardenScreen title="Mess" width="wide">
         <WardenErrorState
           title="Couldn't load your property"
           onRetry={() => {
@@ -166,7 +169,7 @@ export function WardenMessScreen() {
 
   if (!propertyId) {
     return (
-      <WardenScreen title="Mess">
+      <WardenScreen title="Mess" width="wide">
         <div className={cn(softCardClasses, "flex flex-col items-center gap-2 p-8 text-center")}>
           <Building2 className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
           <p className="text-sm text-foreground">
@@ -182,15 +185,58 @@ export function WardenMessScreen() {
   // Non-standard ("OTHER") menus have no fixed slot; list them after the four meals.
   const extraMenus = sortMenus((menus ?? []).filter((m) => !isMealSlot(m.meal)));
 
+  const publishDisabled = !menus || !nextFreeMeal;
+  const publishTitle =
+    menus && !nextFreeMeal ? "Every meal is already planned for this day" : undefined;
+  const onPublish = () => nextFreeMeal && openCreate(nextFreeMeal);
+
   return (
-    <WardenScreen title="Mess">
-      <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-stretch">
+    <WardenScreen title="Mess" width="wide">
+      {/* lg+ only (both blocks sit before the phone markup, so phone spacing is untouched):
+          the reference header actions row and KPI tiles that replace the day hero. */}
+      <div className="hidden flex-wrap items-center gap-2 sm:gap-3 lg:flex lg:justify-end">
+        <Button
+          type="button"
+          className="h-10 gap-2 rounded-xl px-4 font-semibold"
+          disabled={publishDisabled}
+          title={publishTitle}
+          onClick={onPublish}
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          Publish menu
+        </Button>
+      </div>
+      <MessKpiRow
+        date={date}
+        today={today}
+        menus={menus}
+        menusState={{
+          isLoading: menusQ.isLoading,
+          isError: menusQ.isError,
+          onRetry: () => void menusQ.refetch(),
+        }}
+        coverage={coverageQ.data}
+        coverageState={{
+          isLoading: coverageQ.isLoading,
+          isError: coverageQ.isError,
+          onRetry: () => void coverageQ.refetch(),
+        }}
+        feedback={feedbackQ.data}
+        feedbackState={{
+          isLoading: feedbackQ.isLoading,
+          isError: feedbackQ.isError,
+          onRetry: () => void feedbackQ.refetch(),
+        }}
+      />
+
+      <div className="grid gap-4 sm:gap-5">
         <MessDayHero
           date={date}
           today={today}
           menus={menus}
           isLoading={menusQ.isLoading}
           isError={menusQ.isError}
+          className="lg:hidden"
         />
         <MessDayStrip
           value={date}
@@ -200,25 +246,41 @@ export function WardenMessScreen() {
         />
       </div>
 
-      <section aria-labelledby="mess-plan-heading" className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
+      {/* One meal plan on every size (its cards hold edit / headcount state); lg+ restyles the
+          section as a reference Card with a ModuleCardTitle header — Publish moves to the
+          header actions row above. */}
+      <section
+        aria-labelledby="mess-plan-heading"
+        className="space-y-3 lg:space-y-5 lg:rounded-2xl lg:border lg:border-border/80 lg:bg-card lg:p-6 lg:shadow-card-ambient"
+      >
+        <div className="flex items-center justify-between gap-3 lg:hidden">
           <SectionTitle id="mess-plan-heading" title="Meal plan" />
           <Button
             type="button"
             className="h-10 shrink-0 rounded-xl"
-            disabled={!menus || !nextFreeMeal}
-            title={
-              menus && !nextFreeMeal ? "Every meal is already planned for this day" : undefined
-            }
-            onClick={() => nextFreeMeal && openCreate(nextFreeMeal)}
+            disabled={publishDisabled}
+            title={publishTitle}
+            onClick={onPublish}
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Publish menu
           </Button>
         </div>
+        <div className="hidden lg:block">
+          <ModuleCardTitle
+            icon={UtensilsCrossed}
+            title="Meal plan"
+            count={menus ? menus.length : null}
+            description={`${dayLabel(date, today)} · publish, edit and track each meal`}
+          />
+        </div>
 
         {menusQ.isLoading ? (
-          <div className="grid gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading meals">
+          <div
+            className="grid gap-4 md:grid-cols-2 2xl:grid-cols-4"
+            aria-busy="true"
+            aria-label="Loading meals"
+          >
             {MEAL_SLOTS.map((m) => (
               <Skeleton key={m} className="h-48 rounded-2xl" />
             ))}
@@ -228,9 +290,10 @@ export function WardenMessScreen() {
             title="Couldn't load this day's menus"
             onRetry={() => void menusQ.refetch()}
             isRetrying={menusQ.isFetching}
+            className="lg:border-0 lg:shadow-none"
           />
         ) : (
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-4">
             {MEAL_SLOTS.map((meal) => {
               const menu = menus.find((m) => m.meal === meal);
               return menu ? (

@@ -1,5 +1,7 @@
 export * from "./gate-format";
 export * from "./GateListStates";
+export * from "./GateDesktop";
+export * from "./gate-desk";
 export * from "./GateKpiStrip";
 export * from "./GateApprovalsTab";
 export * from "./GateScanTab";

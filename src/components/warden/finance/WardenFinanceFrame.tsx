@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Building2 } from "lucide-react";
 
 import { IconTile, softCardClasses } from "@/components/student/ui";
+import { WardenDesktopStateCard } from "@/components/warden/finance/WardenDesktopStateCard";
 import { WardenScreen } from "@/components/warden/ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -21,14 +22,29 @@ export interface WardenFinanceFrameProps {
   children: (propertyId: string) => ReactNode;
 }
 
-/** No property assigned yet: a friendly empty card (never an error). */
+/**
+ * No property assigned yet: a friendly empty card (never an error). Phones keep the student-kit
+ * card; lg+ shows the reference module-card state instead.
+ */
 export function WardenNoPropertyCard() {
   return (
-    <div className={cn(softCardClasses, "flex flex-col items-center gap-3 p-8 text-center")}>
-      <IconTile icon={Building2} tone="muted" shape="circle" />
-      <p className="text-sm text-foreground">
-        No property is assigned to your account yet — contact your Hostel Admin.
-      </p>
+    <div>
+      <div
+        className={cn(
+          softCardClasses,
+          "flex flex-col items-center gap-3 p-8 text-center lg:hidden",
+        )}
+      >
+        <IconTile icon={Building2} tone="muted" shape="circle" />
+        <p className="text-sm text-foreground">
+          No property is assigned to your account yet — contact your Hostel Admin.
+        </p>
+      </div>
+      <WardenDesktopStateCard
+        icon={Building2}
+        title="No property assigned"
+        description="No property is assigned to your account yet — contact your Hostel Admin."
+      />
     </div>
   );
 }
@@ -38,6 +54,9 @@ export function WardenNoPropertyCard() {
  * refunds, revenue): WardenScreen column, a skeleton while permissions resolve
  * (never a blank screen), the no-property card, then the page. Gating itself is
  * unchanged — each route's StaffModuleGuard and RLS remain the boundary.
+ *
+ * Full shell width ("wide", like Allocations / Attendance / Complaints): the default max-w-6xl
+ * (1152px) cap only ever bites above ~1200px viewports, so phones and tablets are unchanged.
  */
 export function WardenFinanceFrame({
   title,
@@ -48,7 +67,7 @@ export function WardenFinanceFrame({
 }: WardenFinanceFrameProps) {
   if (isLoading) {
     return (
-      <WardenScreen title={title}>
+      <WardenScreen title={title} width="wide">
         <div className="space-y-4" aria-busy="true" aria-label={`Loading ${title.toLowerCase()}`}>
           <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
@@ -62,12 +81,14 @@ export function WardenFinanceFrame({
   }
   if (!propertyId) {
     return (
-      <WardenScreen title={title}>
+      <WardenScreen title={title} width="wide">
         <WardenNoPropertyCard />
       </WardenScreen>
     );
   }
   return (
-    <WardenScreen title={hasOwnHeading ? undefined : title}>{children(propertyId)}</WardenScreen>
+    <WardenScreen title={hasOwnHeading ? undefined : title} width="wide">
+      {children(propertyId)}
+    </WardenScreen>
   );
 }

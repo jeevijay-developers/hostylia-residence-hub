@@ -311,12 +311,15 @@ export function WardenGatePage() {
     isAccountantView && (role.isLoading || (!!role.data?.userId && propQ.isLoading));
   if (perms.isLoading || isPropertyLoading) {
     return (
-      <WardenScreen title="Gate">
+      <WardenScreen title="Gate" width="wide">
         <div aria-busy="true" aria-label="Loading gate" className="space-y-4">
           {/* pt-2 on phones matches GateKpiStrip's gap under the floating header. */}
-          <div className="grid grid-cols-2 gap-3 pt-2 sm:grid-cols-3 sm:pt-0 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 pt-2 sm:grid-cols-3 sm:pt-0 lg:gap-4 2xl:grid-cols-5">
             {Array.from({ length: 5 }).map((_, i) => (
-              <Skeleton key={i} className={cn("h-28 rounded-2xl", i >= 2 && "max-sm:hidden")} />
+              <Skeleton
+                key={i}
+                className={cn("h-28 rounded-2xl lg:h-24", i >= 2 && "max-sm:hidden")}
+              />
             ))}
           </div>
           <Skeleton className="h-12 rounded-2xl" />
@@ -328,7 +331,7 @@ export function WardenGatePage() {
   }
   if (isAccountantView && (role.isError || propQ.isError)) {
     return (
-      <WardenScreen title="Gate">
+      <WardenScreen title="Gate" width="wide">
         <WardenErrorState
           title="Couldn't load your property"
           onRetry={() => {
@@ -344,7 +347,7 @@ export function WardenGatePage() {
   if (!access.any) return <Navigate to="/403" />;
   if (isAccountantView && !propertyId) {
     return (
-      <WardenScreen title="Gate">
+      <WardenScreen title="Gate" width="wide">
         <NoPropertyState />
       </WardenScreen>
     );
@@ -430,37 +433,42 @@ export function WardenGatePage() {
   const pendingCount = pending.isLoading || pending.error ? null : (pending.data?.length ?? 0);
 
   return (
-    <WardenScreen title="Gate">
+    <WardenScreen title="Gate" width="wide">
       <GateKpiStrip items={kpis} />
 
       {access.passes && access.events && <OverdueOutPassAlerts propertyId={propertyId} />}
 
       <Tabs value={activeTab ?? undefined} onValueChange={setTab} className="space-y-4">
+        {/* Below lg: the sticky pill bar (unchanged). lg+: a static card holding an
+            admin-style shadcn TabsList (the inner group is display:contents below lg, so
+            the phone triggers still lay out directly in the bar). */}
         <TabsList
           aria-label="Gate sections"
-          className="sticky top-16 z-10 flex h-auto w-full justify-start gap-1 overflow-x-auto rounded-2xl border border-border/70 bg-card p-1 shadow-card-ambient [scrollbar-width:none] lg:top-2 [&::-webkit-scrollbar]:hidden"
+          className="sticky top-16 z-10 flex h-auto w-full justify-start gap-1 overflow-x-auto rounded-2xl border border-border/70 bg-card p-1 shadow-card-ambient [scrollbar-width:none] lg:static lg:z-auto lg:border-border/80 lg:p-3 [&::-webkit-scrollbar]:hidden"
         >
-          {access.tabs.map((t) => {
-            const meta = TAB_META[t];
-            const Icon = meta.icon;
-            const count = t === "approvals" ? pendingCount : null;
-            return (
-              <TabsTrigger
-                key={t}
-                value={t}
-                className="relative min-h-12 min-w-[4.5rem] flex-1 flex-col gap-0.5 rounded-xl px-2 py-1.5 text-xs font-medium text-muted-foreground shadow-none hover:text-foreground focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=active]:bg-primary/10 data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none sm:min-h-10 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm"
-              >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{meta.label}</span>
-                {count ? (
-                  <span className="absolute right-1.5 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-warning px-1 text-[10px] font-bold leading-none text-warning-foreground tabular-nums sm:static sm:h-5 sm:min-w-5 sm:text-xs">
-                    {count > 99 ? "99+" : count.toLocaleString("en-IN")}
-                    <span className="sr-only"> pending</span>
-                  </span>
-                ) : null}
-              </TabsTrigger>
-            );
-          })}
+          <div className="contents lg:inline-flex lg:h-auto lg:items-center lg:gap-1 lg:rounded-xl lg:bg-muted lg:p-1">
+            {access.tabs.map((t) => {
+              const meta = TAB_META[t];
+              const Icon = meta.icon;
+              const count = t === "approvals" ? pendingCount : null;
+              return (
+                <TabsTrigger
+                  key={t}
+                  value={t}
+                  className="relative min-h-12 min-w-[4.5rem] flex-1 flex-col gap-0.5 rounded-xl px-2 py-1.5 text-xs font-medium text-muted-foreground shadow-none hover:text-foreground focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=active]:bg-primary/10 data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none sm:min-h-10 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm lg:min-h-9 lg:min-w-0 lg:flex-none lg:gap-1.5 lg:rounded-lg lg:px-3.5 lg:py-1.5 lg:data-[state=active]:bg-background lg:data-[state=active]:shadow-sm"
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{meta.label}</span>
+                  {count ? (
+                    <span className="absolute right-1.5 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-warning px-1 text-[10px] font-bold leading-none text-warning-foreground tabular-nums sm:static sm:h-5 sm:min-w-5 sm:text-xs">
+                      {count > 99 ? "99+" : count.toLocaleString("en-IN")}
+                      <span className="sr-only"> pending</span>
+                    </span>
+                  ) : null}
+                </TabsTrigger>
+              );
+            })}
+          </div>
         </TabsList>
 
         {access.passes && (

@@ -165,6 +165,14 @@ export function CameraQrScanner({
   const [cameraError, setCameraError] = useState<CameraErrorKind | null>(null);
   /** Autoplay was refused (e.g. iOS Low Power Mode): the preview needs one tap. */
   const [needsTap, setNeedsTap] = useState(false);
+  /** The action row (Start / Cancel / Scan Again / Try again). */
+  const actionsRef = useRef<HTMLDivElement>(null);
+  /**
+   * Set when one of the action buttons is pressed. Each state renders a different
+   * button, so the pressed one unmounts and focus would drop to <body>; while
+   * this is set, focus moves to whichever action the next state shows.
+   */
+  const restoreActionFocusRef = useRef(false);
 
   const releaseCamera = useCallback(() => {
     scanningRef.current = false;
@@ -313,7 +321,21 @@ export function CameraQrScanner({
     };
   }, [state, beginDecoding]);
 
+  // Keep keyboard / screen-reader focus on the action row across state changes,
+  // but only when focus was left on <body> by the unmounted button.
+  useEffect(() => {
+    if (!restoreActionFocusRef.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !actionsRef.current?.contains(active)) {
+      restoreActionFocusRef.current = false;
+      return;
+    }
+    const next = actionsRef.current?.querySelector<HTMLButtonElement>("button");
+    if (next && next !== active) next.focus();
+  }, [state]);
+
   async function start() {
+    restoreActionFocusRef.current = true;
     const attempt = ++attemptRef.current;
     releaseCamera();
     setMessage(null);
@@ -344,11 +366,20 @@ export function CameraQrScanner({
       stream.getTracks().forEach((t) => t.stop());
       return;
     }
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      // The page was hidden (screen locked, app switched) before the camera
+      // opened: the visibility handler had no stream to release then, so hand it
+      // back here instead of leaving the camera running in the background.
+      stream.getTracks().forEach((t) => t.stop());
+      setState("idle");
+      return;
+    }
     streamRef.current = stream;
     setState("scanning");
   }
 
   function cancel() {
+    restoreActionFocusRef.current = true;
     attemptRef.current += 1;
     releaseCamera();
     setNeedsTap(false);
@@ -373,6 +404,17 @@ export function CameraQrScanner({
   const isVideoShown = VIDEO_STATES.includes(state);
   const isBusy = isVideoShown;
   const cameraErrorCopy = cameraError ? CAMERA_ERROR[cameraError] : null;
+  /** Spoken progress for the overlays below (results use their own role="alert"). */
+  const liveStatus =
+    state === "requesting-camera"
+      ? "Starting camera. Allow camera access if your browser asks."
+      : state === "scanning"
+        ? needsTap
+          ? "Camera ready. Tap to show camera."
+          : "Camera on. Point the camera at the pass QR code."
+        : state === "validating"
+          ? "Checking pass."
+          : "";
 
   return (
     <div className="space-y-3">
@@ -435,7 +477,7 @@ export function CameraQrScanner({
           {state === "scanning" && !needsTap && (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 aspect-square h-3/5 -translate-x-1/2 -translate-y-1/2 rounded-2xl border-2 border-background/80"
+              className="pointer-events-none absolute left-1/2 top-1/2 aspect-square h-3/5 -translate-x-1/2 -translate-y-1/2 rounded-2xl border-2 border-background/80 dark:border-foreground/80"
             />
           )}
           {state === "requesting-camera" && (
@@ -492,7 +534,11 @@ export function CameraQrScanner({
         </Alert>
       )}
 
-      <div className="flex gap-2">
+      <p className="sr-only" role="status" aria-live="polite">
+        {liveStatus}
+      </p>
+
+      <div ref={actionsRef} className="flex gap-2">
         {state === "idle" && (
           <Button type="button" className="h-10 rounded-xl" onClick={() => void start()}>
             <Camera className="h-4 w-4" aria-hidden="true" /> Start Camera

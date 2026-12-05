@@ -170,17 +170,22 @@ function ComplaintTableRow({
     .filter(Boolean)
     .join(" · ");
   const assignee = c.assigned_to ? (actions.assigneeName(c.assigned_to) ?? "Assigned") : null;
+  const who = c.is_anonymous ? "Anonymous student" : (c.student_full_name ?? "—");
+  const whoWhere = where ? `${who} · ${where}` : who;
+  // The lg+ classes below follow the column plan in ComplaintsTable (tiers at 56rem / 76rem of
+  // the table's own width); every lg+-only addition is `hidden` below lg.
   return (
     <TableRow className="cursor-pointer" onClick={() => actions.onOpen(c)}>
       <TableCell>
         <ComplaintNumberPill number={c.complaint_number} />
+        <span className="mt-1 hidden lg:block">
+          <ComplaintCategoryChip name={c.category_name} />
+        </span>
       </TableCell>
-      <TableCell className="max-w-[200px]">
+      <TableCell className="max-w-[200px] lg:@max-[76rem]:hidden">
         <span className="flex items-center gap-1.5 font-medium text-foreground">
           <UserRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="truncate">
-            {c.is_anonymous ? "Anonymous student" : (c.student_full_name ?? "—")}
-          </span>
+          <span className="truncate">{who}</span>
         </span>
         {where ? (
           <span className="block truncate pl-5 text-xs text-muted-foreground">{where}</span>
@@ -191,33 +196,55 @@ function ComplaintTableRow({
           {c.title}
         </span>
         {c.description ? (
-          <span className="block truncate text-xs text-muted-foreground" title={c.description}>
+          <span
+            className="block truncate text-xs text-muted-foreground lg:@max-[76rem]:hidden"
+            title={c.description}
+          >
             {c.description}
           </span>
         ) : null}
+        <span
+          className="hidden min-w-0 items-center gap-1 text-xs text-muted-foreground lg:@max-[76rem]:flex"
+          title={whoWhere}
+        >
+          <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate">{whoWhere}</span>
+        </span>
       </TableCell>
-      <TableCell>
+      <TableCell className="lg:hidden">
         <ComplaintCategoryChip name={c.category_name} />
       </TableCell>
-      <TableCell>
+      <TableCell className="lg:@max-[56rem]:hidden">
         <ComplaintPriorityPill priority={c.priority} />
       </TableCell>
       <TableCell>
         <ComplaintStatusPill status={c.status} />
+        <span className="mt-1 hidden lg:@max-[56rem]:block">
+          <ComplaintPriorityPill priority={c.priority} />
+        </span>
+        <span className="mt-1 hidden truncate text-xs lg:block">
+          {assignee ? (
+            <span className="text-foreground">{assignee}</span>
+          ) : (
+            <span className="text-muted-foreground">Unassigned</span>
+          )}
+        </span>
       </TableCell>
-      <TableCell className="whitespace-nowrap text-sm">
+      <TableCell className="whitespace-nowrap text-sm lg:hidden">
         {assignee ? (
           <span className="text-foreground">{assignee}</span>
         ) : (
           <span className="text-muted-foreground">Unassigned</span>
         )}
       </TableCell>
-      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+      <TableCell className="whitespace-nowrap text-xs text-muted-foreground lg:whitespace-normal lg:@max-[56rem]:hidden">
         {formatRaised(c.created_at)}
       </TableCell>
       <TableCell className="whitespace-nowrap">
-        <span className="block text-xs text-muted-foreground">{formatRaised(c.sla_due_at)}</span>
-        <span className="mt-1 flex">
+        <span className="block text-xs text-muted-foreground lg:truncate">
+          {formatRaised(c.sla_due_at)}
+        </span>
+        <span className="mt-1 flex lg:block">
           <ComplaintSlaPill complaint={c} />
         </span>
       </TableCell>
@@ -226,7 +253,7 @@ function ComplaintTableRow({
           <Button
             variant="outline"
             size="icon"
-            className="h-8 w-8 rounded-lg"
+            className="h-8 w-8 rounded-lg lg:@max-[76rem]:hidden"
             onClick={() => actions.onOpen(c)}
             aria-label={`View ${c.complaint_number}`}
             title="View details"
@@ -237,7 +264,7 @@ function ComplaintTableRow({
             <Button
               variant="outline"
               size="icon"
-              className="h-8 w-8 rounded-lg"
+              className="h-8 w-8 rounded-lg lg:@max-[76rem]:hidden"
               onClick={() => actions.onEdit(c)}
               aria-label={`Edit ${c.complaint_number}`}
               title="Edit complaint"
@@ -535,20 +562,34 @@ function ComplaintsTable({
           ))}
         </ul>
       )}
-      <div className={cn("hidden overflow-x-auto md:block", listQ.isFetching && "opacity-70")}>
-        <Table>
+      {/* From lg: a fixed layout sized by the card (the wrapper is the container), so the
+          table always fits and SLA due + actions stay on screen. Fixed columns add up to
+          496px (<56rem), 712px (56-76rem) or 960px (76rem+); Title takes the rest. Category
+          sits under the number, Assigned to under the status; under 56rem Priority moves
+          under the status too and Raised drops (the Sort select in the header sorts by
+          both); under 76rem Student moves under the title and View / Edit into the menu.
+          Below lg the table is unchanged. */}
+      <div
+        className={cn(
+          "hidden overflow-x-auto md:block lg:@container",
+          listQ.isFetching && "opacity-70",
+        )}
+      >
+        <Table className="lg:table-fixed">
           <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>Complaint</TableHead>
-              <TableHead>Student</TableHead>
+            {/* SortableHead takes no className, so its columns (5 Priority, 8 Raised, 9 SLA
+                due) get their widths and narrow-card hiding from the row. */}
+            <TableRow className="hover:bg-transparent lg:[&>th:nth-child(5)]:w-26 lg:[&>th:nth-child(8)]:w-28 lg:[&>th:nth-child(9)]:w-44 lg:@max-[56rem]:[&>th:nth-child(5)]:hidden lg:@max-[56rem]:[&>th:nth-child(8)]:hidden">
+              <TableHead className="lg:w-30">Complaint</TableHead>
+              <TableHead className="lg:w-44 lg:@max-[76rem]:hidden">Student</TableHead>
               <TableHead>Title</TableHead>
-              <TableHead>Category</TableHead>
+              <TableHead className="lg:hidden">Category</TableHead>
               <SortableHead label="Priority" sortKey="priority" {...sortProps} />
-              <TableHead>Status</TableHead>
-              <TableHead>Assigned to</TableHead>
+              <TableHead className="lg:w-36">Status</TableHead>
+              <TableHead className="lg:hidden">Assigned to</TableHead>
               <SortableHead label="Raised" sortKey="raised" {...sortProps} />
               <SortableHead label="SLA due" sortKey="sla" {...sortProps} />
-              <TableHead className="w-[1%] text-right">
+              <TableHead className="w-[1%] text-right lg:w-14 lg:@[76rem]:w-32">
                 <span className="sr-only">Actions</span>
               </TableHead>
             </TableRow>
@@ -787,7 +828,8 @@ export function ComplaintsBoardCard({
         mobileFirst && "max-md:scroll-mt-24",
       )}
     >
-      <CardHeader className="space-y-3 pb-3 max-sm:p-4 max-sm:pb-3">
+      {/* From lg the header measures itself (the card's inner width), like the table below. */}
+      <CardHeader className="space-y-3 pb-3 max-sm:p-4 max-sm:pb-3 lg:@container">
         <div
           className={cn(
             "flex flex-wrap items-center justify-between gap-3",
@@ -843,10 +885,14 @@ export function ComplaintsBoardCard({
               </div>
             ) : null}
             {/* Sort presets: always in Kanban; in the list only on phones, whose cards have no
-                sortable column headers (the md+ table sorts from its headers). With
+                sortable column headers (the md+ table sorts from its headers), and in a
+                narrow lg+ card, whose table drops the Priority and Raised columns. With
                 mobileFirst the phone sort lives in the workspace's filter sheet instead. */}
             <div
-              className={cn(shownView === "list" && "md:hidden", mobileFirst && "max-md:hidden")}
+              className={cn(
+                shownView === "list" && "md:hidden lg:@max-[56rem]:block",
+                mobileFirst && "max-md:hidden",
+              )}
             >
               <Select
                 value={preset?.value ?? "raised-desc"}

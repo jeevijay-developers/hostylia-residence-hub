@@ -10,6 +10,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { FinanceKpiTile } from "@/components/hostel/finance/FinanceKpiTile";
 import { StaffAttendanceRegister } from "@/components/hostel/staff/StaffAttendanceRegister";
 import { StaffDetailsSheet } from "@/components/hostel/staff/StaffDetailsSheet";
 import { StaffDirectoryCard } from "@/components/hostel/staff/StaffDirectoryCard";
@@ -48,13 +49,13 @@ export function WardenStaffPage() {
     roleQ.isLoading || (!!userId && propQ.isLoading) || (!!propertyId && propertyRowQ.isLoading);
   if (isLoading) {
     return (
-      <WardenScreen title="Staff">
+      <WardenScreen title="Staff" width="wide">
         <div aria-busy="true" className="space-y-5">
           <span className="sr-only">Loading staff</span>
-          <Skeleton className="h-8 w-56 rounded-full" />
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+          <Skeleton className="h-8 w-56 rounded-full lg:ml-auto" />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-2 lg:gap-4 xl:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-32 rounded-2xl" />
+              <Skeleton key={i} className="h-32 rounded-2xl lg:h-28" />
             ))}
           </div>
           <Skeleton className="h-96 rounded-2xl" />
@@ -65,7 +66,7 @@ export function WardenStaffPage() {
 
   if (roleQ.isError || propQ.isError || propertyRowQ.isError) {
     return (
-      <WardenScreen title="Staff">
+      <WardenScreen title="Staff" width="wide">
         <WardenErrorState
           title="We couldn't load your property"
           onRetry={() => {
@@ -81,7 +82,7 @@ export function WardenStaffPage() {
 
   if (!tenantId || !propertyRowQ.data) {
     return (
-      <WardenScreen title="Staff">
+      <WardenScreen title="Staff" width="wide">
         <div
           className={cn(softCardClasses, "flex flex-col items-center gap-3 px-6 py-10 text-center")}
         >
@@ -95,10 +96,11 @@ export function WardenStaffPage() {
   }
 
   return (
-    <WardenScreen title="Staff">
+    <WardenScreen title="Staff" width="wide">
       {/* Context instead of a page subtitle: the roster is read-only. (No property chip: a
-          Warden works in one property, so its name would only repeat on every screen.) */}
-      <div className="flex flex-wrap items-center gap-2">
+          Warden works in one property, so its name would only repeat on every screen.)
+          Desktop: a right-aligned info row, like the module pages' actions row. */}
+      <div className="flex flex-wrap items-center gap-2 lg:justify-end">
         <TonePill tone="info" icon={Eye} size="md">
           View only
           <span className="sr-only sm:not-sr-only"> · managed by your Hostel Admin</span>
@@ -150,7 +152,8 @@ function WardenStaffRoster({ propertyId }: { propertyId: string }) {
   return (
     <>
       <section aria-label="Staff at a glance">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        {/* Phones / tablets (below lg): the student-kit tiles, unchanged. */}
+        <div className="grid grid-cols-2 gap-3 lg:hidden lg:grid-cols-4 lg:gap-4">
           <StatTile
             {...kpi}
             icon={Users}
@@ -188,9 +191,40 @@ function WardenStaffRoster({ propertyId }: { propertyId: string }) {
             captionIcon={CalendarClock}
           />
         </div>
+        {/* Desktop (lg+): the reference KPI row, as on the Admin property Staff tab. Same data. */}
+        <div className="hidden grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid xl:grid-cols-4">
+          <FinanceKpiTile
+            {...kpi}
+            icon={Users}
+            label="Total staff"
+            value={n(kpis.total)}
+            caption="On this property's roster"
+          />
+          <FinanceKpiTile
+            {...kpi}
+            icon={UserRoundCheck}
+            label="Active"
+            value={n(kpis.active)}
+            caption="Working, not on leave"
+          />
+          <FinanceKpiTile
+            {...kpi}
+            icon={CalendarCheck}
+            label="On duty today"
+            value={n(kpis.onDutyToday)}
+            caption="Marked present today"
+          />
+          <FinanceKpiTile
+            {...kpi}
+            icon={CalendarClock}
+            label="On leave"
+            value={n(kpis.onLeave)}
+            caption="On leave today"
+          />
+        </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_420px]">
         <StaffDirectoryCard
           propertyId={propertyId}
           leaveToday={leaveToday}
