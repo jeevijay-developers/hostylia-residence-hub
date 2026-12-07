@@ -37,3 +37,6 @@ supabase/functions/.env
 *.njsproj
 *.sln
 *.sw?
+
+# Claude Code (machine-specific)
+.claude/settings.local.json

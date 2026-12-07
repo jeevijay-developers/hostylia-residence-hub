@@ -1228,3 +1228,11 @@ _End of Memory.md_
 - Complaints (shared with admin/accountant): toolbar container query now measures the card (`lg:@container`) with select-count-based one-row thresholds (68/75/82/90rem) and a shrinkable chip group, so it can't overflow; table is `lg:table-fixed` with 3 width tiers so SLA due + actions are visible from 1280px (column widths via `[&>th:nth-child(n)]` — depends on column order).
 - Checked: independent review (no defects), tsc 18 baseline, eslint 0, prettier clean, clean-worktree build passes. Not browser-verified.
 - Open (user's call): Refunds 2xl visual order vs DOM/tab order; Gate desktop client-side paging; duplicate useIsLgUp/useIsDesktopBrief hooks.
+
+### 2026-12-07 — Removed unused files
+- Deleted 35 `src/` files that no route or entry point reaches (import-graph scan + name grep): `auth/RoleShell`, `complaints/{ComplaintCard,ComplaintForm,RatingWidget,SlaBadge}`, `dashboard/{BottomNav,CardSkeleton,ChangePasswordDialog,FormSkeleton,KpiGridSkeleton,ListSkeleton,MobileHeader,MobileShell,RoomOccupancyChart}`, `finance/StudentFeesList`, `LanguageSwitcher`, `notifications/NoticeFeed`, 13 old `parent/*` top-level components superseded by `parent/{home,attendance,complaints,gate-pass,messages,payments}/`, `reports/ReportFilterBar`, `students/GuardianDetailsEditDialog`, `lib/{constants,signed-avatar-url,theme}`.
+- Deleted stale one-off edge-deploy artifacts in `scripts/` (`deploy-*.json`, `mcp-deploy-notif-*.json`, `.notif-deploy-payload.json`, `.deploy-meta.json`, `notif-index.ts`, `notif-shared.ts`, `prep-edge-deploy.mjs`) — outdated copies of `supabase/functions/*`, nothing referenced them.
+- `.claude/settings.local.json` untracked and gitignored (machine-specific hooks; stays on disk).
+- Kept on purpose: unused shadcn primitives in `src/components/ui/` (kit), `src/integrations/supabase/auth-attacher.ts` (Lovable-generated), `package-lock.json` (could change Vercel's install).
+- Note: there is no in-app language switcher now (`LanguageSwitcher` was unreachable); i18n init in `__root.tsx` is unchanged.
+- Verified: no module-not-found errors; tsc = 17 pre-existing errors (finance/guardian/operations/admin-staff functions). eslint on a `core.autocrlf=true` checkout reports ~54k prettier CRLF errors — line-ending noise, not code.
