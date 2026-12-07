@@ -9,6 +9,7 @@ import {
   Scripts,
 } from "@tanstack/react-router";
 import { useEffect, useRef, type ReactNode } from "react";
+import { I18nextProvider } from "react-i18next";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -18,7 +19,10 @@ import { ConnectionStatus } from "@/components/layout/ConnectionStatus";
 import { NavigationProgress } from "@/components/layout/NavigationProgress";
 import { Toaster } from "@/components/ui/sonner";
 import { PUBLIC_EMAIL, PUBLIC_PHONE_DISPLAY, SITE_ORIGIN } from "@/lib/site";
-import "@/i18n";
+// A used binding, not a bare `import "@/i18n"`: package.json declares
+// "sideEffects": false, so production builds drop side-effect-only imports
+// and the app would render raw keys ("auth.loginTitle").
+import i18n from "@/i18n";
 
 function NotFoundComponent() {
   return (
@@ -294,24 +298,26 @@ function RootComponent() {
   useClearQueryCacheOnIdentityChange(queryClient);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <ScrollToTop />
-      <NavigationProgress />
-      {appRoute ? <ConnectionStatus /> : null}
-      {appRoute ? (
-        <div className="flex min-h-screen flex-col bg-background text-foreground">
-          <Outlet />
-        </div>
-      ) : (
-        <div className="flex min-h-screen flex-col bg-background text-foreground">
-          <SiteHeader />
-          <main className="flex-1">
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={queryClient}>
+        <ScrollToTop />
+        <NavigationProgress />
+        {appRoute ? <ConnectionStatus /> : null}
+        {appRoute ? (
+          <div className="flex min-h-screen flex-col bg-background text-foreground">
             <Outlet />
-          </main>
-          <SiteFooter />
-        </div>
-      )}
-      <Toaster />
-    </QueryClientProvider>
+          </div>
+        ) : (
+          <div className="flex min-h-screen flex-col bg-background text-foreground">
+            <SiteHeader />
+            <main className="flex-1">
+              <Outlet />
+            </main>
+            <SiteFooter />
+          </div>
+        )}
+        <Toaster />
+      </QueryClientProvider>
+    </I18nextProvider>
   );
 }
