@@ -219,7 +219,7 @@ export function StudentActivityPanel({
             </span>
             <div className="min-w-0 pt-0.5">
               <p className="text-sm font-medium text-foreground">{e.title}</p>
-              <p className="truncate text-xs text-muted-foreground">
+              <p className="line-clamp-2 text-xs text-muted-foreground">
                 {[e.isDateOnly ? formatIstDate(e.at) : formatIstDateTime(e.at), e.detail]
                   .filter(Boolean)
                   .join(" · ")}

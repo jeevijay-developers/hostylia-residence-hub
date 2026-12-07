@@ -17,7 +17,7 @@ export const Route = createFileRoute("/_authenticated/warden/students/$id")({
 function WardenStudentDetailPage() {
   const { id } = Route.useParams();
   return (
-    <WardenScreen>
+    <WardenScreen width="wide">
       <StudentDetailWorkspace key={id} area="warden" studentId={id} />
     </WardenScreen>
   );

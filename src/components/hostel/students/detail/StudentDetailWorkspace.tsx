@@ -60,10 +60,10 @@ type DetailTab = "overview" | "kyc" | "agreement" | "stays" | "fees" | "attendan
 
 const TAB_META: Record<DetailTab, { label: string; icon: LucideIcon }> = {
   overview: { label: "Activity", icon: History },
-  kyc: { label: "KYC documents", icon: ShieldCheck },
+  kyc: { label: "KYC", icon: ShieldCheck },
   agreement: { label: "Agreement", icon: FileSignature },
-  stays: { label: "Stay history", icon: BedDouble },
-  fees: { label: "Fees & payments", icon: IndianRupee },
+  stays: { label: "Stays", icon: BedDouble },
+  fees: { label: "Fees", icon: IndianRupee },
   attendance: { label: "Attendance", icon: CalendarCheck },
   complaints: { label: "Complaints", icon: MessageSquareWarning },
 };
@@ -90,13 +90,13 @@ function LoadingHeading() {
 function StudentDetailSkeleton() {
   return (
     <div className="space-y-4" aria-busy="true" aria-label="Loading student">
-      <Skeleton className="h-36 w-full rounded-2xl" />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 2xl:grid-cols-5">
+      <Skeleton className="h-52 w-full rounded-2xl" />
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
         {Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-24 rounded-2xl" />
+          <Skeleton key={i} className="h-32 rounded-2xl" />
         ))}
       </div>
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
         <Skeleton className="h-96 rounded-2xl" />
         <Skeleton className="h-96 rounded-2xl" />
       </div>
@@ -255,8 +255,9 @@ export function StudentDetailWorkspace({
         kycQ={kycQ}
       />
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
-        <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-1">
+      {/* Profile + guardians on the left; the tabs card stretches to the same height. */}
+      <div className="grid grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+        <div className="grid min-w-0 grid-cols-1 content-start gap-4 sm:gap-5">
           <StudentProfileCard student={student} />
           <GuardianCard
             studentId={student.id}
@@ -264,26 +265,28 @@ export function StudentDetailWorkspace({
           />
         </div>
 
-        <Card className={`min-w-0 ${DETAIL_CARD}`}>
-          <CardContent className="p-4 sm:p-5">
+        <Card className={`min-w-0 overflow-hidden ${DETAIL_CARD}`}>
+          <CardContent className="p-0">
             <Tabs value={activeTab} onValueChange={(v) => isTab(v) && setTab(v)}>
-              <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1 [scrollbar-width:none]">
-                {tabs.map((t) => {
-                  const Icon = TAB_META[t].icon;
-                  return (
-                    <TabsTrigger
-                      key={t}
-                      value={t}
-                      className="min-h-10 shrink-0 gap-1.5 rounded-lg px-3 py-1.5 data-[state=active]:text-primary lg:min-h-0"
-                    >
-                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      {TAB_META[t].label}
-                    </TabsTrigger>
-                  );
-                })}
-              </TabsList>
+              <div className="border-b border-border/70 px-4 pt-4 sm:px-5">
+                <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto rounded-none bg-transparent p-0 [scrollbar-width:none] md:flex-wrap md:overflow-visible">
+                  {tabs.map((t) => {
+                    const Icon = TAB_META[t].icon;
+                    return (
+                      <TabsTrigger
+                        key={t}
+                        value={t}
+                        className="-mb-px min-h-11 shrink-0 gap-1.5 rounded-none border-b-2 border-transparent px-3 py-2.5 text-muted-foreground shadow-none hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none"
+                      >
+                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        {TAB_META[t].label}
+                      </TabsTrigger>
+                    );
+                  })}
+                </TabsList>
+              </div>
 
-              <TabsContent value="overview" className="mt-5">
+              <TabsContent value="overview" className="mt-0 p-4 sm:p-5">
                 <StudentActivityPanel
                   student={student}
                   allocations={allocationsQ.data ?? []}
@@ -299,21 +302,21 @@ export function StudentDetailWorkspace({
                 />
               </TabsContent>
               {tabs.includes("kyc") ? (
-                <TabsContent value="kyc" className="mt-5">
+                <TabsContent value="kyc" className="mt-0 p-4 sm:p-5">
                   <KycStatus
                     studentId={student.id}
                     canReview={permissions.canReviewKyc && !isArchived}
                   />
                 </TabsContent>
               ) : null}
-              <TabsContent value="agreement" className="mt-5">
+              <TabsContent value="agreement" className="mt-0 p-4 sm:p-5">
                 <AgreementViewer studentId={student.id} readOnly />
               </TabsContent>
-              <TabsContent value="stays" className="mt-5">
+              <TabsContent value="stays" className="mt-0 p-4 sm:p-5">
                 <StudentStaysPanel allocationsQ={allocationsQ} permissions={permissions} />
               </TabsContent>
               {tabs.includes("fees") ? (
-                <TabsContent value="fees" className="mt-5">
+                <TabsContent value="fees" className="mt-0 p-4 sm:p-5">
                   <StudentFeesPanel
                     area={area}
                     permissions={permissions}
@@ -328,7 +331,7 @@ export function StudentDetailWorkspace({
                 </TabsContent>
               ) : null}
               {tabs.includes("attendance") ? (
-                <TabsContent value="attendance" className="mt-5">
+                <TabsContent value="attendance" className="mt-0 p-4 sm:p-5">
                   <StudentAttendancePanel
                     area={area}
                     attendanceQ={attendanceQ}
@@ -337,7 +340,7 @@ export function StudentDetailWorkspace({
                 </TabsContent>
               ) : null}
               {tabs.includes("complaints") ? (
-                <TabsContent value="complaints" className="mt-5">
+                <TabsContent value="complaints" className="mt-0 p-4 sm:p-5">
                   <StudentComplaintsPanel
                     area={area}
                     complaintsQ={complaintsQ}

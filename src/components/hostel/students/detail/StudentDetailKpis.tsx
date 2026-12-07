@@ -23,12 +23,17 @@ import { cn, type SemanticTone } from "@/lib/utils";
 import { summarizeKyc } from "./student-detail-display";
 import { DetailKpiTile } from "./StudentDetailUi";
 
+/**
+ * Columns by tile count, from the row's own width (container query), so the
+ * same row fits the admin page, the Warden screen and a phone. In the
+ * 2-column layout an odd last tile spans both columns: no orphan gap.
+ */
 const GRID_COLS: Record<number, string> = {
   1: "",
-  2: "lg:grid-cols-2",
-  3: "lg:grid-cols-3",
-  4: "lg:grid-cols-4",
-  5: "lg:grid-cols-3 2xl:grid-cols-5",
+  2: "grid-cols-2",
+  3: "grid-cols-2 @2xl:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 @2xl:[&>*:last-child:nth-child(odd)]:col-span-1",
+  4: "grid-cols-2 @3xl:grid-cols-4",
+  5: "grid-cols-2 @4xl:grid-cols-5 [&>*:last-child:nth-child(odd)]:col-span-2 @4xl:[&>*:last-child:nth-child(odd)]:col-span-1",
 };
 
 const STAY_STATUS_CAPTION: Record<string, string> = {
@@ -124,7 +129,7 @@ export function StudentDetailKpis({
         key="attendance"
         icon={CalendarCheck}
         tone={attendanceTone(pct)}
-        label="Attendance (30 days)"
+        label="Attendance"
         value={pct === null ? null : `${pct}%`}
         isLoading={attendanceQ.isLoading}
         caption={
@@ -134,7 +139,7 @@ export function StudentDetailKpis({
               ? "Last 30 days"
               : pct === null
                 ? "No marks in the last 30 days"
-                : `${att.counts.PRESENT + att.counts.LATE} attended · ${att.counts.ABSENT} absent`
+                : `Last 30 days · ${att.counts.PRESENT + att.counts.LATE} attended · ${att.counts.ABSENT} absent`
         }
       />,
     );
@@ -149,17 +154,15 @@ export function StudentDetailKpis({
       icon={BedDouble}
       tone={stay ? "info" : "muted"}
       label="Stay"
-      value={
-        stay
-          ? [room && `Room ${room}`, bed && `Bed ${bed}`].filter(Boolean).join(" · ") || "Allocated"
-          : "No bed"
-      }
+      // The room is the headline; bed, block and since-date go in the caption.
+      value={stay ? (room ? `Room ${room}` : bed ? `Bed ${bed}` : "Allocated") : "No bed"}
       isLoading={staysLoading}
       caption={
         stay
           ? [
-              STAY_STATUS_CAPTION[stay.status] ?? (since ? `Since ${formatIstDate(since)}` : null),
+              room && bed ? `Bed ${bed}` : null,
               stay.bed?.block?.name ? `Block ${stay.bed.block.name}` : null,
+              STAY_STATUS_CAPTION[stay.status] ?? (since ? `Since ${formatIstDate(since)}` : null),
             ]
               .filter(Boolean)
               .join(" · ") || "Current stay"
@@ -185,20 +188,17 @@ export function StudentDetailKpis({
               ? "Verified documents"
               : kyc.total === 0
                 ? "Nothing uploaded yet"
-                : `Verified · ${kyc.label.replace(/^KYC /, "")}`
+                : `Verified of uploaded · ${kyc.label}`
         }
       />,
     );
   }
 
   return (
-    <div
-      className={cn(
-        "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4",
-        GRID_COLS[tiles.length] ?? GRID_COLS[5],
-      )}
-    >
-      {tiles}
+    <div className="@container">
+      <div className={cn("grid gap-3 sm:gap-4", GRID_COLS[tiles.length] ?? GRID_COLS[5])}>
+        {tiles}
+      </div>
     </div>
   );
 }

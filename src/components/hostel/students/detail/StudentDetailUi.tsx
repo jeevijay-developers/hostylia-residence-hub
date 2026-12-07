@@ -100,56 +100,56 @@ export function DetailKpiTile({
   badge?: ReactNode;
   title?: string;
 }) {
+  // Stacked layout (label + icon, then value, then caption) so the value and a
+  // two-line caption get the tile's full width — nothing is cut off at 5 tiles a row.
   return (
-    <div className="flex min-w-0 items-center gap-3.5 rounded-2xl border border-border/80 bg-card p-4 shadow-card-ambient">
-      <span
-        className={cn("grid h-12 w-12 shrink-0 place-items-center rounded-xl", toneClasses[tone])}
-      >
-        <Icon className="h-6 w-6" aria-hidden="true" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-muted-foreground">{label}</p>
-        {isLoading ? (
-          <Skeleton className="mt-1 h-8 w-20" />
-        ) : (
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <p
-              className="truncate font-display text-xl font-semibold tracking-tight text-foreground tabular-nums sm:text-2xl"
-              title={title ?? value ?? undefined}
-            >
-              {value ?? "—"}
-            </p>
-            {badge}
-          </div>
-        )}
-        <p className="mt-0.5 truncate text-xs text-muted-foreground" title={caption}>
-          {caption}
-        </p>
+    <div className="flex min-w-0 flex-col rounded-2xl border border-border/80 bg-card p-3.5 shadow-card-ambient sm:p-4">
+      <div className="flex items-start justify-between gap-3">
+        <p className="min-w-0 pt-1 text-xs font-medium text-muted-foreground sm:text-sm">{label}</p>
+        <span
+          className={cn(
+            "grid h-9 w-9 shrink-0 place-items-center rounded-xl sm:h-10 sm:w-10",
+            toneClasses[tone],
+          )}
+        >
+          <Icon className="h-5 w-5" aria-hidden="true" />
+        </span>
       </div>
+      {isLoading ? (
+        <Skeleton className="mt-1 h-8 w-24" />
+      ) : (
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <p
+            className="min-w-0 break-words font-display text-xl font-semibold tracking-tight text-foreground tabular-nums sm:text-2xl"
+            title={title ?? value ?? undefined}
+          >
+            {value ?? "—"}
+          </p>
+          {badge}
+        </div>
+      )}
+      <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground" title={caption}>
+        {caption}
+      </p>
     </div>
   );
 }
 
-/** Icon tile + label / value row used by the profile card. */
-export function DetailInfo({
-  icon: Icon,
+/** One label / value line of a profile section: label left, value right. */
+export function DetailRow({
   label,
   value,
   hint,
 }: {
-  icon: LucideIcon;
   label: string;
   value: ReactNode;
   hint?: ReactNode;
 }) {
   const isEmpty = value === null || value === undefined || value === "";
   return (
-    <div className="flex min-w-0 items-start gap-3">
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-        <Icon className="h-4 w-4" aria-hidden="true" />
-      </span>
-      <div className="min-w-0">
-        <p className="text-xs text-muted-foreground">{label}</p>
+    <div className="flex min-w-0 items-start justify-between gap-4 py-2.5">
+      <dt className="shrink-0 text-sm text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-right">
         <div
           className={cn(
             "break-words text-sm font-medium",
@@ -159,8 +159,29 @@ export function DetailInfo({
           {isEmpty ? "—" : value}
         </div>
         {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
-      </div>
+      </dd>
     </div>
+  );
+}
+
+/** A titled group of DetailRows inside a card. */
+export function DetailSection({
+  icon: Icon,
+  title,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="min-w-0">
+      <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <Icon className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+        {title}
+      </h3>
+      <dl className="mt-1 divide-y divide-border/70">{children}</dl>
+    </section>
   );
 }
 
