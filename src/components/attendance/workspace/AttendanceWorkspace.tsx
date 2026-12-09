@@ -507,7 +507,7 @@ export function AttendanceWorkspace({
         <section className={cn("border-t border-border/60 pt-6", order("max-lg:order-7"))}>
           <AttendanceReportPanel
             propertyId={propertyId}
-            totalStudentsTile
+            showKpis={false}
             month={month}
             onMonthChange={setMonth}
           />

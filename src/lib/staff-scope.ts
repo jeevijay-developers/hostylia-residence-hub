@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useResolvedRole } from "@/lib/user-role";
 import { resolveWardenPermission } from "@/lib/warden-permissions";
+import { isStaffRole, resolveStaffPermission } from "@/schemas/staff-permissions";
 
 /**
  * Returns the property scope for the current staff user (any role assigned a
@@ -99,6 +100,9 @@ export function useWardenPermissions() {
     // Synthetic key (not stored) — same meaning as the Accountant's below: the Gate page
     // hosts Gate Pass and Visitors, so either grant shows it.
     if (key === "gate_any") return can("gate_passes_view") || can("visitors_view");
+    // Synthetic key (not stored): Cash collection is usable only with both keys — "Collect"
+    // (payments_create) and "View dues" (invoices_view), which the database makes it require.
+    if (key === "cash_collection") return can("payments_create") && can("invoices_view");
     return resolveWardenPermission(permissions, key, { forUi: true });
   }
   return {
@@ -111,35 +115,14 @@ export function useWardenPermissions() {
   };
 }
 
-// Finance keys default true for an Accountant (their own role defaults, see
-// has_finance_permission() in 20260814070000); every other key — operational
-// (attendance/complaints/gate_passes/.../reports_view) and the granular CRUD
-// pilot keys — defaults false unless explicitly granted (see
-// has_operational_permission_property/scope() in 20260814090000). Mirrors
-// those two SQL functions exactly so the sidebar/route gating here never
-// drifts from what RLS actually enforces.
-const ACCOUNTANT_FINANCE_DEFAULT_TRUE = new Set([
-  "fee_plans_view",
-  "fee_plans_create",
-  "fee_plans_edit",
-  "fee_plans_delete",
-  "invoices_view",
-  "invoices_create",
-  "invoices_edit",
-  "invoices_delete",
-  "payments_view",
-  "payments_create",
-  "payments_edit",
-  "payments_delete",
-  "refunds",
-]);
-
 /**
- * An Accountant's own effective per-module permission overrides — same
- * shape/intent as useWardenPermissions above, for the other direction
- * (Accountant's defaults are Warden's grantable-extras, and vice versa).
- * Client-side UI gating only; can_manage_()/can_view_() RLS is the real
- * enforcement.
+ * An Accountant's own effective permissions — same shape as useWardenPermissions
+ * above, resolved through the staff permission catalog
+ * (src/schemas/staff-permissions.ts, mirrored by the database): only finance keys
+ * and Reports exist for an Accountant, an explicit value wins, an absent key is
+ * the Accountant default, and any operational key (attendance, gate, students
+ * add / edit, …) is always false. Client-side UI gating only;
+ * can_manage_()/can_view_() RLS is the real enforcement.
  */
 export function useAccountantPermissions() {
   const { data: role } = useResolvedRole();
@@ -160,15 +143,13 @@ export function useAccountantPermissions() {
       return data ?? null;
     },
   });
-  const permissions = (q.data?.permissions ?? {}) as Record<string, boolean>;
+  const permissions = q.data?.permissions ?? {};
   function can(key: string): boolean {
     // Synthetic key (not stored): the Gate page hosts both Gate Pass and
     // Visitors, so either grant shows it; each tab/action is still gated by
     // its own key via RLS.
     if (key === "gate_any") return can("gate_passes_view") || can("visitors_view");
-    const override = permissions[key];
-    if (override !== undefined) return override;
-    return ACCOUNTANT_FINANCE_DEFAULT_TRUE.has(key);
+    return resolveStaffPermission("ACCOUNTANT", permissions, key);
   }
   return {
     can,
@@ -241,11 +222,10 @@ export function useStudentPermissions() {
 /**
  * Generic "does the current staff member have this permission key" resolver
  * — HOSTEL_ADMIN is always true (unconditional, matches every RLS checker
- * function); otherwise reads the caller's own `role_assignments.permissions`
- * override, falling back to `defaultValue` when absent. Client-side UI
- * gating only — mirrors whichever can_view/can_create/can_edit/can_delete
- * RLS function actually backs `key`; the real enforcement is that function,
- * not this hook.
+ * function); a Warden / Accountant is resolved through the staff permission
+ * catalog (explicit value, else the role default, never a key outside the
+ * role's catalog). `defaultValue` only applies to any other role. Client-side
+ * UI gating only — the real enforcement is the RLS function backing `key`.
  */
 export function useMyPermission(key: string, defaultValue: boolean): boolean {
   const { data: role } = useResolvedRole();
@@ -268,6 +248,9 @@ export function useMyPermission(key: string, defaultValue: boolean): boolean {
     },
   });
   if (role?.role === "HOSTEL_ADMIN") return true;
+  if (role?.role && isStaffRole(role.role)) {
+    return resolveStaffPermission(role.role, q.data?.permissions, key);
+  }
   const override = (q.data?.permissions as Record<string, boolean> | undefined)?.[key];
   return override !== undefined ? override : defaultValue;
 }

@@ -1,8 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { hasBackendCapability } from "@/lib/backend-capabilities";
 import { resolveInvoiceFilter } from "@/lib/finance";
 import { isRangeValid, isoDateSchema } from "@/lib/report-range";
+import {
+  fillStudentEmbeds,
+  matchStudentIdsByName,
+  nameEmbed,
+} from "@/lib/student-finance-directory";
 import {
   feePlanFormSchema,
   recordPaymentSchema,
@@ -12,6 +18,13 @@ import {
   createInvoiceSchema,
   editInvoiceSchema,
 } from "@/schemas/finance";
+
+const edgeErrorSchema = z.object({ error: z.string().optional() }).passthrough();
+const cashPaymentResultSchema = z.object({
+  ok: z.literal(true),
+  payment_id: z.string().uuid(),
+  payment_number: z.string(),
+});
 
 type FinanceAuditRow = {
   tenant_id: string;
@@ -283,6 +296,42 @@ export const recordManualPayment = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
 
+    // B12 live: the same path the mobile app uses (record-cash-payment Edge Function ->
+    // fn_record_cash_payment). It wraps record_manual_payment, is idempotent on the dialog's
+    // intent key (a double submit or a retried request never records the money twice), writes
+    // the MANUAL_PAYMENT_RECORDED audit row and generates the receipt itself.
+    if (await hasBackendCapability(supabase, "B12")) {
+      const { data: out, error } = await supabase.functions.invoke("record-cash-payment", {
+        body: {
+          invoice_id: data.invoice_id,
+          mode: data.mode,
+          amount_paise: data.amount_paise,
+          offline_reference: data.offline_reference || null,
+          cheque_date: data.cheque_date || null,
+          notes: data.notes || null,
+          idempotency_key: data.idempotency_key ?? crypto.randomUUID(),
+        },
+      });
+      if (error) {
+        let message = "We couldn't record this payment. Please try again.";
+        const ctx = (error as { context?: Response }).context;
+        if (ctx && typeof ctx.json === "function") {
+          try {
+            const body: unknown = await ctx.json();
+            const parsed = edgeErrorSchema.safeParse(body);
+            if (parsed.success && parsed.data.error) message = parsed.data.error;
+          } catch {
+            // Body wasn't JSON: keep the generic message.
+          }
+        }
+        throw new Error(message);
+      }
+      const parsed = cashPaymentResultSchema.safeParse(out);
+      if (!parsed.success)
+        throw new Error("Payment saved status is unclear. Refresh before retrying.");
+      return { payment_id: parsed.data.payment_id, payment_number: parsed.data.payment_number };
+    }
+
     const { data: pay, error: pErr } = await supabase
       .rpc("record_manual_payment", {
         p_invoice_id: data.invoice_id,
@@ -321,15 +370,83 @@ export const recordManualPayment = createServerFn({ method: "POST" })
     return { payment_id: pay.id, payment_number: pay.payment_number };
   });
 
+type RefundReplayClient = {
+  from: (table: string) => {
+    select: (cols: string) => {
+      eq: (
+        col: string,
+        value: string,
+      ) => {
+        eq: (
+          col: string,
+          value: string,
+        ) => {
+          maybeSingle: () => PromiseLike<{
+            data: {
+              id: string;
+              refund_number: string;
+              payment_id: string;
+              amount_paise: number;
+              initiated_by: string | null;
+            } | null;
+            error: { message: string } | null;
+          }>;
+        };
+      };
+    };
+  };
+};
+
+/**
+ * The refund an earlier attempt of the same intent created (B24 refunds.client_request_id), read as the
+ * caller (RLS). A key reused for a different refund is refused, like fn_refunds_idempotent_replay does.
+ */
+async function findReplayedRefund(
+  supabaseClient: object,
+  key: string,
+  expect: { payment_id: string; amount_paise: number; userId: string },
+) {
+  // client_request_id is not in the generated DB types until they are regenerated after B24.
+  const db = supabaseClient as RefundReplayClient;
+  const { data, error } = await db
+    .from("refunds")
+    .select("id, refund_number, payment_id, amount_paise, initiated_by")
+    .eq("client_request_id", key)
+    .eq("initiated_by", expect.userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  if (data.payment_id !== expect.payment_id || data.amount_paise !== expect.amount_paise) {
+    throw new Error("This request was already used for a different refund. Please start again.");
+  }
+  return { refund_id: data.id, refund_number: data.refund_number };
+}
+
 /**
  * Initiate a refund (Accountant). Enters PENDING_APPROVAL.
  * Enforcement: initiated_by=auth.uid() (RLS INSERT policy).
+ *
+ * Idempotent per user intent once B24 is live: the form sends one client_request_id per intent, a
+ * replay returns the refund the first attempt created (checked BEFORE the balance check, which the
+ * first refund already used up) and a concurrent replay is caught by the DB trigger
+ * (23505 / REFUND_IDEMPOTENT_REPLAY, DETAIL = existing id). Same contract as mobile useRequestRefund.
  */
 export const initiateRefund = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d) => initiateRefundSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
+    const requestKey =
+      data.client_request_id && (await hasBackendCapability(supabase, "B24"))
+        ? data.client_request_id
+        : null;
+    if (requestKey) {
+      const replay = await findReplayedRefund(supabase, requestKey, {
+        payment_id: data.payment_id,
+        amount_paise: data.amount_paise,
+        userId,
+      });
+      if (replay) return replay;
+    }
     const { data: pay, error: pErr } = await supabase
       .from("payments")
       .select("tenant_id, property_id, student_id, amount_paise, status")
@@ -358,24 +475,35 @@ export const initiateRefund = createServerFn({ method: "POST" })
       ? "PENDING_VERIFICATION"
       : "PENDING_APPROVAL";
 
+    const row = {
+      tenant_id: pay.tenant_id,
+      property_id: pay.property_id,
+      student_id: pay.student_id,
+      payment_id: data.payment_id,
+      refund_number: "",
+      amount_paise: data.amount_paise,
+      reason: data.reason,
+      mode: data.mode,
+      status: initialStatus,
+      initiated_by: userId,
+      allocation_id: data.allocation_id ?? null,
+      requires_deposit_clearance: data.requires_deposit_clearance ?? false,
+    };
+    // client_request_id is not in the generated insert type until types are regenerated after B24.
     const { data: ref, error } = await supabase
       .from("refunds")
-      .insert({
-        tenant_id: pay.tenant_id,
-        property_id: pay.property_id,
-        student_id: pay.student_id,
-        payment_id: data.payment_id,
-        refund_number: "",
-        amount_paise: data.amount_paise,
-        reason: data.reason,
-        mode: data.mode,
-        status: initialStatus,
-        initiated_by: userId,
-        allocation_id: data.allocation_id ?? null,
-        requires_deposit_clearance: data.requires_deposit_clearance ?? false,
-      })
+      .insert(requestKey ? ({ ...row, client_request_id: requestKey } as typeof row) : row)
       .select("id, refund_number")
       .single();
+    if (error?.hint === "REFUND_IDEMPOTENT_REPLAY" && requestKey) {
+      // A concurrent attempt of the same intent won: answer with its refund.
+      const replay = await findReplayedRefund(supabase, requestKey, {
+        payment_id: data.payment_id,
+        amount_paise: data.amount_paise,
+        userId,
+      });
+      if (replay) return replay;
+    }
     if (error) throw new Error(error.message);
 
     await writeFinanceAudit({
@@ -544,12 +672,16 @@ export const decideRefund = createServerFn({ method: "POST" })
     const { data: out, error } = await supabase.rpc("fn_approve_refund", {
       p_refund_id: data.refund_id,
       p_decision: data.decision,
-      p_reason: data.reason || undefined,
+      p_reason: data.reason,
     });
     if (error) throw new Error(error.message);
 
     const refund = Array.isArray(out) ? out[0] : out;
-    if (refund?.id) {
+    // B21 (20261208091500): fn_approve_refund writes this exact REFUND_APPROVED / REFUND_REJECTED row in
+    // the same transaction as the decision, for web and mobile alike. Only an older database without
+    // it still needs the service-role row here.
+    const auditedInDb = await hasBackendCapability(supabase, "B21");
+    if (refund?.id && !auditedInDb) {
       await writeFinanceAudit({
         tenant_id: refund.tenant_id,
         property_id: refund.property_id,
@@ -759,15 +891,11 @@ export const listPropertyInvoices = createServerFn({ method: "POST" })
     // same RLS-bound client) and combined into a single .or() filter, rather
     // than filtering client-side after the fact (which would only search
     // whatever happened to be on the current page).
-    let studentIds: string[] = [];
-    if (data.search) {
-      const { data: matches } = await supabase
-        .from("students")
-        .select("id")
-        .eq("property_id", data.property_id)
-        .ilike("full_name", `%${data.search}%`);
-      studentIds = (matches ?? []).map((m) => m.id);
-    }
+    // A finance-only Accountant reads no students rows since B25 (S3): the helper then asks the
+    // finance directory (name / admission number) instead of the base table.
+    const studentIds = data.search
+      ? await matchStudentIdsByName(supabase, data.property_id, data.search, 500)
+      : [];
 
     let q = supabase
       .from("invoices")
@@ -810,7 +938,8 @@ export const listPropertyInvoices = createServerFn({ method: "POST" })
     }
     const { data: rows, error, count } = await q;
     if (error) throw new Error(error.message);
-    return { rows: rows ?? [], total: count ?? 0 };
+    const withNames = await fillStudentEmbeds(supabase, rows ?? [], (r) => r.students, nameEmbed);
+    return { rows: withNames, total: count ?? 0 };
   });
 
 /**

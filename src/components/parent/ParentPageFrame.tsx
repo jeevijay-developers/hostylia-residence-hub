@@ -103,8 +103,11 @@ export function ParentPageFrame({
   if (roleQ.isLoading || childrenQ.isLoading) {
     return (
       <div className="space-y-5" aria-busy="true">
-        <Skeleton className="h-14 w-full rounded-2xl" />
-        <Skeleton className="h-40 w-full rounded-2xl" />
+        <Skeleton className="h-14 w-full rounded-2xl lg:max-w-sm" />
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]">
+          <Skeleton className="h-40 w-full rounded-2xl lg:h-72" />
+          <Skeleton className="hidden h-72 w-full rounded-2xl lg:block" />
+        </div>
       </div>
     );
   }
@@ -152,6 +155,8 @@ export function ParentPageFrame({
             childList={list}
             selectedId={child.student_id}
             onSelect={setChildId}
+            // A picker, not a banner: no full-width bar across the desktop frame.
+            className="lg:max-w-sm"
           />
         ) : null}
         {permOk ? children(child) : <ParentPermissionNotice />}

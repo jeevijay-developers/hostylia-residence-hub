@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -112,26 +112,55 @@ function waitingFor(iso: string) {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
-function usePendingKycQueue() {
+/** Pending documents per page of the card (oldest upload first). */
+const PENDING_PAGE_SIZE = 25;
+
+/**
+ * One page of the pending KYC documents the caller can see (RLS-scoped, as before), with the exact
+ * total for the Pending badge. Paged in the database: the old single read stopped at PostgREST's
+ * 1000-row limit (the badge capped there and later documents never showed) and sent every owner id of
+ * every pending document in one URL. Keyed under "kyc-pending-queue" so every approve / reject surface
+ * that invalidates that prefix refreshes it.
+ *
+ * `propertyId` (a string) limits the queue to that property, as the Hostel Admin dashboard does for its
+ * selected property; this uses the partial index idx_documents_property_kyc_pending. `null` keeps the
+ * RLS-only scope (the Warden brief, whose RLS already limits it to the warden's own properties).
+ */
+function usePendingKycQueue(propertyId: string | null, page: number) {
   return useQuery({
-    queryKey: ["kyc-pending-queue"],
-    queryFn: async (): Promise<PendingKycDoc[]> => {
-      const { data: docs, error } = await supabase
+    queryKey: ["kyc-pending-queue", "card", propertyId, page],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<{ rows: PendingKycDoc[]; total: number }> => {
+      const from = page * PENDING_PAGE_SIZE;
+      let q = supabase
         .from("documents")
-        .select("id, document_type, original_filename, owner_id, created_at")
+        .select("id, document_type, original_filename, owner_id, created_at", { count: "exact" })
         .eq("owner_type", "STUDENT")
         .eq("verification_status", "PENDING")
-        .is("deleted_at", null)
-        .order("created_at", { ascending: true });
+        .is("deleted_at", null);
+      if (propertyId) q = q.eq("property_id", propertyId);
+      const {
+        data: docs,
+        error,
+        count,
+      } = await q
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, from + PENDING_PAGE_SIZE - 1);
       if (error) throw error;
+      const total = count ?? (docs ?? []).length;
       const ownerIds = [...new Set((docs ?? []).map((d) => d.owner_id))];
-      if (ownerIds.length === 0) return [];
-      const { data: students } = await supabase
+      if (ownerIds.length === 0) return { rows: [], total };
+      const { data: students, error: studentsErr } = await supabase
         .from("students")
         .select("id, full_name, admission_number")
         .in("id", ownerIds);
+      if (studentsErr) throw studentsErr;
       const byId = new Map((students ?? []).map((s) => [s.id, s]));
-      return (docs ?? []).map((d) => ({ ...d, student: byId.get(d.owner_id) ?? null }));
+      return {
+        rows: (docs ?? []).map((d) => ({ ...d, student: byId.get(d.owner_id) ?? null })),
+        total,
+      };
     },
   });
 }
@@ -359,20 +388,31 @@ function CountBadge({ value, highlight }: { value: number | null; highlight?: bo
 /* ------------------------------------------------------------------ */
 
 /** Shared KYC approvals card — used on both the Warden daily brief and the
- * Hostel Admin dashboard. Both tabs read the same underlying `documents`
+ * Hostel Admin dashboard (which passes its selected `propertyId`; the Pending
+ * tab then lists only that property's documents). Both tabs read the same underlying `documents`
  * rows, so a decision made from either surface is immediately visible on the
  * other. Approve/reject go through fn_decide_kyc_document (row-locked,
  * PENDING-gated, writes document_reviews) via useDecideKycDocument, so two
  * reviewers racing the same document can't both "win". */
-export function KycApprovalQueueCard() {
-  const pendingQ = usePendingKycQueue();
+export function KycApprovalQueueCard({ propertyId = null }: { propertyId?: string | null } = {}) {
+  const [pendingPage, setPendingPage] = useState(0);
+  // A different property starts at its first page.
+  useEffect(() => {
+    setPendingPage(0);
+  }, [propertyId]);
+  const pendingQ = usePendingKycQueue(propertyId, pendingPage);
   const decidedQ = useDecidedKycQueue();
   const decidedCountQ = useDecidedKycCount();
   const [viewAllOpen, setViewAllOpen] = useState(false);
 
-  const pending = pendingQ.data ?? [];
+  const pending = pendingQ.data?.rows ?? [];
   const decided = decidedQ.data ?? [];
-  const pendingCount = pendingQ.data ? pending.length : null;
+  const pendingCount = pendingQ.data ? pendingQ.data.total : null;
+  // A decision can empty the last page: step back to the last page that still has documents.
+  const pendingLastPage = Math.max(0, Math.ceil((pendingCount ?? 0) / PENDING_PAGE_SIZE) - 1);
+  useEffect(() => {
+    if (pendingCount !== null && pendingPage > pendingLastPage) setPendingPage(pendingLastPage);
+  }, [pendingCount, pendingPage, pendingLastPage]);
   const reviewedCount = decidedCountQ.data ?? null;
 
   return (
@@ -432,6 +472,16 @@ export function KycApprovalQueueCard() {
                 )}
               </TableBody>
             </KycTable>
+            {(pendingCount ?? 0) > PENDING_PAGE_SIZE && (
+              <div className="mt-3">
+                <PaginationBar
+                  page={pendingPage}
+                  pageSize={PENDING_PAGE_SIZE}
+                  total={pendingCount ?? 0}
+                  onPageChange={setPendingPage}
+                />
+              </div>
+            )}
           </TabsContent>
 
           <TabsContent value="reviewed" className="mt-0">

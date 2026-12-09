@@ -1,8 +1,8 @@
 import { createFileRoute, Outlet, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
 
 import { DesktopShell } from "@/components/dashboard/DesktopShell";
+import { StudentPageSkeleton } from "@/components/student/ui";
 import { StudentBottomNav } from "@/components/dashboard/StudentBottomNav";
 import { SIDEBAR_NAV, BOTTOM_NAV, CENTER_NAV, type NavItem } from "@/lib/dashboard-nav";
 import { AgreementViewer } from "@/components/students/AgreementViewer";
@@ -32,10 +32,11 @@ function StudentLayout() {
     queryKey: ["student-agreement-gate", userId],
     enabled: !!userId,
     queryFn: async () => {
+      if (!userId) return { studentId: null as string | null, pending: false };
       const { data: student } = await supabase
         .from("students")
         .select("id")
-        .eq("profile_id", userId!)
+        .eq("profile_id", userId)
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -95,9 +96,7 @@ function StudentLayout() {
       mobileBottomNav={<StudentBottomNav items={bottomItems} centerItem={centerItem} />}
     >
       {gateQ.isLoading ? (
-        <div className="flex justify-center py-10">
-          <Loader2 className="h-6 w-6 animate-spin text-primary" />
-        </div>
+        <StudentPageSkeleton />
       ) : pending && gateQ.data?.studentId ? (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
@@ -112,9 +111,7 @@ function StudentLayout() {
         </div>
       ) : routeBlocked ? (
         kyc.isLoading ? (
-          <div className="flex justify-center py-10">
-            <Loader2 className="h-6 w-6 animate-spin text-primary" />
-          </div>
+          <StudentPageSkeleton />
         ) : (
           <KycLockedPanel status={kyc.status} />
         )

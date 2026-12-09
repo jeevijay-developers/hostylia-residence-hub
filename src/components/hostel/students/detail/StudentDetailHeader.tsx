@@ -36,6 +36,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { STUDENT_BED_ACTION_LABEL, studentBedAction } from "@/lib/allocation-eligibility";
 import { formatIstDate } from "@/lib/ist";
 import { setStudentReviewStatus } from "@/lib/student-admin.functions";
 import {
@@ -113,6 +114,7 @@ export function StudentDetailHeader({
   area,
   permissions,
   stay,
+  allocationsReady,
   kyc,
   duesPaise,
   onOpenDialog,
@@ -122,6 +124,11 @@ export function StudentDetailHeader({
   permissions: StudentDetailPermissions;
   /** The bed-holding allocation, if any. */
   stay: StudentAllocationRow | null;
+  /**
+   * Whether the student's allocations have loaded. Until then `stay` is null for everyone, so the
+   * bed action (which depends on holding a bed) stays hidden rather than flashing the wrong one.
+   */
+  allocationsReady: boolean;
   kyc: KycSummary | null;
   /** Outstanding dues; null when unknown or not viewable. */
   duesPaise: number | null;
@@ -144,10 +151,14 @@ export function StudentDetailHeader({
   const hasStatusMenu =
     (canReview && (isReviewable || status === "REJECTED")) || canGiveNotice || canStartMoveOut;
   const allocationsLink = studentDetailAllocationsLink(area, student.id);
+  // Assign (applicant / verified), Re-allocate (moved out, or live without a bed) or Change bed.
+  // Hidden until the allocations load (or if they fail): "no stay yet" is not "no bed".
+  const bedAction =
+    isArchived || !allocationsReady ? null : studentBedAction(status, hasOpenAllocation);
   const showBedLink =
-    !isArchived &&
+    bedAction !== null &&
     allocationsLink !== null &&
-    (hasOpenAllocation ? permissions.canChangeBed : isReviewable && permissions.canAllocate);
+    (bedAction === "change" ? permissions.canChangeBed : permissions.canAllocate);
   const showLinkAccount = permissions.canLinkAccount && !student.profile_id && !isArchived;
   const showPayment = permissions.canRecordPayment && !isArchived && (duesPaise ?? 0) > 0;
   const showEdit = permissions.canEdit && !isArchived;
@@ -222,15 +233,12 @@ export function StudentDetailHeader({
             {showBedLink && allocationsLink ? (
               <Button asChild variant="outline" className="h-10 rounded-xl max-sm:grow lg:h-9">
                 <Link {...allocationsLink} onClick={openOnProperty}>
-                  {hasOpenAllocation ? (
-                    <>
-                      <ArrowRightLeft className="h-4 w-4" aria-hidden="true" /> Change bed
-                    </>
+                  {bedAction === "change" ? (
+                    <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />
                   ) : (
-                    <>
-                      <BedDouble className="h-4 w-4" aria-hidden="true" /> Assign bed
-                    </>
+                    <BedDouble className="h-4 w-4" aria-hidden="true" />
                   )}
+                  {bedAction ? STUDENT_BED_ACTION_LABEL[bedAction] : null}
                 </Link>
               </Button>
             ) : null}

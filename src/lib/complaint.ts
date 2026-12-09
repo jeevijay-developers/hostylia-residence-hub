@@ -2,6 +2,7 @@ import { useEffect, useId } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
+import { createInvalidationBatcher } from "@/lib/realtime-coalesce";
 
 export type ComplaintRow = Database["public"]["Tables"]["complaints"]["Row"];
 export type CategoryRow = Database["public"]["Tables"]["complaint_categories"]["Row"];
@@ -135,21 +136,132 @@ export function useComplaints(opts: ListOptions) {
     },
   });
 
-  // Realtime — refetch on any change scoped by property
+  // Realtime: refetch when a complaint in this hook's scope changes. Always filtered server-side by
+  // the narrowest scope (one column filter only): the student for student/parent views, else the
+  // property for staff views. With neither there is no subscription at all: an unfiltered channel
+  // would make Realtime RLS-check every complaint write in every tenant against this client.
   useEffect(() => {
-    const filter = opts.propertyId ? `property_id=eq.${opts.propertyId}` : undefined;
+    const filter = opts.studentId
+      ? `student_id=eq.${opts.studentId}`
+      : opts.propertyId
+        ? `property_id=eq.${opts.propertyId}`
+        : null;
+    if (!filter) return;
+    const batcher = createInvalidationBatcher(qc);
     const channel = supabase
-      .channel(`complaints-${opts.propertyId ?? "all"}-${instanceId}`)
+      .channel(`complaints-${opts.studentId ?? opts.propertyId}-${instanceId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "complaints", filter }, () =>
-        qc.invalidateQueries({ queryKey: ["complaints"] }),
+        batcher.schedule([["complaints"]]),
       )
       .subscribe();
     return () => {
+      batcher.cancel();
       supabase.removeChannel(channel);
     };
-  }, [opts.propertyId, qc, instanceId]);
+  }, [opts.studentId, opts.propertyId, qc, instanceId]);
 
   return query;
+}
+
+/**
+ * Realtime for the property-scoped brief hooks below: one property-filtered channel per hook instance,
+ * coalesced, refreshing only that hook's own key (not the whole ["complaints"] prefix).
+ */
+function useComplaintsPropertyLive(propertyId: string | null, queryKey: readonly unknown[]) {
+  const qc = useQueryClient();
+  const instanceId = useId();
+  const keyJson = JSON.stringify(queryKey);
+  useEffect(() => {
+    if (!propertyId) return;
+    const key = JSON.parse(keyJson) as unknown[];
+    const batcher = createInvalidationBatcher(qc);
+    const channel = supabase
+      .channel(`complaints-brief-${propertyId}-${instanceId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "complaints",
+          filter: `property_id=eq.${propertyId}`,
+        },
+        () => batcher.schedule([key]),
+      )
+      .subscribe();
+    return () => {
+      batcher.cancel();
+      supabase.removeChannel(channel);
+    };
+  }, [propertyId, keyJson, qc, instanceId]);
+}
+
+/** Pending complaints shown on the warden brief (the soonest SLA first). */
+const PENDING_PREVIEW_ROWS = 20;
+
+/**
+ * The property's pending (OPEN_COMPLAINT_STATUSES) complaints for the warden brief, filtered, sorted
+ * (soonest SLA first) and limited in the database: `rows` is the first PENDING_PREVIEW_ROWS, `total` the
+ * exact number pending. Replaces reading every complaint ever filed at the property (which PostgREST also
+ * cut off at 1000 rows, oldest pending first to drop out). Keyed under "complaints" so every complaint
+ * mutation that invalidates ["complaints"] refreshes it too.
+ */
+export function usePendingComplaints(propertyId: string | null) {
+  const key = ["complaints", "brief-pending", propertyId] as const;
+  useComplaintsPropertyLive(propertyId, key);
+  return useQuery({
+    queryKey: key,
+    enabled: !!propertyId,
+    queryFn: async () => {
+      const { data, error, count } = await supabase
+        .from("v_complaints_feed")
+        .select(COMPLAINT_FEED_COLUMNS, { count: "exact" })
+        .eq("property_id", propertyId ?? "")
+        .in("status", [...OPEN_COMPLAINT_STATUSES])
+        .order("sla_due_at", { ascending: true })
+        .order("id", { ascending: true })
+        .limit(PENDING_PREVIEW_ROWS);
+      if (error) throw error;
+      const rows = (data ?? []) as unknown as ComplaintWithRelations[];
+      return { rows, total: count ?? rows.length };
+    },
+  });
+}
+
+export interface ComplaintActivityRow {
+  id: string;
+  complaint_number: string;
+  title: string;
+  status: string;
+  updated_at: string;
+  resolved_at: string | null;
+}
+
+/** Upper bound on one day's complaint activity rows (far above a real day at one property). */
+const TODAY_ACTIVITY_ROWS = 500;
+
+/**
+ * Complaints of the property updated or resolved since `sinceIso` (the start of the day the activity feed
+ * shows), newest first, with only the columns the feed renders. Replaces filtering the property's full
+ * complaint history in the browser.
+ */
+export function useComplaintActivitySince(propertyId: string | null, sinceIso: string) {
+  const key = ["complaints", "activity-since", propertyId, sinceIso] as const;
+  useComplaintsPropertyLive(propertyId, key);
+  return useQuery({
+    queryKey: key,
+    enabled: !!propertyId,
+    queryFn: async (): Promise<ComplaintActivityRow[]> => {
+      const { data, error } = await supabase
+        .from("v_complaints_feed")
+        .select("id, complaint_number, title, status, updated_at, resolved_at")
+        .eq("property_id", propertyId ?? "")
+        .or(`updated_at.gte.${sinceIso},resolved_at.gte.${sinceIso}`)
+        .order("updated_at", { ascending: false })
+        .limit(TODAY_ACTIVITY_ROWS);
+      if (error) throw error;
+      return (data ?? []) as ComplaintActivityRow[];
+    },
+  });
 }
 
 interface PagedListOptions extends ListOptions {
@@ -169,6 +281,7 @@ interface PagedListOptions extends ListOptions {
  */
 export function useComplaintsPaged(opts: PagedListOptions) {
   const qc = useQueryClient();
+  const instanceId = useId();
   const key = ["complaints-paged", opts];
   const query = useQuery({
     queryKey: key,
@@ -195,17 +308,21 @@ export function useComplaintsPaged(opts: PagedListOptions) {
   });
 
   useEffect(() => {
-    const filter = opts.propertyId ? `property_id=eq.${opts.propertyId}` : undefined;
+    // The query only runs with a property; never open an unfiltered whole-table channel.
+    if (!opts.propertyId) return;
+    const filter = `property_id=eq.${opts.propertyId}`;
+    const batcher = createInvalidationBatcher(qc);
     const channel = supabase
-      .channel(`complaints-paged-${opts.propertyId ?? "all"}`)
+      .channel(`complaints-paged-${opts.propertyId}-${instanceId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "complaints", filter }, () =>
-        qc.invalidateQueries({ queryKey: ["complaints-paged"] }),
+        batcher.schedule([["complaints-paged"]]),
       )
       .subscribe();
     return () => {
+      batcher.cancel();
       supabase.removeChannel(channel);
     };
-  }, [opts.propertyId, qc]);
+  }, [opts.propertyId, qc, instanceId]);
 
   return query;
 }
@@ -237,24 +354,47 @@ export function slaMeta(c: ComplaintRow): {
  * showing by name), otherwise their `profiles.full_name`. Shared by
  * ComplaintCard and the warden resolve dialog so both agree on the label.
  */
-export function useResolvedByLabel(resolvedBy: string | null | undefined) {
+export function useResolvedByLabel(complaintId: string, resolvedBy: string | null | undefined) {
   return useQuery({
-    queryKey: ["complaint-resolved-by-label", resolvedBy],
+    queryKey: ["complaint-resolved-by-label", complaintId, resolvedBy],
     enabled: !!resolvedBy,
     staleTime: 5 * 60_000,
     queryFn: async () => {
-      const { data: isSuper } = await supabase.rpc("is_super_admin", {
-        _user_id: resolvedBy!,
-      });
-      if (isSuper) return "Super Admin";
+      if (!resolvedBy) return null;
+      if (await isResolvedBySupport(complaintId, resolvedBy)) return "Super Admin";
       const { data } = await supabase
         .from("profiles")
         .select("full_name")
-        .eq("id", resolvedBy!)
+        .eq("id", resolvedBy)
         .maybeSingle();
       return data?.full_name ?? null;
     },
   });
+}
+
+type ResolvedBySupportRpc = {
+  rpc: (
+    fn: "fn_complaint_resolved_by_support",
+    args: { _complaint_id: string },
+  ) => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>;
+};
+
+/**
+ * Whether a platform Super Admin resolved this complaint. The role helpers only answer a client
+ * about itself (migration 20261208092700), so this asks fn_complaint_resolved_by_support, which
+ * answers for a complaint the caller can read. Until that migration is deployed the function does
+ * not exist (PGRST202 / 42883) and is_super_admin still answers about other users.
+ */
+async function isResolvedBySupport(complaintId: string, resolvedBy: string): Promise<boolean> {
+  // Not in the generated DB types until they are regenerated after the migration.
+  const untyped = supabase as unknown as ResolvedBySupportRpc;
+  const { data, error } = await untyped.rpc("fn_complaint_resolved_by_support", {
+    _complaint_id: complaintId,
+  });
+  if (!error) return data === true;
+  if (error.code !== "PGRST202" && error.code !== "42883") return false;
+  const legacy = await supabase.rpc("is_super_admin", { _user_id: resolvedBy });
+  return legacy.data === true;
 }
 
 /**

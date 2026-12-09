@@ -10,3 +10,4 @@ export * from "./GateFeedTab";
 export * from "./ApprovalDetailsDialog";
 export * from "./VisitorDetailsDialog";
 export * from "./RegisterVisitorDialog";
+export * from "./GateRejectReasonDialog";

@@ -27,7 +27,7 @@ function ChangePasswordPage() {
   const pw = useParentPasswordChange({ onSuccess: goToProfile });
 
   return (
-    <ParentScreen title={t("parent.profileScreen.changePasswordTitle")}>
+    <ParentScreen title={t("parent.profileScreen.changePasswordTitle")} width="narrow">
       <ParentNotice
         icon={ShieldCheck}
         tone="primary"

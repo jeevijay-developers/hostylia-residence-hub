@@ -71,7 +71,7 @@ Ship both **dark (default for this redesign)** and **light** themes, plus a visi
 - **Sora** for display text: page titles, KPI numbers, wordmark.
 - **Inter** for UI and tables.
 - **JetBrains Mono** for IDs: invoice #, payment #, admission #, ticket #TK-XXXXXX, refund #.
-- **Noto Sans Devanagari** as a fallback. The app is bilingual (English / हिन्दी), so labels must handle roughly 30% longer Hindi strings.
+- ~~**Noto Sans Devanagari** as a fallback. The app is bilingual (English / हिन्दी), so labels must handle roughly 30% longer Hindi strings.~~ *Superseded by D-EN (2026-12-08): English only in both apps and every notification; no Hindi locale, no language switcher. Do not add a Devanagari font or design for Hindi string lengths.*
 - Use tabular numerals for money and counts.
 
 ### B4. Signature element: the Occupancy Tower
@@ -159,7 +159,7 @@ Use this tower on the Dashboard hero and the Allocations page. Empty properties 
     - complaint → Complaints with that complaint open
     - support ticket → ticket detail
     - refund → Revenue & Collections
-- **Language switcher:** EN / हिन्दी. Today it is only in the mobile header. **IMPROVE:** add it to the desktop top bar too.
+- ~~**Language switcher:** EN / हिन्दी. Today it is only in the mobile header. **IMPROVE:** add it to the desktop top bar too.~~ *Superseded by D-EN (2026-12-08): English only in both apps and every notification; no Hindi locale, no language switcher. The switcher was removed from every screen; do not add one.*
 - **Theme toggle.** Today admins can't choose; the theme follows the OS. **IMPROVE:** offer Light / Dark / System.
 - **Account avatar menu:** photo or initial with a ring. Items: Profile, Sign out (red). Sign-out confirm dialog "Sign out?".
 

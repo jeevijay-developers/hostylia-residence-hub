@@ -201,6 +201,100 @@ export function dayPoints(marks: Map<string, MarkRow>, dates: string[]): Attenda
   });
 }
 
+/* ---------------------------------------------- SQL aggregates (WQ1, D2) */
+
+export type RpcError = { code?: string; message: string; hint?: string | null };
+/** RPCs added by migration 20261208093100 are not in the generated DB types until they are regenerated. */
+export type UntypedRpcClient = {
+  rpc: (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => PromiseLike<{ data: unknown; error: RpcError | null }>;
+};
+
+export function untypedRpc(supabase: Db): UntypedRpcClient {
+  return supabase as unknown as UntypedRpcClient;
+}
+
+/** The RPC is not deployed yet (PostgREST: not in the schema cache / Postgres: no such function). */
+export function isRpcMissing(error: RpcError): boolean {
+  return error.code === "PGRST202" || error.code === "42883";
+}
+
+export interface DayTally {
+  /** Present + Late. */
+  attended: number;
+  absent: number;
+  onLeave: number;
+}
+
+const dailyCountsSchema = z.array(
+  z.object({
+    att_date: z.string(),
+    attended: z.coerce.number().int(),
+    absent: z.coerce.number().int(),
+    on_leave: z.coerce.number().int(),
+  }),
+);
+
+/**
+ * Per-day tallies for [fromDate, toDate] counted in SQL by fn_attendance_daily_counts (the same
+ * one-mark-per-student-per-day rule as onePerStudentDay, over the same rows the caller's RLS lets it read),
+ * instead of downloading every attendance row of the window (and stopping at MAX_ROWS). Days with nothing
+ * marked are absent from the map. null = not deployed yet: callers fall back to readMarks.
+ */
+export async function readDailyTallies(
+  supabase: Db,
+  propertyId: string,
+  fromDate: string,
+  toDate: string,
+): Promise<Map<string, DayTally> | null> {
+  const { data, error } = await untypedRpc(supabase).rpc("fn_attendance_daily_counts", {
+    p_property_id: propertyId,
+    p_from: fromDate,
+    p_to: toDate,
+  });
+  if (error) {
+    if (isRpcMissing(error)) return null;
+    throw loadError();
+  }
+  const parsed = dailyCountsSchema.safeParse(data ?? []);
+  if (!parsed.success) throw loadError();
+  return new Map(
+    parsed.data.map((r) => [
+      r.att_date.slice(0, 10),
+      { attended: r.attended, absent: r.absent, onLeave: r.on_leave },
+    ]),
+  );
+}
+
+/** dayPoints over SQL tallies: the same points (and rounding) as dayPoints over the marks. */
+export function pointsFromTallies(
+  tallies: Map<string, DayTally>,
+  dates: string[],
+): AttendanceDayPoint[] {
+  return dates.map((date) => {
+    const t = tallies.get(date) ?? { attended: 0, absent: 0, onLeave: 0 };
+    const base = t.attended + t.absent;
+    return { date, ...t, pct: base > 0 ? Math.round((t.attended / base) * 100) : null };
+  });
+}
+
+/** Attendance points for `dates` (consecutive, ascending): SQL tallies, else the marks read and counted here. */
+export async function attendancePoints(
+  supabase: Db,
+  propertyId: string,
+  dates: string[],
+): Promise<AttendanceDayPoint[]> {
+  const first = dates[0];
+  const last = dates[dates.length - 1];
+  if (!first || !last) return [];
+  const tallies = await readDailyTallies(supabase, propertyId, first, last);
+  if (tallies) return pointsFromTallies(tallies, dates);
+  const marks = await readMarks(supabase, propertyId, first, last);
+  return dayPoints(onePerStudentDay(marks), dates);
+}
+
 /* ------------------------------------------------------- resident statuses */
 
 interface LeaveQuery extends PromiseLike<{
@@ -350,9 +444,9 @@ export const getPropertyAttendanceToday = createServerFn({ method: "GET" })
     const { tz, today } = await loadPropertyDay(supabase, pid);
     const yesterday = addDays(today, -1);
 
-    const [{ residents, marks: todayMarks }, yesterdayMarks] = await Promise.all([
+    const [{ residents, marks: todayMarks }, yesterdayPoints] = await Promise.all([
       residentStatuses(supabase, pid, today),
-      readMarks(supabase, pid, yesterday, yesterday),
+      attendancePoints(supabase, pid, [yesterday]),
     ]);
     const counts = Object.fromEntries(TODAY_STATUSES.map((s) => [s, 0])) as Record<
       TodayStatus,
@@ -363,7 +457,7 @@ export const getPropertyAttendanceToday = createServerFn({ method: "GET" })
     // The % (today and yesterday) comes from the day's saved marks — the trend
     // chart and the admin dashboard use the same numbers.
     const [t] = dayPoints(onePerStudentDay(todayMarks), [today]);
-    const [y] = dayPoints(onePerStudentDay(yesterdayMarks), [yesterday]);
+    const [y] = yesterdayPoints;
     const pct = t?.pct ?? null;
     const yesterdayPct = y?.pct ?? null;
     return {
@@ -391,8 +485,7 @@ export const getPropertyAttendanceTrend = createServerFn({ method: "GET" })
     const pid = data.property_id;
     const { today } = await loadPropertyDay(supabase, pid);
     const dates = Array.from({ length: data.days }, (_, i) => addDays(today, i - data.days + 1));
-    const marks = await readMarks(supabase, pid, dates[0] ?? today, today);
-    return dayPoints(onePerStudentDay(marks), dates);
+    return attendancePoints(supabase, pid, dates);
   });
 
 /* ----------------------------------------------------------------- roster */

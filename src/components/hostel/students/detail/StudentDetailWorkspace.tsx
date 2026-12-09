@@ -240,6 +240,7 @@ export function StudentDetailWorkspace({
         area={area}
         permissions={permissions}
         stay={stay}
+        allocationsReady={allocationsQ.isSuccess}
         kyc={kyc}
         duesPaise={duesPaise}
         onOpenDialog={setDialog}

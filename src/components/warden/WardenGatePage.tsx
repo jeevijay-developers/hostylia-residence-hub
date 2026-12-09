@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { z } from "zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import {
@@ -27,6 +27,7 @@ import {
   GateFeedTab,
   GateKpiStrip,
   GateScanTab,
+  GateRejectReasonDialog,
   GateVisitorsTab,
   NO_PERMISSION,
   RegisterVisitorDialog,
@@ -41,6 +42,8 @@ import {
   type VisitorView,
   type VisitorWithRelations,
 } from "@/components/warden/gate";
+import { supabase } from "@/integrations/supabase/client";
+import { hasBackendCapability } from "@/lib/backend-capabilities";
 import { useResolvedRole } from "@/lib/user-role";
 import { useMyStaffProperty, useStaffPermissions } from "@/lib/staff-scope";
 import {
@@ -53,6 +56,7 @@ import { useGatePasses, useGateEventsFeed, useVisitors } from "@/lib/ops";
 import {
   decideGatePass,
   scanGatePass,
+  scanGatePassByCode,
   checkVisitor,
   createVisitor,
 } from "@/lib/operations.functions";
@@ -66,32 +70,50 @@ const TAB_META: Record<GateTab, { label: string; icon: LucideIcon }> = {
   feed: { label: "Live feed", icon: Activity },
 };
 
+/** A Hostel Admin may use every gate feature of the properties they administer (RLS re-checks). */
+const ADMIN_GATE_ACCESS = resolveGateAccess(() => true);
+
+export interface WardenGatePageProps {
+  /**
+   * Admin mode (/admin/gate, owner decision D-ADMIN-GATE): the property comes from the admin's
+   * property switcher instead of the staff assignment, every gate feature is available, and
+   * decisions are recorded as HOSTEL_ADMIN. Omitted on /warden/gate and /accountant/gate.
+   */
+  adminPropertyId?: string;
+}
+
 /**
- * /warden/gate and /accountant/gate: gate-pass approvals, QR scanning, visitors
- * and the live entry / exit feed for the staff member's assigned property.
+ * /warden/gate, /accountant/gate and /admin/gate: gate-pass approvals, QR scanning, visitors
+ * and the live entry / exit feed for the staff member's assigned property (or, for an admin,
+ * the property picked in the switcher).
  *
  * Every tab, KPI, query and action is gated by resolveGateAccess over the
  * effective permission resolver (UI only — RLS and the server functions re-check
  * every read and write). Presentation lives in src/components/warden/gate/*;
  * this file keeps the data, permission and mutation wiring.
+ *
+ * `?passId=` (from a gate notification) opens that pass's approval details once it has loaded.
  */
-export function WardenGatePage() {
+export function WardenGatePage({ adminPropertyId }: WardenGatePageProps = {}) {
+  const isAdminView = adminPropertyId !== undefined;
   const isAccountantView = useRouterState({
     select: (s) => s.location.pathname.startsWith("/accountant/"),
   });
   const role = useResolvedRole();
   // The Accountant's property lookup is tenant-scoped like their other ops screens. The Warden's
   // call is left exactly as it was (same query key and result) so /warden/gate is unchanged.
+  // An admin never looks up a staff assignment (no user id = the query stays disabled).
   const propQ = useMyStaffProperty(
-    role.data?.userId,
+    isAdminView ? null : role.data?.userId,
     undefined,
     isAccountantView ? (role.data?.tenantId ?? null) : undefined,
   );
-  const propertyId = propQ.data ?? null;
+  const propertyId = isAdminView ? adminPropertyId : (propQ.data ?? null);
   // Effective Warden / Accountant permissions (same resolver as the sidebar and RLS mirror).
   // Until they have loaded nothing is authorised, so no tab, card or query can flash.
   const perms = useStaffPermissions();
-  const access = resolveGateAccess(perms.can, !perms.isLoading);
+  const isPermsLoading = !isAdminView && perms.isLoading;
+  const access = isAdminView ? ADMIN_GATE_ACCESS : resolveGateAccess(perms.can, !perms.isLoading);
   // An unauthorised data source gets a null property, which disables its query (and realtime
   // channel) entirely — nothing is fetched that RLS would reject or that must stay hidden.
   const passesPropertyId = access.passes ? propertyId : null;
@@ -110,11 +132,14 @@ export function WardenGatePage() {
   }, [qc]);
   const decide = useServerFn(decideGatePass);
   const scan = useServerFn(scanGatePass);
+  const scanByCode = useServerFn(scanGatePassByCode);
   const chkVis = useServerFn(checkVisitor);
   const createVis = useServerFn(createVisitor);
   const today = todayStr();
 
-  const { view: initialView } = useSearch({ strict: false }) as z.infer<typeof gateSearchSchema>;
+  const { view: initialView, passId: linkedPassId } = useSearch({ strict: false }) as z.infer<
+    typeof gateSearchSchema
+  >;
   const [tab, setTab] = useState(initialView === "visitors-today" ? "visitors" : "approvals");
   const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>("PENDING");
   const filteredApprovals = useGatePasses(
@@ -130,13 +155,27 @@ export function WardenGatePage() {
   // Entry/Exit/Alerts filters' existing all-time behavior.
   const [feedTodayOnly, setFeedTodayOnly] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
+  // Rejecting asks for a reason first (fn_decide_gate_pass requires one; the student sees it).
+  const [rejectPass, setRejectPass] = useState<PassWithStudent | null>(null);
 
   const decideMut = useMutation({
-    mutationFn: async (v: { pass_id: string; decision: "APPROVED" | "REJECTED" }) => {
+    mutationFn: async (v: {
+      pass_id: string;
+      decision: "APPROVED" | "REJECTED";
+      reason?: string;
+    }) => {
       if (!access.decidePasses) throw new Error(NO_PERMISSION);
-      return decide({ data: { pass_id: v.pass_id, role: "WARDEN", decision: v.decision } });
+      return decide({
+        data: {
+          pass_id: v.pass_id,
+          role: isAdminView ? "HOSTEL_ADMIN" : "WARDEN",
+          decision: v.decision,
+          reason: v.reason,
+        },
+      });
     },
     onSuccess: (_data, v) => {
+      if (v.decision === "REJECTED") setRejectPass(null);
       toast.success(v.decision === "APPROVED" ? "Gate pass approved" : "Gate pass rejected");
       qc.invalidateQueries({ queryKey: ["gate-passes"] });
     },
@@ -154,6 +193,38 @@ export function WardenGatePage() {
     onSuccess: (_data, v) => {
       toast.success(v.direction === "OUT" ? "Checked out at the gate" : "Checked in at the gate");
       setTokenInput("");
+      qc.invalidateQueries({ queryKey: ["gate-events"] });
+      qc.invalidateQueries({ queryKey: ["gate-passes"] });
+    },
+    onError: (e) => toast.error(getErrorMessage(e, "Couldn't record the scan.")),
+  });
+
+  // GPM1 (migration 20261209090300): manual entry by pass number + the manual code shown on the
+  // student's pass. Until it is live (or if the capability can't be read) the Pass ID + token form
+  // stays. The camera QR flow is the same either way.
+  const manualCodeCapability = useQuery({
+    queryKey: ["backend-capability", "GPM1"],
+    staleTime: 5 * 60_000,
+    queryFn: () => hasBackendCapability(supabase, "GPM1"),
+  });
+  const isManualCodeEnabled = manualCodeCapability.data === true;
+  const [passNumberInput, setPassNumberInput] = useState("");
+  const [manualCodeInput, setManualCodeInput] = useState("");
+  const codeScanMut = useMutation({
+    mutationFn: async (v: { pass_number: string; code: string; direction: "IN" | "OUT" }) => {
+      if (!access.scan) throw new Error(NO_PERMISSION);
+      return scanByCode({ data: v });
+    },
+    onSuccess: (res, v) => {
+      const action = v.direction === "OUT" ? "checked out" : "checked in";
+      const late = v.direction === "IN" && res.is_late ? " (late return)" : "";
+      toast.success(
+        res.student_name
+          ? `${res.student_name} ${action} at the gate${late}`
+          : `${v.direction === "OUT" ? "Checked out" : "Checked in"} at the gate${late}`,
+      );
+      setManualCodeInput("");
+      setPassNumberInput("");
       qc.invalidateQueries({ queryKey: ["gate-events"] });
       qc.invalidateQueries({ queryKey: ["gate-passes"] });
     },
@@ -224,6 +295,23 @@ export function WardenGatePage() {
   );
 
   const [detailsPass, setDetailsPass] = useState<PassWithStudent | null>(null);
+  // A notification deep link (?passId=) opens that pass once the pending list has loaded, once per
+  // id. A pass that was decided meanwhile is no longer pending: say so instead of failing silently.
+  const openedPassIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!linkedPassId || openedPassIdRef.current === linkedPassId) return;
+    if (!access.passes || !pending.isSuccess) return;
+    openedPassIdRef.current = linkedPassId;
+    const match = ((pending.data as PassWithStudent[] | undefined) ?? []).find(
+      (p) => p.id === linkedPassId,
+    );
+    if (match) {
+      setTab("approvals");
+      setDetailsPass(match);
+    } else {
+      toast.info("That gate pass has already been decided or withdrawn.");
+    }
+  }, [linkedPassId, access.passes, pending.isSuccess, pending.data]);
   const [detailsVisitor, setDetailsVisitor] = useState<VisitorWithRelations | null>(null);
   const [visitorView, setVisitorView] = useState<VisitorView>("all");
   // Set only when the visitors tab is opened from the "Visitors Today" KPI
@@ -309,7 +397,7 @@ export function WardenGatePage() {
   // without a property; a failed lookup gets retry, a missing assignment gets its own state.
   const isPropertyLoading =
     isAccountantView && (role.isLoading || (!!role.data?.userId && propQ.isLoading));
-  if (perms.isLoading || isPropertyLoading) {
+  if (isPermsLoading || isPropertyLoading) {
     return (
       <WardenScreen title="Gate" width="wide">
         <div aria-busy="true" aria-label="Loading gate" className="space-y-4">
@@ -493,7 +581,11 @@ export function WardenGatePage() {
                     }
                   : null
               }
-              onDecide={(p, decision) => decideMut.mutate({ pass_id: p.id, decision })}
+              onDecide={(p, decision) =>
+                decision === "REJECTED"
+                  ? setRejectPass(p)
+                  : decideMut.mutate({ pass_id: p.id, decision })
+              }
               onOpenDetails={setDetailsPass}
             />
           </TabsContent>
@@ -514,7 +606,19 @@ export function WardenGatePage() {
               onManualScan={(direction) =>
                 scanMut.mutate({ pass_id: passIdInput, token: tokenInput, direction })
               }
-              isScanning={scanMut.isPending}
+              isManualCodeEnabled={isManualCodeEnabled}
+              passNumber={passNumberInput}
+              onPassNumberChange={setPassNumberInput}
+              manualCode={manualCodeInput}
+              onManualCodeChange={setManualCodeInput}
+              onManualCodeScan={(direction) =>
+                codeScanMut.mutate({
+                  pass_number: passNumberInput,
+                  code: manualCodeInput,
+                  direction,
+                })
+              }
+              isScanning={scanMut.isPending || codeScanMut.isPending}
               outList={currentlyOut}
               isOutLoading={active.isLoading}
               outError={active.error}
@@ -595,6 +699,19 @@ export function WardenGatePage() {
           pass={detailsPass}
           onOpenChange={(open) => {
             if (!open) setDetailsPass(null);
+          }}
+        />
+      )}
+
+      {rejectPass && access.decidePasses && (
+        <GateRejectReasonDialog
+          pass={rejectPass}
+          isPending={decideMut.isPending}
+          onConfirm={(reason) =>
+            decideMut.mutate({ pass_id: rejectPass.id, decision: "REJECTED", reason })
+          }
+          onOpenChange={(open) => {
+            if (!open) setRejectPass(null);
           }}
         />
       )}

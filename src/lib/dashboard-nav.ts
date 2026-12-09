@@ -111,6 +111,8 @@ export const SIDEBAR_NAV: Partial<Record<NonNullable<AppRole>, NavItem[]>> = {
       badge: "support",
     },
     { label: "Notices", to: "/admin/notices", icon: BellRing, section: "Operations" },
+    // D-ADMIN-GATE: wardens run the gate; the admin needs it for fallback / escalated passes.
+    { label: "Gate", to: "/admin/gate", icon: DoorOpen, section: "Operations" },
     { label: "Staff", to: "/admin/staff", icon: UserCog, section: "Admin" },
     { label: "Reports", to: "/admin/reports", icon: ChartColumn, section: "Admin" },
     { label: "Settings", to: "/admin/settings", icon: Settings, section: "Admin" },
@@ -128,21 +130,9 @@ export const SIDEBAR_NAV: Partial<Record<NonNullable<AppRole>, NavItem[]>> = {
     { label: "Payments", to: "/accountant/payments", icon: CreditCard, module: "payments_view" },
     { label: "Refunds", to: "/accountant/refunds", icon: Receipt, module: "refunds" },
     { label: "Deposit Ledger", to: "/accountant/deposit-ledger", icon: Wallet },
-    {
-      label: "Attendance",
-      to: "/accountant/attendance",
-      icon: CalendarCheck,
-      module: "attendance_view",
-    },
-    {
-      label: "Complaints",
-      to: "/accountant/complaints",
-      icon: MessageSquareWarning,
-      module: "complaints",
-    },
-    { label: "Gate", to: "/accountant/gate", icon: DoorOpen, module: "gate_any" },
-    { label: "Notices", to: "/accountant/notices", icon: BellRing, module: "notices" },
-    { label: "Mess", to: "/accountant/mess", icon: Utensils, module: "mess_menus" },
+    // No Attendance / Complaints / Gate / Notices / Mess: those keys are Warden-only in the staff
+    // permission catalog (PRM1, src/schemas/staff-permissions.ts), so an Accountant can never be
+    // granted them. The /accountant/* routes for them remain and refuse via StaffModuleGuard.
     { label: "Reports", to: "/accountant/reports", icon: FileBarChart, module: "reports_view" },
   ],
   WARDEN: [
@@ -172,23 +162,25 @@ export const SIDEBAR_NAV: Partial<Record<NonNullable<AppRole>, NavItem[]>> = {
       icon: Boxes,
       module: "allocations_create",
     },
-    // One Finance entry (matches the Admin sidebar's single "Finance" item,
-    // which also fans out to a landing page) instead of four flat items —
-    // shown if any one of the Finance keys below is granted; the landing
-    // page (/warden/finance) then shows only the specific cards that key's
-    // own permission allows. "finance_any" is a synthetic key handled only
-    // in this file's WARDEN moduleFilter (see warden.tsx), not a real
-    // `role_assignments.permissions` entry. A Warden has none of the
-    // underlying keys by default (see FINANCE_KEYS in warden-permissions.ts).
-    { label: "Finance", to: "/warden/finance", icon: Wallet, module: "finance_any" },
+    // Cash collection only (owner decision 2026-12-09): the Warden's one finance entry, shown only
+    // when the Hostel Admin turned on "Collect" (payments_create, which requires "View dues" —
+    // synthetic key cash_collection checks both). Every other finance key is Accountant-only in the
+    // staff permission catalog (PRM1, src/schemas/staff-permissions.ts); do not restore a general
+    // "Finance" entry — /warden/finance only redirects here or shows no access.
+    {
+      label: "Collect payments",
+      to: "/warden/invoices",
+      icon: IndianRupee,
+      module: "cash_collection",
+    },
     { label: "Notices", to: "/warden/notices", icon: BellRing, module: "notices" },
     // Existing /warden/mess route (StaffModuleGuard mess_menus). Was only reachable from the
     // Daily Brief's menu card; listed here so it also shows in the sidebar and the mobile
     // avatar menu's "Tools" group, gated on the same key the route enforces.
     { label: "Mess", to: "/warden/mess", icon: Utensils, module: "mess_menus" },
-    // Read-only view of the property's staff roster (RLS: warden_can_read_property). No module
-    // key: every Warden can see who works at their property, like Students.
-    { label: "Staff", to: "/warden/staff", icon: UserCog },
+    // No "Staff" entry (owner decision 2026-12-09): a property's only staff under the Hostel Admin
+    // are its Accountant and Warden, and the roster is the Admin's (/admin/staff). The read-only
+    // /warden/staff page was removed; do not restore it.
     { label: "Reports", to: "/warden/reports", icon: FileBarChart, module: "reports_view" },
   ],
   STUDENT: [
@@ -266,21 +258,9 @@ export const MORE_NAV: Partial<Record<NonNullable<AppRole>, NavItem[]>> = {
     },
     { label: "Refunds", to: "/accountant/refunds", icon: Receipt, module: "refunds" },
     { label: "Deposit Ledger", to: "/accountant/deposit-ledger", icon: Wallet },
-    {
-      label: "Attendance",
-      to: "/accountant/attendance",
-      icon: CalendarCheck,
-      module: "attendance_view",
-    },
-    {
-      label: "Complaints",
-      to: "/accountant/complaints",
-      icon: MessageSquareWarning,
-      module: "complaints",
-    },
-    { label: "Gate", to: "/accountant/gate", icon: DoorOpen, module: "gate_any" },
-    { label: "Notices", to: "/accountant/notices", icon: BellRing, module: "notices" },
-    { label: "Mess", to: "/accountant/mess", icon: Utensils, module: "mess_menus" },
+    // No Attendance / Complaints / Gate / Notices / Mess: those keys are Warden-only in the staff
+    // permission catalog (PRM1, src/schemas/staff-permissions.ts), so an Accountant can never be
+    // granted them. The /accountant/* routes for them remain and refuse via StaffModuleGuard.
     { label: "Reports", to: "/accountant/reports", icon: FileBarChart, module: "reports_view" },
   ],
   WARDEN: [
@@ -293,7 +273,6 @@ export const MORE_NAV: Partial<Record<NonNullable<AppRole>, NavItem[]>> = {
       icon: CalendarCheck,
       module: "allocations_create",
     },
-    { label: "Staff", to: "/warden/staff", icon: UserCog },
     { label: "Reports", to: "/warden/reports", icon: FileBarChart, module: "reports_view" },
   ],
   STUDENT: [

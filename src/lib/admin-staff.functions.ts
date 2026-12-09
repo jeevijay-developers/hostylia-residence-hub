@@ -3,87 +3,75 @@ import { z } from "zod";
 import { organizationSettingsSchema, propertySettingsSchema } from "@/schemas/settings";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { emailSchema, normalizeIndianPhone } from "@/schemas/auth";
-import type { Json } from "@/integrations/supabase/types";
+import {
+  StaffPermissionDependencyError,
+  StaffPermissionScopeError,
+  isStaffRole,
+  normalizeStaffPermissions,
+  sameStaffPermissions,
+  staffPermissionsSchema,
+  staffRoleSchema,
+} from "@/schemas/staff-permissions";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database, Json } from "@/integrations/supabase/types";
 import { dispatchNotification } from "@/lib/dispatch-notification";
+import { activateOwnInvites } from "@/lib/activate-invites";
 
-// The independently-RLS'd finance resources an Accountant has by default and
-// a Warden can be individually granted (see can_manage_*() in
-// 20260814070000_warden_granular_finance_permissions.sql) — widen this
-// alongside that migration's CHECK constraint if more keys are added.
-//
-// The independently-RLS'd operational resources a Warden has by default and
-// an Accountant can be individually granted (see can_manage_*() in
-// 20260814090000_accountant_granular_operational_permissions.sql).
-// `mess_menus` also covers mess menu items and headcount; `feedback` is the
-// staff-authored survey tool (feedback_surveys/feedback_responses), not the
-// per-meal mess rating (which staff can only read, nothing to "manage").
-//
-// Fully granular per-verb pilot (see can_view_invoices()/can_create_students()
-// etc. in 20260814110000_granular_crud_pilot_students_invoices.sql):
-// `invoices_view` also covers receipts and aging/DSO reports; `invoices_edit`
-// also covers GST invoicing fields and discounts/waivers — neither is a
-// separate RLS-gated resource. Students has no `students_view` key — every
-// role already has View by default, so there's no gap to grant.
-const staffPermissionsSchema = z
+// Staff permissions come from the one catalog (src/schemas/staff-permissions.ts, mirrored by
+// private.staff_permission_catalog() in 20261209090100_staff_permission_catalog.sql): a Warden holds
+// only operational keys, an Accountant only finance keys. The wire schema accepts catalog keys only;
+// the role check runs here (invite: in the schema, update: once the row's role is read) AND in the
+// database trigger, so a crafted request can never give an Accountant student edits or a Warden
+// finance access beyond the optional Cash collection pair (invoices_view + payments_create, off by
+// default; "Collect" needs "View dues" — StaffPermissionDependencyError here, hint
+// STAFF_PERMISSION_REQUIRES_KEY in the database).
+const inviteSchema = z
   .object({
-    fee_plans_view: z.boolean(),
-    fee_plans_create: z.boolean(),
-    fee_plans_edit: z.boolean(),
-    fee_plans_delete: z.boolean(),
-    payments_view: z.boolean(),
-    payments_create: z.boolean(),
-    payments_edit: z.boolean(),
-    payments_delete: z.boolean(),
-    refunds: z.boolean(),
-    invoices_view: z.boolean(),
-    invoices_create: z.boolean(),
-    invoices_edit: z.boolean(),
-    invoices_delete: z.boolean(),
-    complaints: z.boolean(),
-    gate_events: z.boolean(),
-    notices: z.boolean(),
-    mess_menus: z.boolean(),
-    feedback: z.boolean(),
-    students_view: z.boolean(),
-    students_create: z.boolean(),
-    students_edit: z.boolean(),
-    students_delete: z.boolean(),
-    allocations_view: z.boolean(),
-    allocations_create: z.boolean(),
-    allocations_edit: z.boolean(),
-    rooms_beds_view: z.boolean(),
-    rooms_beds_edit: z.boolean(),
-    rooms_beds_create: z.boolean(),
-    rooms_beds_delete: z.boolean(),
-    attendance_view: z.boolean(),
-    attendance_create: z.boolean(),
-    attendance_edit: z.boolean(),
-    attendance_delete: z.boolean(),
-    gate_passes_view: z.boolean(),
-    gate_passes_create: z.boolean(),
-    gate_passes_edit: z.boolean(),
-    gate_passes_delete: z.boolean(),
-    visitors_view: z.boolean(),
-    visitors_create: z.boolean(),
-    visitors_edit: z.boolean(),
-    visitors_delete: z.boolean(),
-    reports_view: z.boolean(),
+    tenant_id: z.string().uuid(),
+    property_id: z.string().uuid().nullable().optional(),
+    block_id: z.string().uuid().nullable().optional(),
+    full_name: z.string().trim().min(2).max(120).nullable().optional(),
+    // Required — see inviteStaff: email is the one contact every invite must
+    // have, phone stays optional.
+    email: emailSchema,
+    phone: z.string().trim().min(6).nullable().optional(),
+    role: staffRoleSchema,
+    // Omitted/empty = use the role's default access, unchanged.
+    permissions: staffPermissionsSchema.optional(),
   })
-  .partial();
+  .superRefine((d, ctx) => {
+    if (!d.permissions) return;
+    try {
+      normalizeStaffPermissions(d.role, d.permissions);
+    } catch (e) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["permissions"],
+        message: e instanceof Error ? e.message : "Invalid permissions for this role",
+      });
+    }
+  });
 
-const inviteSchema = z.object({
-  tenant_id: z.string().uuid(),
-  property_id: z.string().uuid().nullable().optional(),
-  block_id: z.string().uuid().nullable().optional(),
-  full_name: z.string().trim().min(2).max(120).nullable().optional(),
-  // Required — see inviteStaff: email is the one contact every invite must
-  // have, phone stays optional.
-  email: emailSchema,
-  phone: z.string().trim().min(6).nullable().optional(),
-  role: z.enum(["WARDEN", "ACCOUNTANT"]),
-  // Omitted/empty = use the role's default access, unchanged.
-  permissions: staffPermissionsSchema.optional(),
-});
+/** Same text as StaffPermissionDependencyError for the Warden pair, for the database's own refusal. */
+const WARDEN_CASH_COLLECTION_DEPENDENCY_MESSAGE =
+  '"Collect" needs "View dues" for a Warden. Turn on "View dues" too, or turn "Collect" off.';
+
+/**
+ * A role_assignments write refused by the PRM1 trigger (22023) becomes a readable message; any other
+ * error is returned unchanged. The app validates first, so this only fires when the database and the
+ * app catalog disagree (e.g. a stale client).
+ */
+function staffPermissionWriteError<E extends { code?: string; hint?: string; message: string }>(
+  err: E,
+): E | Error {
+  if (err.code === "22023" && err.hint === "STAFF_PERMISSION_REQUIRES_KEY") {
+    return new Error(WARDEN_CASH_COLLECTION_DEPENDENCY_MESSAGE);
+  }
+  if (err.code === "22023" && err.hint === "STAFF_PERMISSION_NOT_IN_ROLE_CATALOG") {
+    return new Error(err.message);
+  }
+  return err;
+}
 
 type StaffAuditRow = {
   tenant_id: string;
@@ -92,8 +80,8 @@ type StaffAuditRow = {
   action: string;
   entity_type: string;
   entity_id: string;
-  before_data?: Record<string, unknown> | null;
-  after_data?: Record<string, unknown> | null;
+  before_data?: Json;
+  after_data?: Json;
 };
 
 /** audit_logs has no client INSERT policy. Service role only. */
@@ -107,7 +95,10 @@ async function writeStaffAudit(row: StaffAuditRow) {
   }
 }
 
-export async function assertAdmin(supabase: any, userId: string, tenantId: string) {
+/** The request's user-JWT client from requireSupabaseAuth (or the server admin client). */
+type StaffClient = SupabaseClient<Database>;
+
+export async function assertAdmin(supabase: StaffClient, userId: string, tenantId: string) {
   const { data, error } = await supabase.rpc("has_tenant_role", {
     _user_id: userId,
     _tenant_id: tenantId,
@@ -129,7 +120,7 @@ export async function assertAdmin(supabase: any, userId: string, tenantId: strin
  * invitation date, and a password-setup link generated via the admin API.
  */
 export async function sendStaffInviteNotification(
-  supabase: any,
+  supabase: StaffClient,
   args: {
     inviteeId: string;
     email: string | null;
@@ -151,7 +142,7 @@ export async function sendStaffInviteNotification(
 }
 
 async function sendStaffInviteNotificationInner(
-  supabase: any,
+  supabase: StaffClient,
   args: {
     inviteeId: string;
     email: string | null;
@@ -283,7 +274,7 @@ async function sendStaffInviteNotificationInner(
  * saved by the time this runs; a failure here never rolls it back.
  */
 async function sendStaffInviteReporting(
-  supabase: any,
+  supabase: StaffClient,
   args: Parameters<typeof sendStaffInviteNotification>[1],
 ) {
   try {
@@ -465,6 +456,11 @@ export const inviteStaff = createServerFn({ method: "POST" })
     );
     if (mErr) throw mErr;
 
+    // Role defaults ({}) unless customised; the database trigger applies the same normalisation.
+    const permissions = data.permissions
+      ? normalizeStaffPermissions(data.role, data.permissions)
+      : {};
+
     // role_assignments — PENDING (is_active: false) until accepted.
     const { data: ra, error: rErr } = await supabase
       .from("role_assignments")
@@ -477,11 +473,11 @@ export const inviteStaff = createServerFn({ method: "POST" })
         is_active: false,
         granted_by: userId,
         granted_at: nowIso,
-        permissions: data.permissions ?? {},
+        permissions,
       })
       .select()
       .single();
-    if (rErr) throw rErr;
+    if (rErr) throw staffPermissionWriteError(rErr);
 
     await writeStaffAudit({
       tenant_id: data.tenant_id,
@@ -496,7 +492,7 @@ export const inviteStaff = createServerFn({ method: "POST" })
         property_id: data.property_id ?? null,
         block_id: data.block_id ?? null,
         is_active: false,
-        permissions: data.permissions ?? {},
+        permissions,
       },
     });
 
@@ -703,11 +699,31 @@ export const updateStaff = createServerFn({ method: "POST" })
 
     const { data: ra, error: raErr } = await supabase
       .from("role_assignments")
-      .select("user_id, role")
+      .select("user_id, role, property_id, permissions")
       .eq("id", data.role_assignment_id)
       .eq("tenant_id", data.tenant_id)
       .single();
     if (raErr || !ra) throw new Error("Staff member not found");
+
+    // Validate permissions against the row's own role before any write, so a rejected request
+    // changes nothing (not even the name / phone).
+    let permissions: Json | undefined;
+    const staffRole = isStaffRole(ra.role) ? ra.role : null;
+    if (data.permissions !== undefined) {
+      // Hostel Admin already has unconditional access to every feature — customizing wouldn't
+      // mean anything, and a stray `false` could get read as revoking their own access.
+      if (!staffRole) {
+        throw new Error("Permissions can only be customized for a Warden or an Accountant");
+      }
+      try {
+        permissions = normalizeStaffPermissions(staffRole, data.permissions);
+      } catch (e) {
+        if (e instanceof StaffPermissionScopeError || e instanceof StaffPermissionDependencyError) {
+          throw new Error(e.message);
+        }
+        throw e;
+      }
+    }
 
     // Editing another person's profile — same RLS blind spot as listStaff,
     // needs the service-role client.
@@ -730,19 +746,25 @@ export const updateStaff = createServerFn({ method: "POST" })
       if (blockErr) throw blockErr;
     }
 
-    if (data.permissions !== undefined) {
-      // Hostel Admin already has unconditional access to every feature —
-      // customizing wouldn't mean anything, and a stray `finance: false`
-      // could get read as revoking their own access.
-      if (ra.role === "HOSTEL_ADMIN") {
-        throw new Error("Permissions cannot be customized for a Hostel Admin");
-      }
+    if (permissions !== undefined && staffRole) {
       const { error: permErr } = await supabase
         .from("role_assignments")
-        .update({ permissions: data.permissions })
+        .update({ permissions })
         .eq("id", data.role_assignment_id)
         .eq("tenant_id", data.tenant_id);
-      if (permErr) throw permErr;
+      if (permErr) throw staffPermissionWriteError(permErr);
+      if (!sameStaffPermissions(staffRole, ra.permissions, permissions)) {
+        await writeStaffAudit({
+          tenant_id: data.tenant_id,
+          property_id: ra.property_id,
+          actor_user_id: userId,
+          action: "ROLE_PERMISSIONS_UPDATED",
+          entity_type: "role_assignments",
+          entity_id: data.role_assignment_id,
+          before_data: { role: ra.role, permissions: ra.permissions ?? {} },
+          after_data: { role: ra.role, permissions },
+        });
+      }
     }
 
     return { ok: true };
@@ -912,24 +934,15 @@ export const deleteStaff = createServerFn({ method: "POST" })
 
 /**
  * Activates any INVITED memberships + inactive role_assignments for the
- * current user (called from post-login). Idempotent.
+ * current user (called from post-login). Idempotent. Goes through the
+ * fn_activate_my_invites RPC (S4 fix) — see activateOwnInvites. Mobile calls
+ * the same RPC directly.
  */
 export const activateMyInvites = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { supabase, userId } = context;
-    const nowIso = new Date().toISOString();
-    await supabase
-      .from("tenant_memberships")
-      .update({ status: "ACTIVE", joined_at: nowIso })
-      .eq("user_id", userId)
-      .eq("status", "INVITED");
-    await supabase
-      .from("role_assignments")
-      .update({ is_active: true })
-      .eq("user_id", userId)
-      .eq("is_active", false)
-      .is("revoked_at", null);
+    await activateOwnInvites(supabase, userId);
     return { ok: true };
   });
 

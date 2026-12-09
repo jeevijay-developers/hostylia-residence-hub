@@ -2,7 +2,12 @@ import { FlaskConical, ReceiptText, Wallet } from "lucide-react";
 
 import { AccountantErrorState } from "@/components/accountant/ui";
 import { PaymentStatusPill } from "@/components/finance/FinanceStatusPills";
-import { BriefAllClear, BriefPanel, BriefRowsSkeleton } from "@/components/warden/brief/BriefPanel";
+import {
+  BriefAllClear,
+  BriefPanel,
+  BriefRowsSkeleton,
+  type BriefPanelVariant,
+} from "@/components/warden/brief/BriefPanel";
 import { formatInr } from "@/lib/finance";
 import { avatarTone, fullDate, humanize, initials } from "@/lib/property-finance";
 import { cn } from "@/lib/utils";
@@ -16,6 +21,8 @@ export interface RecentPaymentsPanelProps {
   onRetry: () => void;
   canOpenPayments: boolean;
   as?: "h2" | "h3";
+  /** "soft" = phone/tablet card (default); "card" = desktop shadcn Card. */
+  variant?: BriefPanelVariant;
 }
 
 /**
@@ -32,13 +39,17 @@ export function RecentPaymentsPanel({
   onRetry,
   canOpenPayments,
   as,
+  variant = "soft",
 }: RecentPaymentsPanelProps) {
   return (
     <BriefPanel
       icon={ReceiptText}
       tone="success"
       title="Recent payments"
+      description="The latest payments, any status"
       as={as}
+      variant={variant}
+      className={variant === "card" ? "h-full" : undefined}
       seeAll={canOpenPayments ? { to: "/accountant/payments" } : undefined}
       seeAllLabel="payments"
     >

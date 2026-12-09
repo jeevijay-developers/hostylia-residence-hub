@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 
 import { supabase } from "@/integrations/supabase/client";
+import { fillStudentEmbeds, nameEmbed } from "@/lib/student-finance-directory";
 import { last90DaysRange } from "@/lib/report-range";
 import { getAgingBuckets, getCollectionReport } from "@/lib/reports.functions";
 
@@ -11,6 +13,84 @@ import { getAgingBuckets, getCollectionReport } from "@/lib/reports.functions";
  * query runs with the accountant's own session (RLS-scoped); money stays in
  * integer paise until formatted for display.
  */
+
+type CollectionCutoffs = { today: Date; week: Date; month: Date };
+type CollectionTotals = { today: number; week: number; month: number };
+
+type RpcError = { code?: string; message: string };
+type UntypedRpc = {
+  rpc: (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => PromiseLike<{ data: unknown; error: RpcError | null }>;
+};
+
+const collectionTotalsSchema = z.array(
+  z.object({
+    today_paise: z.coerce.number().int(),
+    week_paise: z.coerce.number().int(),
+    month_paise: z.coerce.number().int(),
+  }),
+);
+
+const PAGE_SIZE = 1000;
+
+/**
+ * Captured, non-simulated payments of the property summed since each cut-off, in integer paise.
+ * Summed in SQL by fn_collection_totals (migration 20261208093100, SECURITY INVOKER so payments RLS
+ * applies exactly as for a table read). Until that is deployed (PGRST202 / 42883) the rows are read
+ * page by page (the old single read was silently cut off at PostgREST's 1000-row limit) and summed here.
+ */
+async function readCollectionTotals(
+  propertyId: string,
+  cut: CollectionCutoffs,
+): Promise<CollectionTotals> {
+  const { data, error } = await (supabase as unknown as UntypedRpc).rpc("fn_collection_totals", {
+    p_property_id: propertyId,
+    p_today_start: cut.today.toISOString(),
+    p_week_start: cut.week.toISOString(),
+    p_month_start: cut.month.toISOString(),
+  });
+  if (!error) {
+    const row = collectionTotalsSchema.parse(data)[0];
+    return {
+      today: row?.today_paise ?? 0,
+      week: row?.week_paise ?? 0,
+      month: row?.month_paise ?? 0,
+    };
+  }
+  if (error.code !== "PGRST202" && error.code !== "42883") throw new Error(error.message);
+
+  // Fetch from whichever cutoff is earlier — near a month boundary the
+  // rolling calendar week can start before the 1st of this month.
+  const queryFrom = cut.week < cut.month ? cut.week : cut.month;
+  let today = 0;
+  let week = 0;
+  let month = 0;
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const page = await supabase
+      .from("payments")
+      .select("id, amount_paise, paid_at")
+      .eq("property_id", propertyId)
+      .eq("status", "CAPTURED")
+      .or("provider.is.null,provider.neq.simulated")
+      .gte("paid_at", queryFrom.toISOString())
+      .order("paid_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + PAGE_SIZE - 1);
+    if (page.error) throw new Error(page.error.message);
+    const rows = page.data ?? [];
+    for (const p of rows) {
+      if (!p.paid_at) continue;
+      const t = new Date(p.paid_at).getTime();
+      if (t >= cut.month.getTime()) month += p.amount_paise;
+      if (t >= cut.week.getTime()) week += p.amount_paise;
+      if (t >= cut.today.getTime()) today += p.amount_paise;
+    }
+    if (rows.length < PAGE_SIZE) break;
+  }
+  return { today, week, month };
+}
 
 /** Same "Today/This Week/This Month" captured-payments totals feed both the
  * "Today's Collection" KPI and the Collection Overview chart — one query. */
@@ -26,30 +106,11 @@ export function useAccountantCollectionsOverview(propertyId: string | null) {
       const startOfWeek = new Date(startOfToday);
       startOfWeek.setDate(startOfWeek.getDate() - mondayOffset);
       const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-      // Fetch from whichever cutoff is earlier — near a month boundary the
-      // rolling calendar week can start before the 1st of this month.
-      const queryFrom = startOfWeek < startOfMonth ? startOfWeek : startOfMonth;
-
-      const { data, error } = await supabase
-        .from("payments")
-        .select("amount_paise, paid_at")
-        .eq("property_id", propertyId ?? "")
-        .eq("status", "CAPTURED")
-        .or("provider.is.null,provider.neq.simulated")
-        .gte("paid_at", queryFrom.toISOString());
-      if (error) throw new Error(error.message);
-
-      let today = 0;
-      let week = 0;
-      let month = 0;
-      for (const p of data ?? []) {
-        if (!p.paid_at) continue;
-        const t = new Date(p.paid_at).getTime();
-        if (t >= startOfMonth.getTime()) month += p.amount_paise;
-        if (t >= startOfWeek.getTime()) week += p.amount_paise;
-        if (t >= startOfToday.getTime()) today += p.amount_paise;
-      }
-      return { today, week, month };
+      return readCollectionTotals(propertyId ?? "", {
+        today: startOfToday,
+        week: startOfWeek,
+        month: startOfMonth,
+      });
     },
   });
 }
@@ -62,13 +123,14 @@ export function useAccountantRecentPayments(propertyId: string | null) {
       const { data, error } = await supabase
         .from("payments")
         .select(
-          "id, mode, amount_paise, status, provider, paid_at, created_at, students(full_name), invoices(invoice_number)",
+          "id, mode, amount_paise, status, provider, paid_at, created_at, student_id, students(full_name), invoices(invoice_number)",
         )
         .eq("property_id", propertyId ?? "")
         .order("created_at", { ascending: false })
         .limit(6);
       if (error) throw new Error(error.message);
-      return data ?? [];
+      // A finance-only Accountant reads no students rows (S3 / B25): names come from the labels RPC.
+      return fillStudentEmbeds(supabase, data ?? [], (r) => r.students, nameEmbed);
     },
   });
 }
@@ -80,13 +142,15 @@ export function useAccountantRecentInvoices(propertyId: string | null) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("invoices")
-        .select("id, invoice_number, total_paise, due_date, status, students(full_name)")
+        .select(
+          "id, invoice_number, total_paise, due_date, status, student_id, students(full_name)",
+        )
         .eq("property_id", propertyId ?? "")
         .is("deleted_at", null)
         .order("issue_date", { ascending: false })
         .limit(6);
       if (error) throw new Error(error.message);
-      return data ?? [];
+      return fillStudentEmbeds(supabase, data ?? [], (r) => r.students, nameEmbed);
     },
   });
 }

@@ -5,6 +5,7 @@ import { AlertCircle, RotateCw, UserX } from "lucide-react";
 
 import { StudentModuleGuard } from "@/components/dashboard/RoleGuard";
 import { StudentMessScreen } from "@/components/student/mess/StudentMessScreen";
+import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
 import { softCardClasses } from "@/components/student/ui";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -91,15 +92,24 @@ function StudentMessPage() {
 
 function MessPageSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-5" aria-busy="true">
+    // Same two-column shape as StudentMessScreen on desktop.
+    <div
+      className={cn("mx-auto w-full max-w-6xl", parentSplitClasses, "gap-4 sm:gap-5")}
+      aria-busy="true"
+    >
       <h1 className="sr-only">Mess</h1>
-      <Skeleton className="h-40 w-full rounded-3xl" />
-      <div className="grid grid-cols-4 gap-2 sm:gap-3">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-24 rounded-2xl sm:h-[108px]" />
-        ))}
+      <div className={parentColumnClasses.side}>
+        <Skeleton className="h-40 w-full rounded-3xl" />
+        <div className="grid grid-cols-4 gap-2 sm:gap-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-24 rounded-2xl sm:h-[108px]" />
+          ))}
+        </div>
       </div>
-      <Skeleton className="h-72 w-full rounded-2xl" />
+      <div className={parentColumnClasses.main}>
+        <Skeleton className="h-72 w-full rounded-2xl" />
+        <Skeleton className="h-56 w-full rounded-2xl" />
+      </div>
     </div>
   );
 }

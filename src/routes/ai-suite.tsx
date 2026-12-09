@@ -4,7 +4,7 @@ import {
   Brain,
   Wallet,
   BarChart3,
-  Languages,
+  MessagesSquare,
   Bot,
   FileBarChart,
   Sparkles,
@@ -56,9 +56,9 @@ const cards = [
     desc: "Predict turnover, identify under-utilized beds and optimize allocation.",
   },
   {
-    icon: Languages,
+    icon: MessagesSquare,
     title: "AI Parent Support",
-    desc: "24x7 multilingual answers about fees, attendance and gate-pass status.",
+    desc: "24x7 answers about fees, attendance and gate-pass status.",
   },
   {
     icon: Bot,
@@ -99,7 +99,7 @@ function AISuitePage() {
                 "Recovers 4 of every 5 overdue fees on auto-pilot.",
                 "Cuts complaint resolution time by 38% on average.",
                 "Predicts vacancy 30 days ahead with 91% accuracy.",
-                "Replies to parents in their preferred language.",
+                "Answers routine parent questions instantly, any time of day.",
               ]}
             />
           </div>

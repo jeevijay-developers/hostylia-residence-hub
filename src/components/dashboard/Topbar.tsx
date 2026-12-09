@@ -36,7 +36,6 @@ import {
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { useThemeStore, useAutoTheme } from "@/stores/theme-store";
 import { EditProfileDialog, fetchOwnProfile } from "@/components/dashboard/EditProfileDialog";
 import { SignOutDialog } from "@/components/dashboard/SignOutDialog";
 import { useResolvedRole } from "@/lib/user-role";
@@ -202,15 +201,17 @@ export function Topbar({
   // "Tools" group of permitted secondary modules, Sign out.
   const isStaffApp = isWarden || isAccountant;
   const isSuperAdmin = resolved?.role === "SUPER_ADMIN";
-  // These 5 roles no longer get a manual theme toggle — their theme always
-  // follows the OS/browser color-scheme preference (Super Admin and the
-  // marketing site keep the existing manual toggle, untouched).
-  const isAutoThemeRole = isAdmin || isAccountant || isWarden || isStudent || isParent;
+  // The 5 tenant roles. Their Appearance (Light / Dark / System) lives in their
+  // Profile / Settings screen (AppearanceSettingsCard); Super Admin, who has no
+  // such screen, keeps the topbar Appearance menu (ThemeToggle). Either way it
+  // is the same device-level preference (stores/theme-store.ts), applied app-wide
+  // by useThemeSync() in __root.tsx.
+  const isTenantRole = isAdmin || isAccountant || isWarden || isStudent || isParent;
   // Below lg these roles get a floating "liquid glass" header: no bar, just a content-sized
   // pill on the left (back + title, or the brand) and one on the right (actions), floating
   // over the page. At lg+ both pills unwrap (display: contents), so the desktop bar is
   // unchanged. Super Admin keeps its plain bar everywhere.
-  const isGlassHeader = isAutoThemeRole;
+  const isGlassHeader = isTenantRole;
   // A role/screen with nothing on the left below lg gets no empty pill.
   const hasMobileLeftContent =
     (navItems.length > 0 && !hideMobileNavTrigger) ||
@@ -236,13 +237,6 @@ export function Topbar({
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
   }, []);
-
-  // Keeps stores/theme-store.ts's reactive `theme` (which BrandLockup's logo
-  // asset swap reads) matching the OS preference for these 5 roles — the
-  // pre-hydration THEME_INIT_SCRIPT in __root.tsx already applied the class
-  // for first paint, this just syncs the store and reacts to a live OS
-  // theme change while the app stays open.
-  useAutoTheme(isAutoThemeRole);
 
   const isBrightHeaderRole = isStudent || isParent || isAccountant || isWarden;
   const activePropertyId = usePropertyStore((s) => s.activePropertyId);
@@ -596,7 +590,7 @@ export function Topbar({
               : "contents",
           )}
         >
-          {!isAutoThemeRole && <ThemeToggle />}
+          {!isTenantRole && <ThemeToggle />}
           {/* Warden: back/title on the left, then Messages, bell and avatar on the right. */}
           {isWarden && <MessagesPanel />}
           {/* Students get the bell too: notifications RLS limits rows to their own. */}
@@ -627,151 +621,177 @@ export function Topbar({
             )}
             {isAdmin || isWarden || isStudent || isAccountant || isParent ? (
               <>
-                {/* No hamburger for any of these roles: Warden's and Accountant's
-                secondary modules and Sign out live in the avatar menu below
-                (visible on mobile). */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label="Account menu"
-                      className={cn(
-                        isAdmin
-                          ? "flex shrink-0 items-center gap-1 rounded-full p-0.5 pr-1.5 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                          : "relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary shadow-tone-glow ring-2 ring-primary/40 outline-none transition hover:ring-primary/60",
-                        // 40px tap target inside the mobile glass pill.
-                        !isAdmin && "max-lg:h-10 max-lg:w-10",
-                        // Warden's / Accountant's avatar is their mobile menu (no
-                        // hamburger): 40px tap target.
-                        isStaffApp && "h-10 w-10",
-                      )}
-                    >
-                      {isAdmin ? (
-                        <>
-                          <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary ring-1 ring-primary/25">
-                            {avatarUrl ? (
-                              <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
-                            ) : (
-                              avatarInitial
-                            )}
-                          </span>
-                          <ChevronDown
-                            className="h-4 w-4 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                        </>
-                      ) : avatarUrl ? (
+                {/* Hostel Admin on desktop: the avatar goes straight to the profile page
+                (sign out lives there and in the menu below on smaller screens). */}
+                {isAdmin ? (
+                  <Link
+                    to="/admin/profile"
+                    aria-label="My profile"
+                    title="My profile"
+                    className="hidden shrink-0 rounded-full p-0.5 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring lg:flex"
+                  >
+                    <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary ring-1 ring-primary/25">
+                      {avatarUrl ? (
                         <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
                       ) : (
                         avatarInitial
                       )}
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="end"
-                    className="w-64 rounded-2xl p-1.5"
-                    onCloseAutoFocus={() => {
-                      // Runs once the menu has closed, right before Radix moves focus
-                      // back to the avatar trigger; the dialog opens on the next render,
-                      // so its focus trap takes focus before it aria-hides the app root.
-                      const openDialog = pendingMenuDialogRef.current;
-                      pendingMenuDialogRef.current = null;
-                      openDialog?.();
-                    }}
-                  >
-                    <DropdownMenuLabel className="flex items-center gap-3 px-2 py-2 font-normal">
-                      <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary ring-1 ring-primary/25">
-                        {avatarUrl ? (
+                    </span>
+                  </Link>
+                ) : null}
+                {/* No hamburger for any of these roles: Warden's and Accountant's
+                secondary modules and Sign out live in the avatar menu below
+                (visible on mobile). The Hostel Admin keeps it below lg only. */}
+                <div className={isAdmin ? "contents lg:hidden" : "contents"}>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="Account menu"
+                        className={cn(
+                          isAdmin
+                            ? "flex shrink-0 items-center gap-1 rounded-full p-0.5 pr-1.5 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                            : "relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary shadow-tone-glow ring-2 ring-primary/40 outline-none transition hover:ring-primary/60",
+                          // 40px tap target inside the mobile glass pill.
+                          !isAdmin && "max-lg:h-10 max-lg:w-10",
+                          // Warden's / Accountant's avatar is their mobile menu (no
+                          // hamburger): 40px tap target.
+                          isStaffApp && "h-10 w-10",
+                        )}
+                      >
+                        {isAdmin ? (
+                          <>
+                            <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary ring-1 ring-primary/25">
+                              {avatarUrl ? (
+                                <img
+                                  src={avatarUrl}
+                                  alt=""
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                avatarInitial
+                              )}
+                            </span>
+                            <ChevronDown
+                              className="h-4 w-4 text-muted-foreground"
+                              aria-hidden="true"
+                            />
+                          </>
+                        ) : avatarUrl ? (
                           <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
                         ) : (
                           avatarInitial
                         )}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold text-foreground">
-                          {displayName || "Your account"}
-                        </span>
-                        {ownProfile?.email ? (
-                          <span
-                            className="block truncate text-xs text-muted-foreground"
-                            title={ownProfile.email}
-                          >
-                            {ownProfile.email}
-                          </span>
-                        ) : null}
-                        {resolved?.role && ROLE_LABEL[resolved.role] ? (
-                          <span className="mt-1 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-                            {ROLE_LABEL[resolved.role]}
-                          </span>
-                        ) : null}
-                      </span>
-                    </DropdownMenuLabel>
-                    <DropdownMenuSeparator className="my-1" />
-                    <DropdownMenuItem asChild className="gap-3 rounded-lg px-2 py-2">
-                      <Link
-                        to={
-                          isAdmin
-                            ? "/admin/profile"
-                            : isWarden
-                              ? "/warden/profile"
-                              : isAccountant
-                                ? "/accountant/profile"
-                                : isParent
-                                  ? "/parent/profile"
-                                  : "/student/profile"
-                        }
-                      >
-                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                          <User className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-64 rounded-2xl p-1.5"
+                      onCloseAutoFocus={() => {
+                        // Runs once the menu has closed, right before Radix moves focus
+                        // back to the avatar trigger; the dialog opens on the next render,
+                        // so its focus trap takes focus before it aria-hides the app root.
+                        const openDialog = pendingMenuDialogRef.current;
+                        pendingMenuDialogRef.current = null;
+                        openDialog?.();
+                      }}
+                    >
+                      <DropdownMenuLabel className="flex items-center gap-3 px-2 py-2 font-normal">
+                        <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary ring-1 ring-primary/25">
+                          {avatarUrl ? (
+                            <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
+                          ) : (
+                            avatarInitial
+                          )}
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-medium text-foreground">
-                            My profile
+                          <span className="block truncate text-sm font-semibold text-foreground">
+                            {displayName || "Your account"}
                           </span>
-                          <span className="block text-xs text-muted-foreground">
-                            Personal details and photo
-                          </span>
+                          {ownProfile?.email ? (
+                            <span
+                              className="block truncate text-xs text-muted-foreground"
+                              title={ownProfile.email}
+                            >
+                              {ownProfile.email}
+                            </span>
+                          ) : null}
+                          {resolved?.role && ROLE_LABEL[resolved.role] ? (
+                            <span className="mt-1 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                              {ROLE_LABEL[resolved.role]}
+                            </span>
+                          ) : null}
                         </span>
-                      </Link>
-                    </DropdownMenuItem>
-                    {/* Warden / Accountant (below lg, where there is no sidebar): the
-                    permitted secondary modules, grouped under "Tools". */}
-                    {isStaffApp && mobileProfileMenuItems.length > 0 ? (
-                      <>
-                        <DropdownMenuSeparator className="my-1 lg:hidden" />
-                        <DropdownMenuLabel className="px-2 pb-1 pt-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground lg:hidden">
-                          Tools
-                        </DropdownMenuLabel>
-                      </>
-                    ) : null}
-                    {mobileProfileMenuItems.map((item) => (
-                      <DropdownMenuItem
-                        key={item.to}
-                        asChild
-                        className="gap-3 rounded-lg px-2 py-2 lg:hidden"
-                      >
-                        <Link to={item.to}>
+                      </DropdownMenuLabel>
+                      <DropdownMenuSeparator className="my-1" />
+                      <DropdownMenuItem asChild className="gap-3 rounded-lg px-2 py-2">
+                        <Link
+                          to={
+                            isAdmin
+                              ? "/admin/profile"
+                              : isWarden
+                                ? "/warden/profile"
+                                : isAccountant
+                                  ? "/accountant/profile"
+                                  : isParent
+                                    ? "/parent/profile"
+                                    : "/student/profile"
+                          }
+                        >
                           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                            <item.icon className="h-4 w-4" aria-hidden="true" />
+                            <User className="h-4 w-4" aria-hidden="true" />
                           </span>
-                          <span className="text-sm font-medium text-foreground">{item.label}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-medium text-foreground">
+                              My profile
+                            </span>
+                            <span className="block text-xs text-muted-foreground">
+                              Personal details and photo
+                            </span>
+                          </span>
                         </Link>
                       </DropdownMenuItem>
-                    ))}
-                    <DropdownMenuSeparator className="my-1" />
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        pendingMenuDialogRef.current = () => setSignOutOpen(true);
-                      }}
-                      className="gap-3 rounded-lg px-2 py-2 text-destructive focus:bg-destructive/10 focus:text-destructive"
-                    >
-                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive">
-                        <LogOut className="h-4 w-4" aria-hidden="true" />
-                      </span>
-                      <span className="text-sm font-medium">Sign out</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                      {/* Warden / Accountant (below lg, where there is no sidebar): the
+                    permitted secondary modules, grouped under "Tools". */}
+                      {isStaffApp && mobileProfileMenuItems.length > 0 ? (
+                        <>
+                          <DropdownMenuSeparator className="my-1 lg:hidden" />
+                          <DropdownMenuLabel className="px-2 pb-1 pt-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground lg:hidden">
+                            Tools
+                          </DropdownMenuLabel>
+                        </>
+                      ) : null}
+                      {mobileProfileMenuItems.map((item) => (
+                        <DropdownMenuItem
+                          key={item.to}
+                          asChild
+                          className="gap-3 rounded-lg px-2 py-2 lg:hidden"
+                        >
+                          <Link to={item.to}>
+                            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                              <item.icon className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <span className="text-sm font-medium text-foreground">
+                              {item.label}
+                            </span>
+                          </Link>
+                        </DropdownMenuItem>
+                      ))}
+                      <DropdownMenuSeparator className="my-1" />
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          pendingMenuDialogRef.current = () => setSignOutOpen(true);
+                        }}
+                        className="gap-3 rounded-lg px-2 py-2 text-destructive focus:bg-destructive/10 focus:text-destructive"
+                      >
+                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive">
+                          <LogOut className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <span className="text-sm font-medium">Sign out</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </>
             ) : (
               <ProfileAvatarMenu

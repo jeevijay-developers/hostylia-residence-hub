@@ -88,14 +88,15 @@ export function BedStatusInline({
           className="flex cursor-pointer items-center gap-2 rounded-xl border border-border p-3"
         >
           <RadioGroupItem id="inline-status-maintenance" value="MAINTENANCE" />
-          <Wrench className="h-4 w-4 text-bed-maintenance" aria-hidden /> Maintenance
+          <Wrench className="h-4 w-4 text-bed-maintenance dark:text-warning" aria-hidden />{" "}
+          Maintenance
         </Label>
         <Label
           htmlFor="inline-status-blocked"
           className="flex cursor-pointer items-center gap-2 rounded-xl border border-border p-3"
         >
           <RadioGroupItem id="inline-status-blocked" value="BLOCKED" />
-          <Ban className="h-4 w-4 text-bed-blocked" aria-hidden /> Blocked
+          <Ban className="h-4 w-4 text-bed-blocked dark:text-destructive" aria-hidden /> Blocked
         </Label>
       </RadioGroup>
 

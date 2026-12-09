@@ -15,8 +15,10 @@ import {
 } from "@/components/ui/select";
 import { IconFormField as FormField } from "@/components/ui/icon-field";
 import { supabase } from "@/integrations/supabase/client";
+import { fillStudentEmbeds, nameEmbed } from "@/lib/student-finance-directory";
 import { initiateRefund } from "@/lib/finance.functions";
 import { formatInr } from "@/lib/finance";
+import { useIntentKey } from "@/lib/idempotency";
 import { cn } from "@/lib/utils";
 
 // Stored values are unchanged; only the labels are friendlier.
@@ -42,6 +44,8 @@ export function RefundRequestForm({
 }) {
   const qc = useQueryClient();
   const submit = useServerFn(initiateRefund);
+  // One key per intent: a double click or a retry after a lost response returns the first refund.
+  const intent = useIntentKey();
   const [paymentId, setPaymentId] = useState("");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
@@ -54,28 +58,30 @@ export function RefundRequestForm({
     queryFn: async () => {
       const { data, error } = await supabase
         .from("payments")
-        .select("id, payment_number, amount_paise, students(full_name)")
+        .select("id, payment_number, amount_paise, student_id, students(full_name)")
         .eq("property_id", propertyId)
         .eq("status", "CAPTURED")
         .or("provider.is.null,provider.neq.simulated")
         .order("created_at", { ascending: false })
         .limit(100);
       if (error) throw new Error(error.message);
-      return data ?? [];
+      // A finance-only Accountant reads no students rows (S3 / B25): names from the labels RPC.
+      return fillStudentEmbeds(supabase, data ?? [], (r) => r.students, nameEmbed);
     },
   });
 
   const m = useMutation({
-    mutationFn: async () =>
-      submit({
-        data: {
-          payment_id: paymentId,
-          amount_paise: Math.round(parseFloat(amount) * 100),
-          reason,
-          mode,
-        },
-      }),
+    mutationFn: async () => {
+      const body = {
+        payment_id: paymentId,
+        amount_paise: Math.round(parseFloat(amount) * 100),
+        reason,
+        mode,
+      };
+      return submit({ data: { ...body, client_request_id: intent.keyFor(JSON.stringify(body)) } });
+    },
     onSuccess: (out) => {
+      intent.reset();
       toast.success(`Refund submitted for approval: ${out.refund_number}`);
       qc.invalidateQueries({ queryKey: ["refunds"] });
       setPaymentId("");

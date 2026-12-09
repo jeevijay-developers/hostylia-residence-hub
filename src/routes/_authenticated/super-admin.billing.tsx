@@ -140,15 +140,21 @@ function SuperBillingPage() {
         <div className="h-56">
           <ResponsiveContainer>
             <BarChart data={chartData}>
-              <XAxis dataKey="status" stroke="hsl(var(--muted-foreground))" fontSize={12} />
-              <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
+              {/* Theme tokens are hex, so they are referenced as var(--x) — the
+                  old hsl(var(--x)) form was invalid CSS and fell back to black. */}
+              <XAxis dataKey="status" stroke="var(--muted-foreground)" fontSize={12} />
+              <YAxis stroke="var(--muted-foreground)" fontSize={12} />
               <Tooltip
+                cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
                 contentStyle={{
-                  background: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
+                  background: "var(--card)",
+                  border: "1px solid var(--border)",
+                  color: "var(--card-foreground)",
                 }}
+                labelStyle={{ color: "var(--card-foreground)" }}
+                itemStyle={{ color: "var(--card-foreground)" }}
               />
-              <Bar dataKey="count" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="count" fill="var(--primary)" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>

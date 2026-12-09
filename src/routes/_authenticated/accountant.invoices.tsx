@@ -43,6 +43,7 @@ function AccInvoicesPage() {
             canVoid: false,
             canExport: false,
             canRecordPayment: can("payments_create") && can("payments_view"),
+            canViewPayments: can("payments_view"),
           }}
           initialStatus={status}
           filtersInSheet

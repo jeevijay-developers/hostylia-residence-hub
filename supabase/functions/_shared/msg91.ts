@@ -114,7 +114,9 @@ const VAR_ALIASES: Record<string, string[]> = {
   plan: ["plan", "plan_name"],
   expiry_date: ["expiry_date", "expires_on", "end_date"],
   pass_id: ["pass_id", "pass_number", "gate_pass"],
-  return_by: ["return_by", "expected_return_at", "return_at"],
+  // gate_passes has expected_in_at (there is no expected_return_at column); the old name stays as an
+  // alias so older callers keep resolving.
+  return_by: ["return_by", "expected_in_at", "expected_return_at", "return_at"],
   invoice: ["invoice", "invoice_number"],
   amount: ["amount", "balance_rupees", "amount_rupees"],
   due_date: ["due_date"],
@@ -158,11 +160,30 @@ export function buildMsg91RecipientVars(
   return out;
 }
 
+/** Failed MSG91 call. `status` is the HTTP status when MSG91 answered; 429 carries `retryAfterSeconds`. */
+export type Msg91Failure = {
+  ok: false;
+  error: string;
+  status?: number;
+  retryAfterSeconds?: number;
+  timedOut?: boolean;
+};
+
+const MSG91_DEFAULT_TIMEOUT_MS = 10_000;
+
+function msg91RetryAfter(header: string | null): number {
+  const v = header?.trim();
+  const n = v && /^\d+$/.test(v) ? Number(v) : 60;
+  return Math.min(Math.max(n, 1), 3600);
+}
+
 export async function sendMsg91Flow(params: {
   templateId: string;
   mobiles: string;
   variables: Record<string, string>;
-}): Promise<{ ok: true; ref: string | null } | { ok: false; error: string }> {
+  /** Hard timeout for the whole request (connect + body). Default 10 s. */
+  timeoutMs?: number;
+}): Promise<{ ok: true; ref: string | null } | Msg91Failure> {
   const authKey = msg91AuthKey();
   if (!authKey) return { ok: false, error: "MSG91_AUTH_KEY not configured" };
 
@@ -180,25 +201,51 @@ export async function sendMsg91Flow(params: {
   };
   if (sender) payload.sender = sender;
 
-  const res = await fetch(MSG91_FLOW_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      authkey: authKey,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || body?.type === "error") {
+  let res: Response;
+  let body: { type?: unknown; message?: unknown; request_id?: unknown } = {};
+  try {
+    res = await fetch(MSG91_FLOW_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        authkey: authKey,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(params.timeoutMs ?? MSG91_DEFAULT_TIMEOUT_MS),
+    });
+    const parsed: unknown = await res.json().catch(() => ({}));
+    if (typeof parsed === "object" && parsed !== null) body = parsed as typeof body;
+  } catch (e) {
+    const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
     return {
       ok: false,
-      error: `MSG91 ${res.status}: ${body?.message ?? JSON.stringify(body)}`,
+      error: timedOut ? "MSG91 timeout" : "MSG91 network error",
+      timedOut,
+    };
+  }
+  if (res.status === 429) {
+    return {
+      ok: false,
+      error: "MSG91 429: rate limited",
+      status: 429,
+      retryAfterSeconds: msg91RetryAfter(res.headers.get("retry-after")),
+    };
+  }
+  if (!res.ok || body.type === "error") {
+    return {
+      ok: false,
+      error: `MSG91 ${res.status}: ${typeof body.message === "string" ? body.message : JSON.stringify(body)}`,
+      status: res.status,
     };
   }
   return {
     ok: true,
-    ref: typeof body?.message === "string" ? body.message : body?.request_id ?? null,
+    ref:
+      typeof body.message === "string"
+        ? body.message
+        : typeof body.request_id === "string"
+          ? body.request_id
+          : null,
   };
 }
 
@@ -206,7 +253,7 @@ export async function sendMsg91TemplateSms(
   templateKey: string,
   phone: string,
   variables: Record<string, unknown>,
-): Promise<{ ok: true; ref: string | null; provider: "msg91" } | { ok: false; error: string }> {
+): Promise<{ ok: true; ref: string | null; provider: "msg91" } | Msg91Failure> {
   const templateId = resolveMsg91TemplateId(templateKey);
   if (!templateId) {
     return { ok: false, error: `No MSG91 mapping for templateKey=${templateKey}` };

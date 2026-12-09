@@ -71,7 +71,7 @@ export function BlockOccupancyCard({
                       {g.name}
                     </span>
                     <div
-                      className="h-2.5 overflow-hidden rounded-full bg-muted"
+                      className="h-2.5 overflow-hidden rounded-full bg-muted dark:bg-border"
                       role="progressbar"
                       aria-label={`${g.name} occupancy`}
                       aria-valuemin={0}
@@ -133,7 +133,7 @@ export function BedAllocationCard({
           label: "Allocated",
           value: totals.occupied,
           stroke: "stroke-bed-occupied",
-          text: "text-bed-occupied",
+          text: "text-bed-occupied dark:text-success",
           Icon: CheckCircle2,
         },
         {
@@ -151,7 +151,7 @@ export function BedAllocationCard({
                 label: "Maintenance / blocked",
                 value: unavailable,
                 stroke: "stroke-bed-maintenance",
-                text: "text-bed-maintenance",
+                text: "text-bed-maintenance dark:text-warning",
                 Icon: Wrench,
               },
             ]
@@ -194,7 +194,7 @@ export function BedAllocationCard({
                   r={RADIUS}
                   fill="none"
                   strokeWidth={STROKE}
-                  className="stroke-muted"
+                  className="stroke-muted dark:stroke-border"
                 />
                 {total > 0 &&
                   segments.map((s) => {

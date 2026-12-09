@@ -324,7 +324,12 @@ export function TodayAttendanceDonutCard({
                     isAnimationActive={false}
                   >
                     {ring.map((s) => (
-                      <Cell key={s.key} fill={s.fill} />
+                      <Cell
+                        key={s.key}
+                        fill={s.fill}
+                        // The empty-state ring is var(--muted), which is the card colour in dark mode.
+                        className={s.key === "empty" ? "dark:fill-border" : undefined}
+                      />
                     ))}
                   </Pie>
                 </PieChart>

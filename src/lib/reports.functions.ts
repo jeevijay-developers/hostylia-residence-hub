@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { isRangeValid, isoDateSchema } from "@/lib/report-range";
+import { fetchStudentFinanceLabels } from "@/lib/student-finance-directory";
 
 const propertyFilter = z.object({
   property_id: z.string().uuid(),
@@ -323,6 +324,14 @@ export const getAttendanceReport = createServerFn({ method: "POST" })
           { full_name: s.full_name, admission_number: s.admission_number },
         ]),
       );
+      // Rows RLS hid (a finance-only Accountant reads no students rows since B25): finance labels.
+      const missing = studentIds.filter((id) => !studentInfo[id]);
+      if (missing.length > 0) {
+        const labels = await fetchStudentFinanceLabels(supabase, missing);
+        for (const [id, l] of labels) {
+          studentInfo[id] = { full_name: l.full_name, admission_number: l.admission_number };
+        }
+      }
     }
 
     return list.map((r) => {

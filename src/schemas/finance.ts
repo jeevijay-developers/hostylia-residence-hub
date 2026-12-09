@@ -74,6 +74,9 @@ export const recordPaymentSchema = z.object({
   offline_reference: z.string().trim().max(120).optional().or(z.literal("")),
   cheque_date: z.string().date().optional().or(z.literal("")),
   notes: z.string().trim().max(500).optional().or(z.literal("")),
+  // One key per payment intent (the dialog keeps it until success or a changed form), so a
+  // double click or a retried request is replayed by fn_record_cash_payment, not recorded twice.
+  idempotency_key: z.string().uuid().optional(),
 });
 export type RecordPaymentInput = z.infer<typeof recordPaymentSchema>;
 
@@ -87,12 +90,16 @@ export const initiateRefundSchema = z.object({
   // through Warden clearance -> Admin approval -> processing.
   allocation_id: z.string().uuid().optional(),
   requires_deposit_clearance: z.boolean().optional(),
+  // One key per user intent (useIntentKey): a double submit or a retry after a lost response is
+  // answered with the refund the first attempt created (B24 refunds.client_request_id).
+  client_request_id: z.string().uuid().optional(),
 });
 
 export const approveRefundSchema = z.object({
   refund_id: z.string().uuid(),
   decision: z.enum(["APPROVED", "REJECTED"]),
-  reason: z.string().trim().max(500).optional().or(z.literal("")),
+  // Mandatory for both decisions (B21): fn_approve_refund rejects a reason shorter than 3 chars.
+  reason: z.string().trim().min(3, "Give a reason (at least 3 characters)").max(500),
 });
 
 export const createRazorpayOrderSchema = z.object({

@@ -9,11 +9,6 @@
     "switchToLightMode": "Switch to light mode",
     "switchToDarkMode": "Switch to dark mode"
   },
-  "language": {
-    "label": "Language",
-    "english": "English",
-    "hindi": "हिन्दी"
-  },
   "auth": {
     "termsPrefix": "By continuing, you agree to Hostylia's",
     "terms": "Terms",
@@ -268,8 +263,8 @@
         "categoryPlaceholder": "Pick a category",
         "categoriesLoading": "Loading categories…",
         "categoriesError": "Couldn't load categories.",
-        "priority": "Priority (optional)",
-        "priorityDefault": "Use category default",
+        "priority": "Priority",
+        "priorityAuto": "Priority is set automatically from your description.",
         "titleLabel": "Title",
         "titlePlaceholder": "Short summary of the issue",
         "description": "Description",
@@ -304,7 +299,9 @@
       "today": "Today",
       "yesterday": "Yesterday",
       "you": "You",
-      "warden": "Warden"
+      "warden": "Warden",
+      "aboutTitle": "About this chat",
+      "aboutBody": "Messages here go to the warden at {{name}}'s hostel. New replies show up in this chat automatically."
     },
     "profileScreen": {
       "title": "Profile",

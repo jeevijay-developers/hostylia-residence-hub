@@ -14,7 +14,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { SimulatedPaymentSuccessDialog } from "@/components/finance/SimulatedPaymentSuccessDialog";
-import { ParentNotice } from "@/components/parent/ui";
+import { ParentNotice, parentColumnClasses, parentSplitClasses } from "@/components/parent/ui";
 import {
   RECEIVED_PAYMENT_STATUSES,
   feeCategory,
@@ -65,6 +65,10 @@ interface InvoiceReceipts {
  * Checkout, locked until the child's KYC is verified; an invoice only turns
  * paid once the signed razorpay-webhook confirms it — the Checkout callback
  * just re-reads the RLS-scoped rows.
+ *
+ * Desktop (`lg`): invoices and payment history fill the main column; the dues
+ * summary, pay notes and next-due strip sit in the side column. Phones keep
+ * summary, notes, invoices, next due, history (via `order-*`).
  */
 export function ParentPaymentsScreen({ child }: { child: ParentChild }) {
   const { t } = useTranslation();
@@ -349,69 +353,88 @@ export function ParentPaymentsScreen({ child }: { child: ParentChild }) {
       ? t("parent.payments.downloadingInvoice")
       : "";
 
+  const hasNotes = canPay ? hasDue && (kycComplete || !isKycLoading) : hasDue;
+
   return (
-    <div className="space-y-5">
+    <div className={parentSplitClasses}>
       <span className="sr-only" role="status" aria-live="polite">
         {downloadStatus}
       </span>
 
-      <ParentFeesHero state={heroState} childName={firstName} />
+      <div className={parentColumnClasses.side}>
+        <div className="order-1 lg:order-none">
+          <ParentFeesHero state={heroState} childName={firstName} />
+        </div>
 
-      {canPay && hasDue && !isKycLoading && !kycComplete ? (
-        <ParentNotice
-          icon={ShieldAlert}
-          tone="warning"
-          title={t("parent.payments.kycTitle")}
-          body={t("parent.payments.kycBody", { name: firstName })}
-        />
-      ) : null}
-      {!canPay && hasDue ? (
-        <p className="flex items-start gap-2 text-sm text-muted-foreground">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          {t("parent.payments.payNotEnabled")}
-        </p>
-      ) : null}
-      {canPay && hasDue && kycComplete ? (
-        <p className="flex items-start gap-2 text-sm text-muted-foreground">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          {t("parent.payments.confirmNote")}
-        </p>
-      ) : null}
+        {hasNotes ? (
+          <div className="order-2 space-y-5 lg:order-none">
+            {canPay && hasDue && !isKycLoading && !kycComplete ? (
+              <ParentNotice
+                icon={ShieldAlert}
+                tone="warning"
+                title={t("parent.payments.kycTitle")}
+                body={t("parent.payments.kycBody", { name: firstName })}
+              />
+            ) : null}
+            {!canPay && hasDue ? (
+              <p className="flex items-start gap-2 text-sm text-muted-foreground">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                {t("parent.payments.payNotEnabled")}
+              </p>
+            ) : null}
+            {canPay && hasDue && kycComplete ? (
+              <p className="flex items-start gap-2 text-sm text-muted-foreground">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                {t("parent.payments.confirmNote")}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
-      <section aria-labelledby="pp-invoices-heading" className={cn(softCardClasses, "p-3 sm:p-4")}>
-        <h2 id="pp-invoices-heading" className="sr-only">
-          {t("parent.payments.invoicesTitle")}
-        </h2>
-        <SegmentedTabs
-          value={filter}
-          onValueChange={setFilter}
-          items={tabItems}
-          label={t("parent.payments.filterLabel")}
-          countsFrom="sm"
-          variant="plain"
-          className="mb-3"
-        />
-        {listBody}
-      </section>
+        {hasData && summary.nextDue ? (
+          <div className="order-4 lg:order-none">
+            <NextDueStrip invoice={summary.nextDue} onShow={showInvoice} />
+          </div>
+        ) : null}
+      </div>
 
-      {hasData && summary.nextDue ? (
-        <NextDueStrip invoice={summary.nextDue} onShow={showInvoice} />
-      ) : null}
+      <div className={parentColumnClasses.main}>
+        <section
+          aria-labelledby="pp-invoices-heading"
+          className={cn(softCardClasses, "order-3 p-3 sm:p-4 lg:order-none")}
+        >
+          <h2 id="pp-invoices-heading" className="sr-only">
+            {t("parent.payments.invoicesTitle")}
+          </h2>
+          <SegmentedTabs
+            value={filter}
+            onValueChange={setFilter}
+            items={tabItems}
+            label={t("parent.payments.filterLabel")}
+            countsFrom="sm"
+            variant="plain"
+            className="mb-3"
+          />
+          {listBody}
+        </section>
 
-      <ParentPaymentHistory
-        ref={historyRef}
-        isExpanded={isHistoryExpanded}
-        onExpand={() => setIsHistoryExpanded(true)}
-        payments={paymentsQ.data}
-        isLoading={paymentsQ.isLoading}
-        isError={paymentsQ.isError}
-        onRetry={() => void paymentsQ.refetch()}
-        downloadingReceiptId={receiptDownload.downloadingId}
-        isDownloadLocked={isDownloadLocked}
-        onDownloadReceipt={(id) =>
-          void receiptDownload.download(id, t("parent.payments.receiptDownloadError"))
-        }
-      />
+        <div className="order-5 lg:order-none">
+          <ParentPaymentHistory
+            ref={historyRef}
+            isExpanded={isHistoryExpanded}
+            onExpand={() => setIsHistoryExpanded(true)}
+            payments={paymentsQ.data}
+            isLoading={paymentsQ.isLoading}
+            isError={paymentsQ.isError}
+            onRetry={() => void paymentsQ.refetch()}
+            downloadingReceiptId={receiptDownload.downloadingId}
+            isDownloadLocked={isDownloadLocked}
+            onDownloadReceipt={(id) =>
+              void receiptDownload.download(id, t("parent.payments.receiptDownloadError"))
+            }
+          />
+        </div>
+      </div>
 
       <SimulatedPaymentSuccessDialog
         open={!!simResult}

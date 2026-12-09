@@ -27,8 +27,10 @@ const SLA_PILL: Record<
 };
 
 export interface PendingComplaintsPanelProps {
-  /** Pending complaints, already sorted by SLA due time (soonest first). */
+  /** Pending complaints, already sorted by SLA due time (soonest first); may be the first page only. */
   complaints: ComplaintWithRelations[];
+  /** Exact number pending, when `complaints` is only the first page. Defaults to its length. */
+  total?: number;
   isLoading: boolean;
   isError: boolean;
   isRetrying: boolean;
@@ -44,6 +46,7 @@ export interface PendingComplaintsPanelProps {
  */
 export function PendingComplaintsPanel({
   complaints,
+  total,
   isLoading,
   isError,
   isRetrying,
@@ -57,7 +60,7 @@ export function PendingComplaintsPanel({
       title="Pending complaints"
       description="Closest to their SLA first"
       variant={variant}
-      count={isLoading || isError ? null : complaints.length}
+      count={isLoading || isError ? null : (total ?? complaints.length)}
       seeAll={{ to: "/warden/complaints", search: { status: "PENDING" } }}
       seeAllLabel="pending complaints"
     >

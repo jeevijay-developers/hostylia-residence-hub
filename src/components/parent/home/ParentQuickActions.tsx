@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { QuickActionGrid, QuickActionTile } from "@/components/student/ui";
 import type { ParentChild } from "@/lib/parent";
+import { cn } from "@/lib/utils";
 
 const GRID_COLS: Record<number, string> = {
   2: "grid-cols-2",
@@ -17,9 +18,17 @@ const GRID_COLS: Record<number, string> = {
  * screen is gated on it) and `can_pay_fees`; "Raise complaint" needs
  * `can_view_complaints` (the Complaints screen's gate) and
  * `can_create_complaints` (the form's gate). Columns match the tile count so
- * a hidden action never leaves an empty cell.
+ * a hidden action never leaves an empty cell. In the narrow desktop side
+ * column (`isInSideColumn`, beside the notice board) four actions become 2x2
+ * so the labels keep one line.
  */
-export function ParentQuickActions({ child }: { child: ParentChild }) {
+export function ParentQuickActions({
+  child,
+  isInSideColumn = false,
+}: {
+  child: ParentChild;
+  isInSideColumn?: boolean;
+}) {
   const { t } = useTranslation();
   const actions: Array<{ key: string; icon: LucideIcon; label: string; to: LinkProps["to"] }> = [
     {
@@ -55,7 +64,13 @@ export function ParentQuickActions({ child }: { child: ParentChild }) {
   return (
     // One accessible name only: the group label (no extra sr-only heading that
     // would announce "Quick actions" twice).
-    <QuickActionGrid label={t("parent.home.actions.title")} className={GRID_COLS[actions.length]}>
+    <QuickActionGrid
+      label={t("parent.home.actions.title")}
+      className={cn(
+        GRID_COLS[actions.length],
+        isInSideColumn && actions.length === 4 && "lg:grid-cols-2",
+      )}
+    >
       {actions.map((a, i) => (
         <QuickActionTile key={a.key} icon={a.icon} label={a.label} to={a.to} isActive={i === 0} />
       ))}

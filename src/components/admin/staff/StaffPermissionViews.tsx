@@ -1,19 +1,26 @@
 import { Ban, Check, CircleCheck, Clock, Plus, ShieldCheck, Wallet, X } from "lucide-react";
 
 import {
-  ACCESS_VERBS,
-  ACCESS_VERB_LABEL,
-  accessKeys,
   buildPermissionCategories,
+  isStaffRole,
+  permissionSummary,
+  staffModuleIcon,
   staffStatus,
-  type AccessRow,
-  type AccessSection,
-  type AccessVerb,
-  type StaffPermissions,
   type StaffRow,
 } from "@/components/admin/staff/staff-permissions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import {
+  ACCOUNTANT_IMPLICIT_ACCESS,
+  STAFF_PERMISSION_CATALOG,
+  staffPermissionDef,
+  staffPermissionKeys,
+  staffRoleDefaults,
+  type StaffPermissionDef,
+  type StaffPermissionKey,
+  type StaffPermissionModule,
+  type StaffRole,
+} from "@/schemas/staff-permissions";
 
 const STATUS_PILL = {
   ACTIVE: { label: "Active", icon: CircleCheck, className: "bg-success/10 text-success" },
@@ -51,64 +58,67 @@ export function StaffRolePill({ role }: { role: string }) {
 }
 
 /**
- * The Add / Edit staff permission editor: areas (Residents & rooms, Daily operations, Finance,
- * Reports), one row per module with only the actions that really exist as toggles, a count of
- * what is allowed, and one-click presets. Turning on Add / Edit / Delete also turns on View for
- * that module, and turning View off turns its other actions off — a grant without View is never
- * usable, so the editor never produces one.
+ * The Add / Edit staff permission editor, built only from the role's catalog section of
+ * src/schemas/staff-permissions.ts (a Warden sees operations plus the optional Cash collection pair,
+ * an Accountant sees finance): one row per module with only the actions that really exist as toggles,
+ * a count of what is allowed among exactly those toggles, and one-click presets. Turning on Add / Edit / Delete also turns on View for that
+ * module, and turning View off turns its other actions off — a grant without View is never usable, so
+ * the editor never produces one. The same coupling covers a key's `requires` (Warden Cash collection:
+ * turning "Collect" on also turns "View dues" on, turning "View dues" off turns "Collect" off), so the
+ * editor can never build a bag the database refuses (hint STAFF_PERMISSION_REQUIRES_KEY). The "View
+ * only" preset skips a key another key requires (the Warden's "View dues"), so it never quietly opens
+ * dues to a Warden; Full access / Allow all switch the whole pair on together, which is valid.
  */
 export function PermissionEditor({
-  sections,
+  role,
   values,
-  defaults,
   onChange,
   disabled,
 }: {
-  sections: AccessSection[];
-  values: StaffPermissions;
-  /** The role's standard access (the "Role defaults" preset). */
-  defaults: StaffPermissions;
-  onChange: (next: StaffPermissions) => void;
+  role: StaffRole;
+  /** Every catalog key of the role with its value. */
+  values: Record<StaffPermissionKey, boolean>;
+  onChange: (next: Record<StaffPermissionKey, boolean>) => void;
   disabled?: boolean;
 }) {
-  const keys = accessKeys(sections);
+  const sections = STAFF_PERMISSION_CATALOG[role];
+  const keys = staffPermissionKeys(role);
   const allowed = keys.filter((k) => values[k]).length;
+  const defs = keys.flatMap((k) => {
+    const def = staffPermissionDef(role, k);
+    return def ? [def] : [];
+  });
+  /** Keys some other key of the role needs (the Warden's "View dues"). */
+  const requiredKeys = new Set(defs.flatMap((d) => (d.requires ? [d.requires] : [])));
 
-  const apply = (pick: (row: AccessRow, verb: AccessVerb) => boolean) => {
-    const next = { ...values };
-    for (const s of sections) {
-      for (const row of s.rows) {
-        for (const verb of ACCESS_VERBS) {
-          const ks = row.verbs[verb];
-          if (!ks) continue;
-          const on = pick(row, verb);
-          for (const k of ks) next[k] = on;
-        }
-      }
+  /** A key whose required key is off is turned off too — never emit a bag the database refuses. */
+  const withRequirements = (next: Record<StaffPermissionKey, boolean>) => {
+    for (const def of defs) {
+      if (def.requires && next[def.key] && !next[def.requires]) next[def.key] = false;
     }
-    onChange(next);
+    return next;
   };
 
-  const toggle = (row: AccessRow, verb: AccessVerb, on: boolean) => {
+  const apply = (pick: (def: StaffPermissionDef) => boolean) => {
     const next = { ...values };
-    const set = (v: AccessVerb, value: boolean) => {
-      for (const k of row.verbs[v] ?? []) next[k] = value;
-    };
-    set(verb, on);
-    const viewKeys = row.verbs.view;
-    if (viewKeys && verb !== "view" && on) set("view", true);
-    if (viewKeys && verb === "view" && !on) {
-      for (const v of ACCESS_VERBS) if (v !== "view") set(v, false);
-    }
-    onChange(next);
+    for (const def of defs) next[def.key] = pick(def);
+    onChange(withRequirements(next));
   };
 
-  const presets: { label: string; pick: (row: AccessRow, verb: AccessVerb) => boolean }[] = [
-    {
-      label: "Role defaults",
-      pick: (row, verb) => (row.verbs[verb] ?? []).every((k) => defaults[k] === true),
-    },
-    { label: "View only", pick: (_row, verb) => verb === "view" },
+  const toggle = (mod: StaffPermissionModule, def: StaffPermissionDef, on: boolean) => {
+    const next = { ...values, [def.key]: on };
+    const view = mod.permissions.find((p) => p.verb === "view");
+    if (view && def.verb !== "view" && on) next[view.key] = true;
+    if (view && def.verb === "view" && !on) {
+      for (const p of mod.permissions) next[p.key] = false;
+    }
+    if (def.requires && on) next[def.requires] = true;
+    onChange(withRequirements(next));
+  };
+
+  const presets: { label: string; pick: (def: StaffPermissionDef) => boolean }[] = [
+    { label: "Role defaults", pick: (def) => def.defaultAllowed },
+    { label: "View only", pick: (def) => def.verb === "view" && !requiredKeys.has(def.key) },
     { label: "Full access", pick: () => true },
     { label: "None", pick: () => false },
   ];
@@ -138,8 +148,9 @@ export function PermissionEditor({
       </div>
 
       {sections.map((section) => {
-        const sectionKeys = accessKeys([section]);
+        const sectionKeys = section.modules.flatMap((m) => m.permissions.map((p) => p.key));
         const sectionOn = sectionKeys.filter((k) => values[k]).length;
+        const allOn = sectionOn === sectionKeys.length;
         return (
           <section key={section.id} aria-labelledby={`perm-${section.id}`} className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -157,21 +168,20 @@ export function PermissionEditor({
                 disabled={disabled}
                 className="text-xs font-medium text-primary hover:underline disabled:opacity-50"
                 onClick={() => {
-                  const allOn = sectionOn === sectionKeys.length;
                   const next = { ...values };
                   for (const k of sectionKeys) next[k] = !allOn;
-                  onChange(next);
+                  onChange(withRequirements(next));
                 }}
               >
-                {sectionOn === sectionKeys.length ? "Clear all" : "Allow all"}
+                {allOn ? "Clear all" : "Allow all"}
               </button>
             </div>
             <ul className="divide-y divide-border/60 rounded-xl border border-border/80">
-              {section.rows.map((row) => {
-                const Icon = row.icon;
+              {section.modules.map((mod) => {
+                const Icon = staffModuleIcon(mod.id);
                 return (
                   <li
-                    key={row.id}
+                    key={mod.id}
                     className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                   >
                     <div className="flex min-w-0 items-start gap-2.5">
@@ -179,30 +189,30 @@ export function PermissionEditor({
                         <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-foreground">{row.label}</p>
-                        {row.helper ? (
-                          <p className="text-xs leading-snug text-muted-foreground">{row.helper}</p>
+                        <p className="text-sm font-medium text-foreground">{mod.label}</p>
+                        {mod.description ? (
+                          <p className="text-xs leading-snug text-muted-foreground">
+                            {mod.description}
+                          </p>
                         ) : null}
                       </div>
                     </div>
                     <div
                       className="flex shrink-0 flex-wrap gap-1.5 pl-9 sm:pl-0"
                       role="group"
-                      aria-label={`${row.label} permissions`}
+                      aria-label={`${mod.label} permissions`}
                     >
-                      {ACCESS_VERBS.map((verb) => {
-                        const ks = row.verbs[verb];
-                        if (!ks) return null;
-                        const on = ks.every((k) => values[k] === true);
-                        const label = row.verbLabels?.[verb] ?? ACCESS_VERB_LABEL[verb];
+                      {mod.permissions.map((def) => {
+                        const on = values[def.key] === true;
                         return (
                           <button
-                            key={verb}
+                            key={def.key}
                             type="button"
                             aria-pressed={on}
-                            aria-label={`${row.label}: ${label}`}
+                            aria-label={`${mod.label}: ${def.action}`}
+                            title={def.label}
                             disabled={disabled}
-                            onClick={() => toggle(row, verb, !on)}
+                            onClick={() => toggle(mod, def, !on)}
                             className={cn(
                               "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors",
                               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
@@ -217,7 +227,7 @@ export function PermissionEditor({
                             ) : (
                               <Plus className="h-3 w-3" aria-hidden="true" />
                             )}
-                            {label}
+                            {def.action}
                           </button>
                         );
                       })}
@@ -233,9 +243,62 @@ export function PermissionEditor({
   );
 }
 
+/**
+ * Read-only list of the role defaults, shown while "Customize permissions" is off so the Admin sees
+ * exactly what the standard access is (and the same "N of M" the editor would show).
+ */
+export function RoleDefaultsSummary({ role }: { role: StaffRole }) {
+  const defaults = staffRoleDefaults(role);
+  const keys = staffPermissionKeys(role);
+  const allowed = keys.filter((k) => defaults[k]).length;
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        <span className="font-semibold tabular-nums text-foreground">{allowed}</span> of{" "}
+        <span className="tabular-nums">{keys.length}</span> actions allowed by default
+      </p>
+      <ul className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
+        {keys.map((key) => {
+          const def = staffPermissionDef(role, key);
+          if (!def) return null;
+          const on = defaults[key];
+          return (
+            <li key={key} className="flex items-center gap-2 text-xs">
+              {on ? (
+                <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
+              ) : (
+                <X className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              )}
+              <span className={cn("min-w-0", on ? "text-foreground" : "text-muted-foreground")}>
+                {def.label}
+              </span>
+              <span className="sr-only">{on ? "allowed" : "not allowed"}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /** Read-only summary of what a staff member can do, shown when a table row is expanded. */
 export function FeatureAccessPanel({ row }: { row: StaffRow }) {
   const cats = buildPermissionCategories(row);
+  const summary = permissionSummary(row);
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">
+        {summary.customised ? "Customised access" : "Standard access for this role"} —{" "}
+        <span className="font-semibold tabular-nums text-foreground">{summary.allowed}</span> of{" "}
+        <span className="tabular-nums">{summary.total}</span> actions allowed.
+        {isStaffRole(row.role) && row.role === "ACCOUNTANT" ? ` ${ACCOUNTANT_IMPLICIT_ACCESS}` : ""}
+      </p>
+      <FeatureAccessGrid cats={cats} />
+    </div>
+  );
+}
+
+function FeatureAccessGrid({ cats }: { cats: ReturnType<typeof buildPermissionCategories> }) {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {cats.map((cat) => {
@@ -248,7 +311,7 @@ export function FeatureAccessPanel({ row }: { row: StaffRow }) {
             </p>
             <ul className="space-y-1.5">
               {cat.entries.map((entry) => (
-                <li key={entry.label} className="flex items-center gap-2 text-xs">
+                <li key={entry.key} className="flex items-center gap-2 text-xs">
                   {entry.granted ? (
                     <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
                   ) : (

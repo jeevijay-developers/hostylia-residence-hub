@@ -119,9 +119,36 @@ export async function assertCanEditStudents(
 export const GUARDIAN_WRITE_DENIED_MESSAGE = "You don't have permission to edit this guardian";
 
 /**
- * Mirrors guardians_write_staff / student_guardians_write_staff (super admin, HOSTEL_ADMIN or
- * WARDEN): students_edit alone does not let staff change guardians, so callers check this before
- * writing anything rather than leaving a half-applied save behind.
+ * The tenant's existing guardian with this (already normalised) phone, or a new one, for a student
+ * the caller may edit: fn_staff_upsert_guardian (20261208092600). A warden only READS guardians of
+ * their own properties, so the tenant-wide "same phone = same guardian" lookup (a sibling at another
+ * property) has to run in SQL; it fills in a missing email only and returns just the id. Link the
+ * id to the student next (student_guardians).
+ */
+export async function upsertGuardianForStudent(
+  supabase: object,
+  args: { studentId: string; fullName: string; phone: string; email: string | null },
+): Promise<string> {
+  const { data, error } = await callRpc(supabase, "fn_staff_upsert_guardian", {
+    _student_id: args.studentId,
+    _full_name: args.fullName,
+    _phone: args.phone,
+    _email: args.email,
+  });
+  if (error) {
+    if (error.code === "42501") throw new Error(GUARDIAN_WRITE_DENIED_MESSAGE);
+    throw new Error(classifyStudentDbError(error).message);
+  }
+  if (typeof data !== "string") throw new Error("Could not add the guardian");
+  return data;
+}
+
+/**
+ * Mirrors the guardians / student_guardians write policies (super admin, HOSTEL_ADMIN, or a WARDEN;
+ * since 20261208092600 a warden's writes are further limited to students of their own properties,
+ * which the caller's students_edit check already requires): students_edit alone (e.g. an
+ * accountant's grant) does not let staff change guardians, so callers check this before writing
+ * anything rather than leaving a half-applied save behind.
  */
 export async function assertCanWriteGuardians(
   supabase: Client,

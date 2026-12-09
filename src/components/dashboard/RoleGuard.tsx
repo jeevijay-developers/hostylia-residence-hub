@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Navigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 
+import { StudentPageSkeleton } from "@/components/student/ui/StudentPageSkeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WardenScreen } from "@/components/warden/ui/WardenScreen";
 import { useResolvedRole, type AppRole } from "@/lib/user-role";
@@ -56,11 +57,7 @@ export function StudentModuleGuard({ module, children }: StudentModuleGuardProps
   const { can, isLoading: permsLoading } = useStudentPermissions();
 
   if (roleLoading || (role?.role === "STUDENT" && permsLoading)) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-primary" />
-      </div>
-    );
+    return <StudentPageSkeleton />;
   }
 
   if (role?.role === "STUDENT" && !can(module, "view")) {

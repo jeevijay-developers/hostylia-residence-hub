@@ -35,17 +35,18 @@ const STATUS_META: Record<BedStatus, { className: string; label: string; Icon: t
     Icon: Bed,
   },
   OCCUPIED: {
-    className: "bg-bed-occupied/15 border-bed-occupied text-bed-occupied",
+    className: "bg-bed-occupied/15 border-bed-occupied text-bed-occupied dark:text-success",
     label: "Occupied",
     Icon: CheckCircle2,
   },
   MAINTENANCE: {
-    className: "bg-bed-maintenance/15 border-bed-maintenance text-bed-maintenance",
+    className:
+      "bg-bed-maintenance/15 border-bed-maintenance text-bed-maintenance dark:text-warning",
     label: "Maintenance",
     Icon: Wrench,
   },
   BLOCKED: {
-    className: "bg-bed-blocked/15 border-bed-blocked text-bed-blocked",
+    className: "bg-bed-blocked/15 border-bed-blocked text-bed-blocked dark:text-destructive",
     label: "Blocked",
     Icon: XCircle,
   },
@@ -76,8 +77,8 @@ const STATUS_CARD_META: Record<
   },
   OCCUPIED: {
     border: "border-bed-occupied/40",
-    badge: "bg-bed-occupied/15 text-bed-occupied",
-    text: "text-bed-occupied",
+    badge: "bg-bed-occupied/15 text-bed-occupied dark:text-success",
+    text: "text-bed-occupied dark:text-success",
     ring: "ring-bed-occupied",
     label: "Occupied",
     caption: "Occupied beds",
@@ -86,8 +87,8 @@ const STATUS_CARD_META: Record<
   },
   MAINTENANCE: {
     border: "border-bed-maintenance/40",
-    badge: "bg-bed-maintenance/15 text-bed-maintenance",
-    text: "text-bed-maintenance",
+    badge: "bg-bed-maintenance/15 text-bed-maintenance dark:text-warning",
+    text: "text-bed-maintenance dark:text-warning",
     ring: "ring-bed-maintenance",
     label: "Maintenance",
     caption: "Under maintenance",
@@ -96,8 +97,8 @@ const STATUS_CARD_META: Record<
   },
   BLOCKED: {
     border: "border-bed-blocked/40",
-    badge: "bg-bed-blocked/15 text-bed-blocked",
-    text: "text-bed-blocked",
+    badge: "bg-bed-blocked/15 text-bed-blocked dark:text-destructive",
+    text: "text-bed-blocked dark:text-destructive",
     ring: "ring-bed-blocked",
     label: "Blocked",
     caption: "Currently blocked",

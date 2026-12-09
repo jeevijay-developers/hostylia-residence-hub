@@ -80,7 +80,6 @@ import {
 import { avatarTone, initials } from "@/lib/property-finance";
 import { useResolvedRole } from "@/lib/user-role";
 import { cn, getErrorMessage } from "@/lib/utils";
-import { buildWardenPermissionsPayload } from "@/lib/warden-permissions";
 import { displayIndianPhone } from "@/schemas/auth";
 import { usePropertyStore } from "@/stores/property-store";
 
@@ -252,19 +251,9 @@ function AdminStaffPage() {
           full_name: v.name.trim(),
           phone: v.phone.trim() || null,
           block_id: row.role === "WARDEN" ? (v.blockId !== "ALL" ? v.blockId : null) : undefined,
-          // Off = back to the role defaults ({}); on = only what really differs is stored.
-          permissions: !v.customize
-            ? {}
-            : row.role === "WARDEN"
-              ? buildWardenPermissionsPayload(
-                  row.permissions,
-                  Object.fromEntries(
-                    Object.entries(v.permissions).filter(
-                      (e): e is [string, boolean] => typeof e[1] === "boolean",
-                    ),
-                  ),
-                )
-              : v.permissions,
+          // Off = back to the role defaults ({}); on = every action of the role's catalog. The
+          // server (and the database) store {} again when that equals the role defaults.
+          permissions: v.customize ? v.permissions : {},
         },
       }),
     onSuccess: () => {

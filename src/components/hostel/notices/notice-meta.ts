@@ -23,7 +23,11 @@ export const CATEGORY_META: Record<
   { label: string; icon: LucideIcon; className: string }
 > = {
   GENERAL: { label: "General", icon: Megaphone, className: "bg-primary/10 text-primary" },
-  MESS: { label: "Mess", icon: UtensilsCrossed, className: "bg-chart-cat-1/10 text-chart-cat-1" },
+  MESS: {
+    label: "Mess",
+    icon: UtensilsCrossed,
+    className: "bg-chart-cat-1/10 text-chart-cat-1 dark:text-info",
+  },
   MAINTENANCE: {
     label: "Maintenance",
     icon: Wrench,

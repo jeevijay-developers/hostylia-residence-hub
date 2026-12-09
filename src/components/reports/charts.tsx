@@ -22,13 +22,23 @@ const TOKEN = {
   muted: "var(--muted-foreground)",
 };
 
+/**
+ * Dark-mode overrides for recharts' built-in defaults, which are hard-coded for a
+ * white page: axis ticks (#666), the bar hover cursor (#ccc) and the default tooltip
+ * (inline white box, label inheriting the page's light text, items falling back to
+ * #000). Light mode keeps recharts' defaults untouched; the tooltip needs `!` to beat
+ * recharts' inline styles.
+ */
+const CHART_DARK =
+  "h-64 w-full dark:[&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground dark:[&_.recharts-tooltip-cursor]:fill-muted-foreground/15 dark:[&_.recharts-default-tooltip]:border-border! dark:[&_.recharts-default-tooltip]:bg-popover! dark:[&_.recharts-default-tooltip]:text-popover-foreground dark:[&_.recharts-tooltip-item]:text-popover-foreground!";
+
 export function OccupancyChart({
   data,
 }: {
   data: Array<{ block_name: string; occupancy_pct: number }>;
 }) {
   return (
-    <div className="h-64 w-full">
+    <div className={CHART_DARK}>
       <ResponsiveContainer>
         <BarChart data={data}>
           <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
@@ -66,7 +76,7 @@ export function CollectionOverviewChart({
   data: Array<{ period: string; amount_paise: number }>;
 }) {
   return (
-    <div className="h-64 w-full">
+    <div className={CHART_DARK}>
       <ResponsiveContainer>
         <BarChart data={data}>
           <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
@@ -88,7 +98,7 @@ export function DsoChart({ aging }: { aging: Record<string, number> }) {
     { bucket: "60+", value: aging["60+"] ?? 0, color: TOKEN.destructive },
   ];
   return (
-    <div className="h-64 w-full">
+    <div className={CHART_DARK}>
       <ResponsiveContainer>
         <BarChart data={data}>
           <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
@@ -116,7 +126,7 @@ export function AttendanceChart({
     attendance_pct: number;
   }>;
   return (
-    <div className="h-64 w-full">
+    <div className={CHART_DARK}>
       <ResponsiveContainer>
         <BarChart data={clean}>
           <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
@@ -155,7 +165,7 @@ export function SlaComplianceChart({
     sla_compliance_pct: number;
   }>;
   return (
-    <div className="h-64 w-full">
+    <div className={CHART_DARK}>
       <ResponsiveContainer>
         <BarChart data={clean}>
           <CartesianGrid strokeDasharray="3 3" opacity={0.3} />

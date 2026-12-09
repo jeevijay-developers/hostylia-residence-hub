@@ -19,12 +19,67 @@ import {
   type NotificationRow,
 } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
+import { useResolvedRole, type AppRole } from "@/lib/user-role";
+import { usePropertyStore } from "@/stores/property-store";
 
 const QUERY_KEY = ["my-notifications"];
 
-function isClickable(p: Record<string, unknown>) {
+/**
+ * Gate rows a staff member acts on: wardens always, admins on fallback / opt-in / escalation.
+ * GATE_PASS_* rows carry the pass id; LATE_ENTRY may not (a late return without a pass has
+ * `gate_pass_id: null`), and still opens the Gate page (mobile parity: Gate feed).
+ */
+function isStaffGateRow(eventType: string, p: Record<string, unknown>) {
+  if (p.audience !== "WARDEN" && p.audience !== "ADMIN") return false;
+  return typeof p.gate_pass_id === "string" || eventType === "LATE_ENTRY";
+}
+
+/**
+ * Where a refund row opens. Rows carry who they are for (B24): a student's own request, the
+ * property's wardens (deposit clearance), an accountant initiator (Refunds), else admins (Revenue
+ * & Collections, admin.finance.pnl.tsx, which has no per-refund route). Rows from before B24 may
+ * have no audience: the signed-in role decides, so an accountant never lands on an admin page.
+ */
+function refundDestination(audience: unknown, role: AppRole | undefined) {
+  const who =
+    audience === "STUDENT" ||
+    audience === "WARDEN" ||
+    audience === "ACCOUNTANT" ||
+    audience === "ADMIN"
+      ? audience
+      : role === "STUDENT" || role === "WARDEN" || role === "ACCOUNTANT"
+        ? role
+        : "ADMIN";
+  switch (who) {
+    case "STUDENT":
+      return "/student/fees" as const;
+    case "WARDEN":
+      return "/warden/refunds" as const;
+    case "ACCOUNTANT":
+      return "/accountant/refunds" as const;
+    default:
+      return "/admin/finance/pnl" as const;
+  }
+}
+
+/** PAYMENT_RECEIVED (B24): the student's or parent's own payment. */
+function isOwnPaymentRow(p: Record<string, unknown>) {
+  return typeof p.payment_id === "string" && (p.audience === "STUDENT" || p.audience === "PARENT");
+}
+
+/** SUBSCRIPTION_EXPIRING / SUBSCRIPTION_EXPIRED (B24) and GUARDIAN_LINK_REVIEW (B24, D-TAKEOVER). */
+function isAdminActionRow(p: Record<string, unknown>) {
   return (
-    (typeof p.gate_pass_id === "string" && p.audience === "WARDEN") ||
+    p.audience === "ADMIN" &&
+    (typeof p.subscription_id === "string" || typeof p.review_id === "string")
+  );
+}
+
+function isClickable(eventType: string, p: Record<string, unknown>) {
+  return (
+    isStaffGateRow(eventType, p) ||
+    isOwnPaymentRow(p) ||
+    isAdminActionRow(p) ||
     typeof p.ticket_id === "string" ||
     typeof p.refund_id === "string" ||
     (typeof p.complaint_id === "string" && typeof p.audience === "string")
@@ -39,6 +94,7 @@ export function NotificationBell({ className }: { className?: string }) {
   const [showAll, setShowAll] = useState(false);
   const [clearing, setClearing] = useState(false);
   const navigate = useNavigate();
+  const roleQ = useResolvedRole();
   const visible = showAll ? data : data.slice(0, 20);
 
   const onOpenChange = (v: boolean) => {
@@ -77,10 +133,19 @@ export function NotificationBell({ className }: { className?: string }) {
     const ticketId = p.ticket_id;
     const refundId = p.refund_id;
     const complaintId = p.complaint_id;
-    if (!isClickable(p)) return;
+    if (!isClickable(n.event_type, p)) return;
     // Opening what a notification points to counts as reading it.
     void dismiss([n.id]);
     setOpen(false);
+    // Admins pick the property in the switcher and admin pages read the active property: follow
+    // an admin row to its property first (mobile parity: push and inbox taps do the same).
+    const toAdminPage =
+      p.audience === "ADMIN" ||
+      (typeof refundId === "string" &&
+        refundDestination(p.audience, roleQ.data?.role) === "/admin/finance/pnl");
+    if (toAdminPage && n.property_id) {
+      usePropertyStore.getState().setActivePropertyId(n.property_id);
+    }
     if (typeof complaintId === "string" && typeof p.audience === "string") {
       // Complaint notifications carry the complaint id and who they are for, because the
       // same complaint lives on a different page per role.
@@ -90,15 +155,31 @@ export function NotificationBell({ className }: { className?: string }) {
       else if (p.audience === "PARENT")
         navigate({ to: "/parent/complaints", search: { complaintId } });
       else navigate({ to: "/admin/complaints", search: { complaintId } });
-    } else if (typeof p.gate_pass_id === "string" && p.audience === "WARDEN") {
-      // A new gate pass request waiting for the warden — the Gate page's Approvals tab.
-      navigate({ to: "/warden/gate" });
+    } else if (isStaffGateRow(n.event_type, p)) {
+      // GATE_PASS_REQUESTED / GATE_PASS_ESCALATED open that pass's approval on the Gate page;
+      // LATE_ENTRY (the pass is already closed) just opens the Gate page.
+      const passId =
+        n.event_type.startsWith("GATE_PASS_") && typeof p.gate_pass_id === "string"
+          ? p.gate_pass_id
+          : undefined;
+      if (p.audience === "WARDEN") {
+        navigate({ to: "/warden/gate", search: { passId } });
+      } else {
+        navigate({ to: "/admin/gate", search: { passId } });
+      }
     } else if (typeof ticketId === "string") {
       navigate({ to: "/admin/support/$id", params: { id: ticketId } });
     } else if (typeof refundId === "string") {
-      // Pending refund approvals live inline on the Revenue & Collections
-      // page (admin.finance.pnl.tsx) — no separate route to deep-link to.
-      navigate({ to: "/admin/finance/pnl" });
+      navigate({ to: refundDestination(p.audience, roleQ.data?.role) });
+    } else if (isOwnPaymentRow(p)) {
+      navigate({ to: p.audience === "PARENT" ? "/parent/payments" : "/student/fees" });
+    } else if (isAdminActionRow(p)) {
+      if (typeof p.subscription_id === "string") {
+        navigate({ to: "/admin/settings", search: { tab: "billing" } });
+      } else {
+        // Parent sign-in reviews are listed and resolved on the admin dashboard.
+        navigate({ to: "/admin/dashboard" });
+      }
     }
   }
 
@@ -207,7 +288,7 @@ export function NotificationBell({ className }: { className?: string }) {
                   );
                   return (
                     <li key={n.id} className="relative">
-                      {isClickable(p) ? (
+                      {isClickable(n.event_type, p) ? (
                         <button
                           type="button"
                           onClick={() => handleItemClick(n)}

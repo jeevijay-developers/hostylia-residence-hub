@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 
-import { supabase } from "@/integrations/supabase/client";
+import { useChatThread } from "@/lib/chat-thread";
 import {
   markConversationRead,
   openParentWardenConversation,
@@ -56,8 +56,9 @@ function groupMessagesByDay(messages: WardenChatMessage[]): WardenChatDay[] {
  * verbatim from WardenChatThread: the same server functions
  * (openParentWardenConversation / sendMessage / markConversationRead), the
  * same query keys (["pw-conversation", studentId], ["messages", conversationId]),
- * the same realtime INSERT subscription, mark-read on load / new messages,
- * and the same send guard and error toast. Only presentation moved out.
+ * mark-read on load / new messages, and the same send guard and error toast.
+ * The thread itself (newest page first, older pages on demand, realtime
+ * inserts appended) comes from useChatThread (src/lib/chat-thread.ts).
  */
 export function useWardenChat(studentId: string) {
   const qc = useQueryClient();
@@ -73,55 +74,23 @@ export function useWardenChat(studentId: string) {
   const conversationId = openQ.data?.conversation_id ?? null;
   const noWarden = !!openQ.data && openQ.data.warden_count === 0;
 
-  const messagesQ = useQuery({
-    queryKey: ["messages", conversationId],
-    enabled: !!conversationId,
-    queryFn: async (): Promise<WardenChatMessage[]> => {
-      if (!conversationId) return [];
-      const { data } = await supabase
-        .from("messages")
-        .select("id, body, sender_user_id, sent_at, message_type")
-        .eq("conversation_id", conversationId)
-        .is("deleted_at", null)
-        .order("sent_at", { ascending: true })
-        .limit(200);
-      return (data ?? []) as WardenChatMessage[];
-    },
-  });
+  const thread = useChatThread(conversationId);
+  const messagesQ: { data: WardenChatMessage[] | undefined; isLoading: boolean } = {
+    data: thread.isLoading ? undefined : thread.messages,
+    isLoading: thread.isLoading,
+  };
 
-  // Realtime subscription
-  useEffect(() => {
-    if (!conversationId) return;
-    const channel = supabase
-      .channel(`messages:${conversationId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "messages",
-          filter: `conversation_id=eq.${conversationId}`,
-        },
-        () => {
-          qc.invalidateQueries({ queryKey: ["messages", conversationId] });
-        },
-      )
-      .subscribe();
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [conversationId, qc]);
-
-  // Mark read on load / new messages
+  // Mark read on load / new messages (not when older messages are loaded)
   useEffect(() => {
     if (conversationId) void markFn({ data: { conversation_id: conversationId } });
-  }, [conversationId, messagesQ.data?.length, markFn]);
+  }, [conversationId, thread.newestMessageId, markFn]);
 
   const [body, setBody] = useState("");
   const scrollerRef = useRef<HTMLDivElement>(null);
+  // Stay at the newest message when one arrives; loading older ones keeps the reader's position.
   useEffect(() => {
     scrollerRef.current?.scrollTo({ top: scrollerRef.current.scrollHeight });
-  }, [messagesQ.data?.length]);
+  }, [thread.newestMessageId]);
 
   const send = useMutation({
     mutationFn: () => {
@@ -135,7 +104,7 @@ export function useWardenChat(studentId: string) {
     onError: (e) => toast.error(e instanceof Error ? e.message : "Failed to send"),
   });
 
-  const groups = useMemo(() => groupMessagesByDay(messagesQ.data ?? []), [messagesQ.data]);
+  const groups = useMemo(() => groupMessagesByDay(thread.messages), [thread.messages]);
   const canSend = !!body.trim() && !send.isPending && !!conversationId;
 
   return {
@@ -143,6 +112,10 @@ export function useWardenChat(studentId: string) {
     conversationId,
     noWarden,
     messagesQ,
+    /** Older messages exist beyond the loaded pages. */
+    hasOlder: thread.hasOlder,
+    isLoadingOlder: thread.isLoadingOlder,
+    loadOlder: thread.loadOlder,
     groups,
     body,
     setBody,

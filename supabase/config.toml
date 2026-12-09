@@ -6,6 +6,24 @@ verify_jwt = false
 [functions.send-sms-hook]
 verify_jwt = false
 
+# B6 (Mobile v2): called before login. post-login-link and accept-agreement keep the
+# default verify_jwt = true, so they need no entry here.
+[functions.send-phone-otp]
+verify_jwt = false
+
+# B7 / B8 (Mobile v2): user-called, caller resolved from the JWT. Listed explicitly so the
+# gateway JWT check is never switched off by accident.
+[functions.publish-notice]
+verify_jwt = true
+
+[functions.open-parent-chat]
+verify_jwt = true
+
+# B16 (Mobile v2): internal worker called by pg_cron (fn_invoke_push_dispatch via pg_net). The gateway
+# JWT check is off; the function itself rejects any call without the x-hostylia-internal secret.
+[functions.push-dispatch]
+verify_jwt = false
+
 [auth.hook.send_sms]
 enabled = true
 uri = "https://umznrrdqduynifpatslb.supabase.co/functions/v1/send-sms-hook"

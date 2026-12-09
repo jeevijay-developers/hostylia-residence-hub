@@ -17,6 +17,7 @@ import { SiteHeader } from "@/components/layout/SiteHeader";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { ConnectionStatus } from "@/components/layout/ConnectionStatus";
 import { NavigationProgress } from "@/components/layout/NavigationProgress";
+import { THEME_STORAGE_KEY, useThemeSync } from "@/stores/theme-store";
 import { Toaster } from "@/components/ui/sonner";
 import { PUBLIC_EMAIL, PUBLIC_PHONE_DISPLAY, SITE_ORIGIN } from "@/lib/site";
 // A used binding, not a bare `import "@/i18n"`: package.json declares
@@ -162,31 +163,33 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ErrorComponent,
 });
 
-// No surface has a manual light/dark toggle anymore except Super Admin —
-// every other route (dashboards, auth pages, the marketing site) always
-// follows the OS/browser color-scheme preference instead (see
-// MANUAL_THEME_ROUTE_PREFIXES below and each surface's useAutoTheme() call
-// in stores/theme-store.ts, which keeps the reactive `theme` value — read by
-// BrandLockup's logo-asset swap — in sync after hydration and reacts to a
-// live OS theme change). Super Admin is unaffected and keeps the existing
-// manual toggle/localStorage behavior.
-const MANUAL_THEME_ROUTE_PREFIXES = ["/super-admin"];
+// Applies the device's Appearance preference (stores/theme-store.ts: Light /
+// Dark / System, default System) before first paint, on every route — the
+// dashboards, auth pages and the marketing site all share the one `.dark`
+// class on <html>, so they all follow the same preference. "System", or a
+// missing / old-format value (v0 stored `{ theme }`, written by the old OS
+// auto-follow), follows the OS/browser color-scheme, which is what every surface
+// did before the preference existed. useThemeSync() in RootComponent then keeps
+// the store in step and reacts to a live OS change while "System" is selected.
 const THEME_INIT_SCRIPT = `
 (function () {
   try {
-    var path = window.location.pathname;
-    var manualPrefixes = ${JSON.stringify(MANUAL_THEME_ROUTE_PREFIXES)};
-    var isManualThemeRoute = manualPrefixes.some(function (p) {
-      return path === p || path.indexOf(p + "/") === 0;
-    });
-    if (isManualThemeRoute) {
-      var raw = localStorage.getItem("hostylia_theme");
-      var theme = raw ? JSON.parse(raw).state.theme : "dark";
-      if (theme === "dark") document.documentElement.classList.add("dark");
-      return;
+    var preference = "system";
+    var raw = localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)});
+    if (raw) {
+      var stored = JSON.parse(raw);
+      var value = stored && stored.state && stored.state.preference;
+      if (value === "light" || value === "dark" || value === "system") preference = value;
     }
-    var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-    if (prefersDark) document.documentElement.classList.add("dark");
+    var isDark =
+      preference === "dark" ||
+      (preference === "system" &&
+        !!window.matchMedia &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches);
+    var root = document.documentElement;
+    if (isDark) root.classList.add("dark");
+    else root.classList.remove("dark");
+    root.style.colorScheme = isDark ? "dark" : "light";
   } catch (e) {}
 })();
 `;
@@ -194,8 +197,8 @@ const THEME_INIT_SCRIPT = `
 function RootShell({ children }: { children: ReactNode }) {
   return (
     // suppressHydrationWarning: THEME_INIT_SCRIPT mutates this element's
-    // class before React hydrates, so the class attribute legitimately
-    // differs between the SSR markup and the client's first paint.
+    // class and color-scheme style before React hydrates, so they legitimately
+    // differ between the SSR markup and the client's first paint.
     <html lang="en" suppressHydrationWarning>
       <head>
         {/* Reads the persisted theme before first paint to avoid a light/dark flash. */}
@@ -221,11 +224,9 @@ function ScrollToTop() {
 }
 
 // Routes that belong to the app (auth flow + authenticated shells) render
-// WITHOUT the marketing chrome. Auth-flow routes (login/signup/verify-otp/
-// access-pending/403), dashboards, and marketing routes all follow the OS/
-// browser color-scheme preference via useAutoTheme() (see
-// stores/theme-store.ts and THEME_INIT_SCRIPT above) — this wrapper never
-// forces a class itself. Only Super Admin keeps the manual toggle.
+// WITHOUT the marketing chrome. Every route — app and marketing — follows the
+// device's Appearance preference (THEME_INIT_SCRIPT above + useThemeSync() in
+// RootComponent); this wrapper never forces a class itself.
 const APP_ROUTE_PREFIXES = [
   "/login",
   "/signup",
@@ -296,6 +297,7 @@ function RootComponent() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const appRoute = isAppRoute(pathname);
   useClearQueryCacheOnIdentityChange(queryClient);
+  useThemeSync();
 
   return (
     <I18nextProvider i18n={i18n}>

@@ -60,6 +60,8 @@ export interface InvoicesPermissions {
   canExport: boolean;
   /** record_manual_payment: payments_create (+ invoices_view, which this page needs anyway). */
   canRecordPayment: boolean;
+  /** payments_view: can read a payment back, e.g. "Download receipt" after recording. Never a Warden key. */
+  canViewPayments: boolean;
 }
 
 function plural(n: number, word: string) {
@@ -80,6 +82,8 @@ export function InvoicesWorkspace({
   isCreateOpenInitially = false,
   onCreateClosed,
   filtersInSheet = false,
+  showKpis = true,
+  heading,
 }: {
   propertyId: string;
   permissions: InvoicesPermissions;
@@ -96,6 +100,13 @@ export function InvoicesWorkspace({
    * "Filters" sheet next to the search box. Desktop is unchanged. Off by default (Admin, Warden).
    */
   filtersInSheet?: boolean;
+  /**
+   * Property-wide dues KPI tiles above the table. Off for the Warden's Cash collection page, which is
+   * a collection tool, not a finance report.
+   */
+  showKpis?: boolean;
+  /** Page header text when the default ("Invoices", billing wording) does not fit the caller. */
+  heading?: { title: string; description: string };
 }) {
   const qc = useQueryClient();
   const listFn = useServerFn(listPropertyInvoices);
@@ -220,8 +231,10 @@ export function InvoicesWorkspace({
     <div className="w-full space-y-4 sm:space-y-5">
       <FinancePageHeader
         icon={ReceiptText}
-        title="Invoices"
-        description="Bill residents, track what's owed and correct issued invoices"
+        title={heading?.title ?? "Invoices"}
+        description={
+          heading?.description ?? "Bill residents, track what's owed and correct issued invoices"
+        }
         // Only pass actions when one exists: an empty fragment is still truthy and would render an
         // empty (but spaced) actions row — e.g. for a warden who can neither export nor create.
         actions={
@@ -256,7 +269,7 @@ export function InvoicesWorkspace({
         }
       />
 
-      <InvoiceKpis propertyId={propertyId} />
+      {showKpis ? <InvoiceKpis propertyId={propertyId} /> : null}
 
       <Card className="rounded-2xl border-border/80 shadow-card-ambient">
         <CardHeader className="flex flex-col gap-3 space-y-0 pb-3 lg:flex-row lg:items-center lg:justify-between">
@@ -505,6 +518,7 @@ export function InvoicesWorkspace({
           onOpenChange={setIsPayOpen}
           propertyId={propertyId}
           initialInvoiceId={payInvoiceId}
+          canDownloadReceipt={p.canViewPayments}
         />
       ) : null}
       {viewId ? (

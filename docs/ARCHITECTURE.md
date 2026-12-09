@@ -383,7 +383,7 @@ hostylia/
 │   │
 │   ├── i18n/
 │   │   ├── en.json
-│   │   ├── hi.json
+│   │   ├── hi.json          (removed: D-EN, 2026-12-08)
 │   │   └── index.ts
 │   │
 │   ├── tests/
@@ -552,7 +552,7 @@ Rules:
 - Financial actions must not use optimistic updates.
 - Long forms must warn about unsaved changes.
 - File uploads must show progress.
-- Errors must be available in English and Hindi.
+- Errors must be available in English and Hindi. *(Superseded by D-EN (2026-12-08): English only in both apps and every notification; no Hindi locale, no language switcher.)*
 - Every input must have a proper label.
 
 ## 7.5 Query conventions
@@ -1322,7 +1322,7 @@ notice.published
 ## 17.3 Rules
 
 - Templates are versioned
-- English and Hindi variants
+- English and Hindi variants *(Superseded by D-EN (2026-12-08): English only in both apps and every notification; no Hindi locale, no language switcher. Templates are English only.)*
 - Provider credentials stored as secrets
 - Retry transient errors
 - Track delivery status
@@ -1510,6 +1510,8 @@ v1 languages:
 
 - English
 - Hindi
+
+> Superseded by D-EN (2026-12-08): English only in both apps and every notification; no Hindi locale, no language switcher. Keep the i18n plumbing (`t()` keys + `en.json`) so screens stay unchanged; there is one locale.
 
 Rules:
 
@@ -1710,7 +1712,7 @@ Test:
 - Responsive navigation
 - Loading and error states
 - Role-specific UI
-- English/Hindi rendering
+- English/Hindi rendering *(Superseded by D-EN (2026-12-08): English only in both apps and every notification; no Hindi locale, no language switcher.)*
 - Accessibility
 - Payment pending states
 - File uploads
@@ -1925,7 +1927,7 @@ Before production:
 - Student portal
 - Parent portal
 - Super Admin console
-- English and Hindi
+- English and Hindi *(Superseded by D-EN (2026-12-08): English only in both apps and every notification; no Hindi locale, no language switcher.)*
 - Responsive web experience
 
 ### Stage 2
@@ -1995,7 +1997,7 @@ A feature is compliant when:
 - Files use secure storage policies.
 - Errors are handled consistently.
 - Mobile behavior is implemented.
-- English and Hindi support is preserved.
+- English and Hindi support is preserved. *(Superseded by D-EN (2026-12-08): English only in both apps and every notification; no Hindi locale, no language switcher. Read: English strings go through `t()` keys.)*
 - Tests are added.
 - No deferred feature or unauthorized role is introduced.
 - Documentation and `Memory.md` are updated.

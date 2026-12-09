@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronsUpDown,
+  History,
   Settings2,
 } from "lucide-react";
 
@@ -43,9 +44,11 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
+import { BED_ELIGIBLE_STUDENT_STATUSES, studentBedAction } from "@/lib/allocation-eligibility";
 import { formatBedLabel } from "@/lib/bed-label";
 import { listActiveFeePlansForAllocation } from "@/lib/finance.functions";
 import { localDateInTimezone, usePropertyTimezone } from "@/lib/ops";
+import { invalidateStudentsTab } from "@/lib/property-students";
 import { createAllocation, swapAllocationBed } from "@/lib/student.functions";
 import { cn } from "@/lib/utils";
 
@@ -60,6 +63,13 @@ const OPEN_ALLOCATION_STATUSES = [
   "NOTICE_GIVEN",
   "MOVE_OUT_INSPECTION",
 ];
+
+/** Status badge text in the student picker (APPLICANT / VERIFIED show no badge). */
+const PICKER_STATUS_LABEL: Record<string, string> = {
+  ACTIVE: "Active",
+  NOTICE_GIVEN: "Notice given",
+  MOVED_OUT: "Moved out",
+};
 
 const ALLOCATION_STUDENTS_PAGE_SIZE = 20;
 const PICKER_BEDS_PAGE_SIZE = 20;
@@ -184,10 +194,11 @@ export function AllocateBedDialog({
   const swapOnly = intent === "swap";
 
   // Eligible = every student in this property who could plausibly need a
-  // bed: not-yet-allocated applicants/verified students, plus already
-  // allocated ACTIVE/NOTICE_GIVEN students (picking one of those routes to
-  // the Swap flow below instead of a second allocation). Excludes
-  // MOVED_OUT/ARCHIVED/REJECTED, which need re-admission, not allocation.
+  // bed: not-yet-allocated applicants/verified students, returning residents
+  // (MOVED_OUT — re-allocation, BED1), plus already allocated
+  // ACTIVE/NOTICE_GIVEN students (picking one of those routes to the Swap
+  // flow below instead of a second allocation). Excludes archived and
+  // REJECTED students (restore them first).
   const studentsQ = useQuery({
     queryKey: swapOnly
       ? [
@@ -236,7 +247,7 @@ export function AllocateBedDialog({
         .from("students")
         .select("id, full_name, admission_number, status", { count: "exact" })
         .eq("property_id", propertyId)
-        .in("status", ["APPLICANT", "VERIFIED", "ACTIVE", "NOTICE_GIVEN"])
+        .in("status", [...BED_ELIGIBLE_STUDENT_STATUSES])
         .is("deleted_at", null)
         .order("full_name")
         .range(from, to);
@@ -352,8 +363,29 @@ export function AllocateBedDialog({
       return data;
     },
   });
+  const selectedStudent: PickerStudent | null = studentId
+    ? ((studentsQ.data?.rows ?? []).find((s) => s.id === studentId) ??
+      selectedStudentQ.data ??
+      null)
+    : null;
+  // A returning resident (moved out, or a live status left without a bed). Only meaningful while
+  // they hold no open allocation — with one, the dialog switches to Swap below.
+  const isReallocation =
+    selectedStudent !== null && studentBedAction(selectedStudent.status, false) === "reallocate";
   const [studentPickerOpen, setStudentPickerOpen] = useState(false);
   const [statusPanelOpen, setStatusPanelOpen] = useState(false);
+  // Idempotency key (fn_allocate_student_bed, BED1), bound to the exact request it was first sent
+  // with: retrying the SAME request resends it, so a lost response can't allocate twice; any change
+  // (student, bed, fee plan, date, amounts) gets a fresh key, because the RPC refuses an old key
+  // with a changed request. Cleared after each success / reset.
+  const requestKeyRef = useRef<{ id: string; signature: string } | null>(null);
+  function requestKeyFor(signature: string): string {
+    const current = requestKeyRef.current;
+    if (current && current.signature === signature) return current.id;
+    const next = { id: crypto.randomUUID(), signature };
+    requestKeyRef.current = next;
+    return next.id;
+  }
   const [feePlanId, setFeePlanId] = useState("");
   // Rupees as typed. Seeded from the fee plan / room (below); empty when neither has a value.
   const [rentInput, setRentInput] = useState("");
@@ -441,6 +473,7 @@ export function AllocateBedDialog({
     rentEditedRef.current = false;
     depositEditedRef.current = false;
     setStartDateInput(null);
+    requestKeyRef.current = null;
   }
 
   function close() {
@@ -456,23 +489,33 @@ export function AllocateBedDialog({
       if (!feePlanId) throw new Error("Pick a fee plan — required to auto-generate invoices");
       if (rentPaise === null) throw new Error("Enter the monthly rent");
       if (depositPaise === null) throw new Error("Enter the security deposit");
+      const request = {
+        student_id: studentId,
+        bed_id: selectedBed.id,
+        fee_plan_id: feePlanId,
+        start_date: startDate,
+        rent_snapshot_paise: rentPaise,
+        deposit_snapshot_paise: depositPaise,
+        billing_cycle_day: 1,
+        notice_period_days: 30,
+      };
       return createFn({
-        data: {
-          student_id: studentId,
-          bed_id: selectedBed.id,
-          fee_plan_id: feePlanId,
-          start_date: startDate,
-          rent_snapshot_paise: rentPaise,
-          deposit_snapshot_paise: depositPaise,
-          billing_cycle_day: 1,
-          notice_period_days: 30,
-        },
+        data: { ...request, client_request_id: requestKeyFor(JSON.stringify(request)) },
       });
     },
-    onSuccess: () => {
-      toast.success("Bed allocated — agreement sent to student");
+    onSuccess: (result) => {
+      // replayed = an earlier attempt of this exact request had already gone through (its
+      // response was lost); nothing new was written this time.
+      toast.success(
+        result.replayed
+          ? "Already saved — your earlier attempt allocated this bed"
+          : isReallocation
+            ? "Bed re-allocated — agreement sent to student"
+            : "Bed allocated — agreement sent to student",
+      );
       onChanged();
-      qc.invalidateQueries({ queryKey: ["allocation-eligible-students"] });
+      if (propertyId) void invalidateStudentsTab(qc, propertyId);
+      qc.invalidateQueries({ queryKey: ["student", studentId] });
       close();
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
@@ -547,13 +590,18 @@ export function AllocateBedDialog({
     ? formatBedLabel(selectedBed.roomNumber, selectedBed.code)
     : "";
 
+  // Re-allocation only while the picked student holds no open allocation (else it is a Swap).
+  const showReallocation = isReallocation && !openAlloc && !openAllocationQ.isLoading;
+  const verb = showReallocation ? "Re-allocate" : "Allocate";
   const title = fixedBed
-    ? `Allocate bed ${selectedBedLabel}`
+    ? `${verb} bed ${selectedBedLabel}`
     : swapOnly
       ? "Change room"
       : room
-        ? `Allocate a bed in Room ${room.roomNumber}`
-        : "New allocation";
+        ? `${verb} a bed in Room ${room.roomNumber}`
+        : showReallocation
+          ? "Re-allocate bed"
+          : "New allocation";
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && close()}>
@@ -573,18 +621,12 @@ export function AllocateBedDialog({
                   className="w-full justify-between font-normal"
                 >
                   {studentId
-                    ? (() => {
-                        const selected =
-                          (studentsQ.data?.rows ?? []).find((s) => s.id === studentId) ??
-                          selectedStudentQ.data ??
-                          null;
-                        return selected
-                          ? `${selected.full_name} • ${selected.admission_number}`
-                          : "Selected student";
-                      })()
+                    ? selectedStudent
+                      ? `${selectedStudent.full_name} • ${selectedStudent.admission_number}`
+                      : "Selected student"
                     : swapOnly
                       ? "Select a resident"
-                      : "Select applicant"}
+                      : "Select a student"}
                   <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
                 </Button>
               </PopoverTrigger>
@@ -601,7 +643,7 @@ export function AllocateBedDialog({
                         ? "Loading…"
                         : swapOnly
                           ? "No resident with a bed found."
-                          : "No applicant found."}
+                          : "No student found."}
                     </CommandEmpty>
                     <CommandGroup>
                       {(studentsQ.data?.rows ?? []).map((s) => (
@@ -622,7 +664,7 @@ export function AllocateBedDialog({
                           {s.full_name} • {s.admission_number}
                           {s.status !== "APPLICANT" && s.status !== "VERIFIED" && (
                             <Badge variant="outline" className="ml-auto rounded-full text-xs">
-                              {s.status}
+                              {PICKER_STATUS_LABEL[s.status] ?? s.status}
                             </Badge>
                           )}
                         </CommandItem>
@@ -745,6 +787,16 @@ export function AllocateBedDialog({
             </div>
           ) : (
             <>
+              {showReallocation ? (
+                <div className="flex items-start gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4">
+                  <History className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <p className="text-sm text-muted-foreground">
+                    <span className="font-medium text-foreground">Returning resident.</span> This
+                    starts a new stay with a fresh agreement, deposit and invoices. Their earlier
+                    stays and payments stay on their profile.
+                  </p>
+                </div>
+              ) : null}
               <div>
                 <Label htmlFor="fee-plan">Fee plan</Label>
                 <Select value={feePlanId} onValueChange={setFeePlanId}>
@@ -872,7 +924,7 @@ export function AllocateBedDialog({
               }
               onClick={() => create.mutate()}
             >
-              <BedSingle className="h-4 w-4" /> Allocate
+              <BedSingle className="h-4 w-4" /> {showReallocation ? "Re-allocate" : "Allocate"}
             </Button>
           ) : (
             <p className="text-sm text-destructive">

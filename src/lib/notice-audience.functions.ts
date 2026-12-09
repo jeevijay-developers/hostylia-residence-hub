@@ -7,6 +7,9 @@ import { MAX_CUSTOM_BLOCKS, MAX_CUSTOM_STUDENTS } from "@/lib/notice-audience.co
  * Data for the Notice Composer's "Custom audience" pickers. Every call is permission-checked
  * (can_manage_notices for the property, and the property must belong to the tenant) and returns only
  * eligible students/blocks of that property - the same rules publishNotice enforces again on publish.
+ *
+ * Mobile v2 port: supabase/functions/publish-notice actions audience_blocks / audience_search /
+ * audience_preview (B7). Keep both in step.
  */
 const scopeSchema = z.object({
   tenant_id: z.string().uuid(),

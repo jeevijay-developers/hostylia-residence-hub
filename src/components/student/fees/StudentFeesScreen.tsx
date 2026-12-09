@@ -4,13 +4,14 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { CreditCard, History, Info, ReceiptText, SlidersHorizontal } from "lucide-react";
 
+import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
 import { QuickActionGrid, QuickActionTile } from "@/components/student/ui";
 import { KycGateNotice } from "@/components/students/KycGateNotice";
 import { SimulatedPaymentSuccessDialog } from "@/components/finance/SimulatedPaymentSuccessDialog";
 import { useInvoicePdfDownload, useReceiptDownload } from "@/lib/finance-downloads";
 import { createRazorpayOrder } from "@/lib/finance.functions";
 import { useKycComplete } from "@/lib/kyc";
-import { getErrorMessage } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 import {
   RECEIVED_PAYMENT_STATUSES,
   feeCategory,
@@ -244,82 +245,97 @@ export function StudentFeesScreen({ studentId, canPay }: { studentId: string; ca
 
   return (
     // No horizontal padding: the student shell already provides the page gutter (as on Home).
-    <div className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-5">
+    // Desktop (`lg`): hero, actions, notes and Next Due in the side column, the
+    // invoice list in the main column (the parent Payments split). Phones keep
+    // hero, actions, notes, invoices, Next Due via `order-*`.
+    <div className={cn("mx-auto w-full max-w-6xl", parentSplitClasses)}>
       <span className="sr-only" role="status" aria-live="polite">
         {downloadStatus}
       </span>
-      <FeesSummaryHero state={heroState} />
+      <div className={parentColumnClasses.side}>
+        <div className="order-1 lg:order-none">
+          <FeesSummaryHero state={heroState} />
+        </div>
 
-      <QuickActionGrid label="Fee actions">
-        <QuickActionTile
-          icon={CreditCard}
-          label="Pay Fees"
-          isActive
-          disabled={!hasData || !!payDisabledReason}
-          title={payDisabledReason}
-          onClick={() => {
-            if (summary.payTarget) showInvoice(summary.payTarget.id, true);
-          }}
-        />
-        <QuickActionTile
-          icon={ReceiptText}
-          label="Receipts"
-          disabled={isKycLocked}
-          onClick={() => openPaymentSheet("receipts")}
-        />
-        <QuickActionTile
-          icon={History}
-          label="Payment History"
-          disabled={isKycLocked}
-          onClick={() => openPaymentSheet("history")}
-        />
-        <QuickActionTile
-          icon={SlidersHorizontal}
-          label="Fee Details"
-          disabled={!hasData || rows.length === 0}
-          onClick={openDetails}
-        />
-      </QuickActionGrid>
+        <QuickActionGrid label="Fee actions" className="order-2 lg:order-none">
+          <QuickActionTile
+            icon={CreditCard}
+            label="Pay Fees"
+            isActive
+            disabled={!hasData || !!payDisabledReason}
+            title={payDisabledReason}
+            onClick={() => {
+              if (summary.payTarget) showInvoice(summary.payTarget.id, true);
+            }}
+          />
+          <QuickActionTile
+            icon={ReceiptText}
+            label="Receipts"
+            disabled={isKycLocked}
+            onClick={() => openPaymentSheet("receipts")}
+          />
+          <QuickActionTile
+            icon={History}
+            label="Payment History"
+            disabled={isKycLocked}
+            onClick={() => openPaymentSheet("history")}
+          />
+          <QuickActionTile
+            icon={SlidersHorizontal}
+            label="Fee Details"
+            disabled={!hasData || rows.length === 0}
+            onClick={openDetails}
+          />
+        </QuickActionGrid>
 
-      {!kyc.isLoading && !kyc.complete ? (
-        <KycGateNotice message="Complete your KYC to view and pay your fees online." />
-      ) : null}
-      {!canPay && hasData && summary.totalDuePaise > 0 ? (
-        <p className="flex items-start gap-2 rounded-xl border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
-          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          Online payment isn't enabled for your account. Please pay at the hostel office.
-        </p>
-      ) : null}
+        {!kyc.isLoading && !kyc.complete ? (
+          <div className="order-3 lg:order-none">
+            <KycGateNotice message="Complete your KYC to view and pay your fees online." />
+          </div>
+        ) : null}
+        {!canPay && hasData && summary.totalDuePaise > 0 ? (
+          <p className="order-3 flex items-start gap-2 rounded-xl border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground lg:order-none">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            Online payment isn't enabled for your account. Please pay at the hostel office.
+          </p>
+        ) : null}
 
-      <InvoicesCard
-        rows={invoicesQ.data}
-        isLoading={isLoading}
-        isError={invoicesQ.isError}
-        onRetry={() => void invoicesQ.refetch()}
-        isKycLocked={isKycLocked}
-        filter={filter}
-        onFilterChange={setFilter}
-        today={today}
-        canPay={canPay}
-        // While one order is being created, lock every other Pay Now too: each call
-        // would open its own checkout, and the server-side reuse of a PENDING order
-        // is not atomic. Only the clicked row shows the spinner (payingId).
-        isPayLocked={!kyc.complete || pay.isPending}
-        payingId={payingId}
-        onPay={(id) => {
-          if (!pay.isPending) pay.mutate(id);
-        }}
-        highlightedId={highlightedId}
-        receiptsByInvoice={receiptsByInvoice}
-        onReceipt={handleInvoiceReceipt}
-        downloadingReceiptId={receiptDownload.downloadingId}
-        onInvoicePdf={(id) => void invoicePdfDownload.download(id)}
-        downloadingInvoiceId={invoicePdfDownload.downloadingId}
-      />
+        {hasData && summary.nextDue ? (
+          <div className="order-5 lg:order-none">
+            <NextDueCard invoice={summary.nextDue} onShow={(id) => showInvoice(id, false)} />
+          </div>
+        ) : null}
+      </div>
 
-      {hasData && summary.nextDue ? (
-        <NextDueCard invoice={summary.nextDue} onShow={(id) => showInvoice(id, false)} />
-      ) : null}
+      <div className={parentColumnClasses.main}>
+        <div className="order-4 lg:order-none">
+          <InvoicesCard
+            rows={invoicesQ.data}
+            isLoading={isLoading}
+            isError={invoicesQ.isError}
+            onRetry={() => void invoicesQ.refetch()}
+            isKycLocked={isKycLocked}
+            filter={filter}
+            onFilterChange={setFilter}
+            today={today}
+            canPay={canPay}
+            // While one order is being created, lock every other Pay Now too: each call
+            // would open its own checkout, and the server-side reuse of a PENDING order
+            // is not atomic. Only the clicked row shows the spinner (payingId).
+            isPayLocked={!kyc.complete || pay.isPending}
+            payingId={payingId}
+            onPay={(id) => {
+              if (!pay.isPending) pay.mutate(id);
+            }}
+            highlightedId={highlightedId}
+            receiptsByInvoice={receiptsByInvoice}
+            onReceipt={handleInvoiceReceipt}
+            downloadingReceiptId={receiptDownload.downloadingId}
+            onInvoicePdf={(id) => void invoicePdfDownload.download(id)}
+            downloadingInvoiceId={invoicePdfDownload.downloadingId}
+          />
+        </div>
+      </div>
 
       <PaymentHistorySheet
         studentId={studentId}

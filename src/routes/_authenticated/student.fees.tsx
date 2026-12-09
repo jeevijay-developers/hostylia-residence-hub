@@ -10,6 +10,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import { useResolvedRole } from "@/lib/user-role";
 import { useStudentPermissions } from "@/lib/staff-scope";
+import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/student/fees")({
   component: StudentFeesPage,
@@ -24,10 +26,16 @@ function StudentFeesPage() {
     enabled: !!userId,
     queryFn: async () => {
       if (!userId) return null;
+      // Same row the student layout's gates resolve: the newest live record. A
+      // profile can keep soft-deleted rows (visible to the student under RLS),
+      // so without these filters .maybeSingle() errors with "multiple rows".
       const { data, error } = await supabase
         .from("students")
         .select("id")
         .eq("profile_id", userId)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(1)
         .maybeSingle();
       if (error) throw new Error(error.message);
       return data;
@@ -75,16 +83,21 @@ function StudentFeesPage() {
   );
 }
 
+/** Same two-column shape as StudentFeesScreen (hero + actions beside the invoice list). */
 function FeesPageSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-5" aria-busy="true">
-      <Skeleton className="h-36 w-full rounded-3xl" />
-      <div className="grid grid-cols-4 gap-2 sm:gap-3">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-24 rounded-2xl sm:h-28" />
-        ))}
+    <div className={cn("mx-auto w-full max-w-6xl", parentSplitClasses)} aria-busy="true">
+      <div className={parentColumnClasses.side}>
+        <Skeleton className="h-36 w-full rounded-3xl" />
+        <div className="grid grid-cols-4 gap-2 sm:gap-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-24 rounded-2xl sm:h-28" />
+          ))}
+        </div>
       </div>
-      <Skeleton className="h-64 w-full rounded-2xl" />
+      <div className={parentColumnClasses.main}>
+        <Skeleton className="h-96 w-full rounded-2xl" />
+      </div>
     </div>
   );
 }

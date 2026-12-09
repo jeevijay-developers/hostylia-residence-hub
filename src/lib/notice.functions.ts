@@ -2,10 +2,17 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { dispatchNotification } from "@/lib/dispatch-notification";
+import {
+  readBackendCapabilityState,
+  type BackendCapabilityState,
+} from "@/lib/backend-capability-state";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { MAX_CUSTOM_BLOCKS, MAX_CUSTOM_STUDENTS } from "@/lib/notice-audience.constants";
 import { NOTICE_CATEGORIES, withInApp } from "@/lib/notice-defaults";
+
+// Mobile v2 port: supabase/functions/publish-notice (B7, docs in hostylia-mobile V2-BACKEND-CONTRACT.md).
+// Keep the validation rules, permission checks and phase rules of both in step.
 
 type Client = SupabaseClient<Database>;
 type NoticeInsert = Database["public"]["Tables"]["notices"]["Insert"];
@@ -174,6 +181,29 @@ function deliveryFailureReason(result: { error_code?: string }): string {
  * reported per channel instead of being swallowed. Actual provider delivery is asynchronous (retried
  * by the retry-failed-notifications job); only queue-time failures are known here.
  */
+/**
+ * Whether B7 (fn_publish_notice_now, migration 20261208091000) is live, as THREE states. hasBackendCapability
+ * answers false on any read error, and for publish-now a false sent the request down the legacy fan-out
+ * (one edge-function call per recipient and channel) whenever a transient error hit the capability read.
+ * Here only a confirmed answer counts: the row is there ("present"), or the row or the whole table is
+ * missing ("absent", i.e. the migrations are not deployed). Anything else is "error" after one retry, and
+ * publish-now then fails before anything is written instead of falling back. Shared three-state read:
+ * src/lib/backend-capability-state.ts.
+ */
+async function noticeSqlFanoutState(supabase: Client): Promise<BackendCapabilityState> {
+  return readBackendCapabilityState(supabase, "B7");
+}
+
+/**
+ * Legacy fan-out (before B7 is deployed): at most this many send-notification calls in flight at once.
+ * Each call only waits for a queue insert, so 50 keeps a 2,000-resident x 3-channel broadcast to ~120
+ * rounds while still bounding the burst from one request (the old Promise.all fired every call at once).
+ * Deliberately NOT handed to the pre-B7 5-minute cron for large audiences: that version of
+ * fn_publish_scheduled_notices does not check the guardian ACCOUNT's portal switch before in-app delivery
+ * (this path does). The real fix is deploying B7 (20261208091000) and deleting this branch.
+ */
+const LEGACY_DISPATCH_CONCURRENCY = 50;
+
 export const publishNotice = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d) => noticeSchema.parse(d))
@@ -218,8 +248,30 @@ export const publishNotice = createServerFn({ method: "POST" })
     await assertChannelsAvailable(supabase, userId, data.tenant_id, data.channels);
 
     const publishing = data.publish_now || !data.publish_at;
-    const status = publishing ? "PUBLISHED" : "SCHEDULED";
     const nowIso = new Date().toISOString();
+    // Single source of truth for delivery (B7, migration 20261208091000): once fn_publish_notice_now is
+    // live, a publish-now notice is written SCHEDULED (publish_at = now) and the SAME SQL fan-out the
+    // publish-notice Edge Function (mobile) and the 5-minute cron use delivers it: identical recipients
+    // (current residents, live portal-enabled guardian links with the account-level switch on, staff
+    // scoped to the property) and identical payloads (notice_id / student_id / audience). A CUSTOM notice
+    // starts as DRAFT so the cron never sees it before its recipient list is saved.
+    let sqlFanout = false;
+    if (publishing) {
+      const fanout = await noticeSqlFanoutState(supabase);
+      if (fanout === "error") {
+        throw new Error(
+          "We couldn't publish the notice right now. Nothing was sent. Please try again.",
+        );
+      }
+      sqlFanout = fanout === "present";
+    }
+    const status = sqlFanout
+      ? customAudience
+        ? "DRAFT"
+        : "SCHEDULED"
+      : publishing
+        ? "PUBLISHED"
+        : "SCHEDULED";
 
     // An expiry must be in the future and after the moment the notice goes out. Checked before anything
     // is written; the database refuses to publish an already-expired notice as well.
@@ -245,8 +297,8 @@ export const publishNotice = createServerFn({ method: "POST" })
       expires_at: data.expires_at ?? null,
       status,
       created_by: userId,
-      published_by: publishing ? userId : null,
-      published_at: publishing ? nowIso : null,
+      published_by: publishing && !sqlFanout ? userId : null,
+      published_at: publishing && !sqlFanout ? nowIso : null,
     };
     const { data: notice, error: insertError } = await supabase
       .from("notices")
@@ -278,6 +330,31 @@ export const publishNotice = createServerFn({ method: "POST" })
     }
     const recipientCount = customAudience ? customAudience.students.length : null;
 
+    if (sqlFanout) {
+      if (customAudience) {
+        const { error: schedErr } = await supabase
+          .from("notices")
+          .update({ status: "SCHEDULED" })
+          .eq("id", notice.id)
+          .eq("status", "DRAFT");
+        if (schedErr) throw new Error(schedErr.message);
+      }
+      const delivered = await publishNoticeNowViaSql(supabaseAdmin, notice.id, userId);
+      return {
+        notice_id: notice.id,
+        recipient_count: recipientCount,
+        // Rows queued by the SQL fan-out (in-app rows written + external messages queued). External
+        // delivery failures surface later in the notification log, not here.
+        dispatched: delivered
+          ? delivered.in_app + delivered.sms + delivered.whatsapp + delivered.email
+          : 0,
+        failed: 0,
+        failures: [] as { channel: NoticeChannel; count: number; reason: string }[],
+        skipped: [] as { channel: NoticeChannel; count: number }[],
+        queued_for_next_run: delivered === null,
+      };
+    }
+
     if (!publishing) {
       return {
         notice_id: notice.id,
@@ -286,6 +363,7 @@ export const publishNotice = createServerFn({ method: "POST" })
         failed: 0,
         failures: [] as { channel: NoticeChannel; count: number; reason: string }[],
         skipped: [] as { channel: NoticeChannel; count: number }[],
+        queued_for_next_run: false,
       };
     }
 
@@ -316,18 +394,30 @@ export const publishNotice = createServerFn({ method: "POST" })
     // only with an active assignment for this property or a tenant-wide one.
     const reachesStudents = ["ALL", "STUDENTS"].includes(data.audience_type);
     const reachesParents = ["ALL", "PARENTS"].includes(data.audience_type);
-    const residents =
-      reachesStudents || reachesParents
-        ? ((
-            await supabaseAdmin
-              .from("students")
-              .select("id, profile_id, phone, email")
-              .eq("tenant_id", data.tenant_id)
-              .eq("property_id", data.property_id)
-              .is("deleted_at", null)
-              .in("status", audience.ELIGIBLE_STUDENT_STATUSES)
-          ).data ?? [])
-        : [];
+    // Paged: a single read stops at PostgREST's 1000-row limit, so residents past it got nothing.
+    const residents: {
+      id: string;
+      profile_id: string | null;
+      phone: string | null;
+      email: string | null;
+    }[] = [];
+    if (reachesStudents || reachesParents) {
+      for (let from = 0; ; from += 1000) {
+        const { data: page, error: pageErr } = await supabaseAdmin
+          .from("students")
+          .select("id, profile_id, phone, email")
+          .eq("tenant_id", data.tenant_id)
+          .eq("property_id", data.property_id)
+          .is("deleted_at", null)
+          .in("status", audience.ELIGIBLE_STUDENT_STATUSES)
+          .order("id")
+          .range(from, from + 999);
+        // Best-effort, as before: a failed read delivers to the residents read so far.
+        if (pageErr || !page) break;
+        residents.push(...page);
+        if (page.length < 1000) break;
+      }
+    }
     if (reachesStudents) {
       for (const s of residents)
         if (s.profile_id)
@@ -351,13 +441,20 @@ export const publishNotice = createServerFn({ method: "POST" })
       for (let i = 0; i < ids.length; i += 150) {
         const { data: guardians } = await supabaseAdmin
           .from("guardians")
-          .select("profile_id, phone, email")
+          .select("id, profile_id, phone, email, portal_access_enabled")
           .eq("tenant_id", data.tenant_id)
           .in("id", ids.slice(i, i + 150))
           .is("deleted_at", null);
+        // In-app (and so push) only when the guardian ACCOUNT's portal switch is on too, the rule every
+        // parent read policy checks (20261206100000) and fn_fanout_notice applies: a parent is never sent
+        // a notice they cannot open. SMS / WhatsApp / email reach the contact either way, as in SQL.
         for (const g of guardians ?? [])
-          if (g.profile_id)
-            recipients.push({ user_id: g.profile_id, phone: g.phone, email: g.email });
+          recipients.push({
+            user_id: g.profile_id ?? `guardian:${g.id}`,
+            phone: g.phone,
+            email: g.email,
+            can_in_app: !!g.profile_id && g.portal_access_enabled === true,
+          });
       }
     }
     if (["ALL", "WARDENS", "ACCOUNTANTS"].includes(data.audience_type)) {
@@ -389,16 +486,16 @@ export const publishNotice = createServerFn({ method: "POST" })
       }
     }
 
-    // Dispatch (dedup users) — queued concurrently, not one-by-one, so
-    // broadcasting to a large audience doesn't block the caller for the
-    // sum of every recipient's round trip. Each dispatchNotification() call
-    // itself only waits for the notification job to be queued, never for
-    // actual provider delivery (see dispatch-notification.ts).
+    // Dispatch (dedup users) — in batches of LEGACY_DISPATCH_CONCURRENCY concurrent calls, so a large
+    // audience neither waits for every recipient one by one nor fires thousands of simultaneous
+    // send-notification invocations from one request. Each dispatchNotification() call itself only
+    // waits for the notification job to be queued, never for actual provider delivery (see
+    // dispatch-notification.ts).
     const seen = new Set<string>();
-    const dispatches: Promise<{
+    const dispatches: (() => Promise<{
       channel: NoticeChannel;
       result: Awaited<ReturnType<typeof dispatchNotification>>;
-    }>[] = [];
+    }>)[] = [];
     const skippedCount: Partial<Record<NoticeChannel, number>> = {};
     const skip = (ch: NoticeChannel) => {
       skippedCount[ch] = (skippedCount[ch] ?? 0) + 1;
@@ -429,7 +526,7 @@ export const publishNotice = createServerFn({ method: "POST" })
             continue;
           }
         }
-        dispatches.push(
+        dispatches.push(() =>
           dispatchNotification(supabase, {
             channel: ch,
             templateKey: "notice_broadcast",
@@ -443,7 +540,11 @@ export const publishNotice = createServerFn({ method: "POST" })
         );
       }
     }
-    const settled = await Promise.all(dispatches);
+    const settled: Awaited<ReturnType<(typeof dispatches)[number]>>[] = [];
+    for (let i = 0; i < dispatches.length; i += LEGACY_DISPATCH_CONCURRENCY) {
+      const batch = dispatches.slice(i, i + LEGACY_DISPATCH_CONCURRENCY);
+      settled.push(...(await Promise.all(batch.map((send) => send()))));
+    }
 
     const failedBy = new Map<string, { channel: NoticeChannel; count: number; reason: string }>();
     let failed = 0;
@@ -465,8 +566,54 @@ export const publishNotice = createServerFn({ method: "POST" })
       skipped: (Object.entries(skippedCount) as [NoticeChannel, number][]).map(
         ([channel, count]) => ({ channel, count }),
       ),
+      queued_for_next_run: false,
     };
   });
+
+const fanoutResultSchema = z.object({
+  published: z.boolean(),
+  in_app: z.number().int().default(0),
+  sms: z.number().int().default(0),
+  whatsapp: z.number().int().default(0),
+  email: z.number().int().default(0),
+});
+
+/**
+ * fn_publish_notice_now (service role only; the caller was authorized by the notices insert RLS above).
+ * Returns the fan-out counts, or null when the RPC failed or did not publish: the notice then stays
+ * SCHEDULED with publish_at <= now() and the 5-minute cron delivers it. Never throws.
+ */
+async function publishNoticeNowViaSql(
+  admin: Client,
+  noticeId: string,
+  userId: string,
+): Promise<z.infer<typeof fanoutResultSchema> | null> {
+  try {
+    // Not in the generated DB types until they are regenerated after the migration is applied.
+    const untyped = admin as unknown as {
+      rpc: (
+        fn: string,
+        args: Record<string, unknown>,
+      ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+    };
+    const { data, error } = await untyped.rpc("fn_publish_notice_now", { p_notice_id: noticeId });
+    if (error) {
+      console.warn(
+        "[publishNotice] fn_publish_notice_now failed; the cron will deliver",
+        error.message,
+      );
+      return null;
+    }
+    const parsed = fanoutResultSchema.safeParse(data);
+    if (!parsed.success || !parsed.data.published) return null;
+    // Keep the author attribution the direct path writes.
+    await admin.from("notices").update({ published_by: userId }).eq("id", noticeId);
+    return parsed.data;
+  } catch (e) {
+    console.warn("[publishNotice] fn_publish_notice_now threw; the cron will deliver", e);
+    return null;
+  }
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // Editing, archiving, restoring and deleting notices

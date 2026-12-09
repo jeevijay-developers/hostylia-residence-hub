@@ -494,7 +494,10 @@ function CurrentStay({ allocation }: { allocation: StudentEditSnapshot["openAllo
   return (
     <div className="space-y-2 rounded-xl border border-border bg-muted/30 px-3 py-3 text-sm">
       <p className="flex items-center gap-2 font-medium text-foreground">
-        <BedSingle aria-hidden="true" className="h-4 w-4 shrink-0 text-bed-occupied" />
+        <BedSingle
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 text-bed-occupied dark:text-success"
+        />
         {allocation.bed
           ? formatBedLabel(allocation.room, allocation.bed)
           : `Room ${allocation.room ?? "—"}`}

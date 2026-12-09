@@ -15,6 +15,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  LogOut,
   Mail,
   Phone,
   ShieldCheck,
@@ -46,6 +47,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SignOutDialog } from "@/components/dashboard/SignOutDialog";
+import { NotificationPreferencesCard } from "@/components/notifications/NotificationPreferencesCard";
+import { AppearanceSettingsCard } from "@/components/settings/AppearanceSettingsCard";
 import { supabase } from "@/integrations/supabase/client";
 import { useAvatarUrl } from "@/lib/avatar";
 import { useResolvedRole } from "@/lib/user-role";
@@ -163,6 +167,7 @@ function AdminProfilePage() {
   const [uploading, setUploading] = useState(false);
   const [avatarPath, setAvatarPath] = useState<string | null>(null);
   const [photoViewOpen, setPhotoViewOpen] = useState(false);
+  const [signOutOpen, setSignOutOpen] = useState(false);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [alternatePhone, setAlternatePhone] = useState("");
@@ -559,18 +564,29 @@ function AdminProfilePage() {
           {/* ── Header action buttons ── */}
           <div className="relative flex shrink-0 gap-2">
             {mode === "view" ? (
-              /* READ-ONLY: single Edit Profile button */
-              <Button
-                size="sm"
-                id="admin-profile-edit-btn"
-                onClick={() => {
-                  setMode("edit");
-                  setPhotoOnlyEdit(false);
-                }}
-              >
-                <UserRoundPen className="h-4 w-4" />
-                Edit Profile
-              </Button>
+              /* READ-ONLY: Edit Profile + Sign out (the desktop avatar links here) */
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => setSignOutOpen(true)}
+                >
+                  <LogOut className="h-4 w-4" />
+                  Sign out
+                </Button>
+                <Button
+                  size="sm"
+                  id="admin-profile-edit-btn"
+                  onClick={() => {
+                    setMode("edit");
+                    setPhotoOnlyEdit(false);
+                  }}
+                >
+                  <UserRoundPen className="h-4 w-4" />
+                  Edit Profile
+                </Button>
+              </>
             ) : (
               /* EDIT MODE: Cancel + Save Changes */
               <>
@@ -970,6 +986,12 @@ function AdminProfilePage() {
         </Card>
       </div>
 
+      {/* ── NOTIFICATIONS (gate opt-ins, phone alerts) ── */}
+      <NotificationPreferencesCard />
+
+      {/* ── APPEARANCE (Light / Dark / System; same control as Settings → Appearance) ── */}
+      <AppearanceSettingsCard />
+
       {/* ── View Photo dialog ── */}
       <Dialog open={photoViewOpen} onOpenChange={setPhotoViewOpen}>
         <DialogContent className="flex flex-col items-center gap-4">
@@ -985,6 +1007,8 @@ function AdminProfilePage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <SignOutDialog open={signOutOpen} onOpenChange={setSignOutOpen} />
     </div>
   );
 }

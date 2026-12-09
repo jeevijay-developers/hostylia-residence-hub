@@ -10,7 +10,7 @@
 // A refund is COMPLETED only by fn_record_refund_gateway_result with a 'processed' verdict from
 // Razorpay itself — never by this request succeeding, and never by approval. Timeouts / 5xx leave
 // the refund PROCESSING (the money may have moved); a 4xx refusal marks the attempt FAILED (retryable).
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.112.2";
 import { corsHeaders } from "../_shared/cors.ts";
 import {
   createOrFindGatewayRefund,
@@ -152,7 +152,17 @@ Deno.serve(async (req) => {
       const { error: startErr } = await userClient.rpc("fn_start_refund_processing", {
         p_refund_id: refund.id,
       });
-      if (startErr) return json({ error: startErr.message }, 409, cors);
+      if (startErr) {
+        // fn_start_refund_processing RAISEs plain-English business-rule messages (P0001: not approved,
+        // balance no longer refundable, ...). Pass those through; anything else stays in the logs.
+        if (startErr.code === "P0001") return json({ error: startErr.message }, 409, cors);
+        console.error(
+          "[razorpay-refund] fn_start_refund_processing failed",
+          startErr.code,
+          startErr.message,
+        );
+        return json({ error: "Refund cannot be processed right now." }, 409, cors);
+      }
     } else if (refund.status === "PROCESSING") {
       if (refund.provider_refund_ref) {
         return await settle(await fetchGatewayRefund(deps, refund.provider_refund_ref));

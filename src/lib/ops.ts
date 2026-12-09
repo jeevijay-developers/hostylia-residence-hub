@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { z } from "zod";
 import { attendanceRoomCountSchema } from "@/schemas/attendance";
+import { createInvalidationBatcher } from "@/lib/realtime-coalesce";
 
 export type AttendanceRow = Database["public"]["Tables"]["attendance"]["Row"];
 export type GatePassRow = Database["public"]["Tables"]["gate_passes"]["Row"];
@@ -208,6 +209,8 @@ export function useGatePasses(propertyId: string | null, statuses?: string[]) {
   });
   useEffect(() => {
     if (!propertyId) return;
+    // Coalesced: each event would otherwise re-run the nested 100-row query (evening gate rush).
+    const batcher = createInvalidationBatcher(qc);
     const ch = supabase
       .channel(`gp-${propertyId}-${instanceId}`)
       .on(
@@ -218,10 +221,11 @@ export function useGatePasses(propertyId: string | null, statuses?: string[]) {
           table: "gate_passes",
           filter: `property_id=eq.${propertyId}`,
         },
-        () => qc.invalidateQueries({ queryKey: ["gate-passes"] }),
+        () => batcher.schedule([["gate-passes"]]),
       )
       .subscribe();
     return () => {
+      batcher.cancel();
       supabase.removeChannel(ch);
     };
   }, [propertyId, qc, instanceId]);
@@ -248,6 +252,7 @@ export function useGateEventsFeed(propertyId: string | null) {
   });
   useEffect(() => {
     if (!propertyId) return;
+    const batcher = createInvalidationBatcher(qc);
     const ch = supabase
       .channel(`ge-${propertyId}`)
       .on(
@@ -258,10 +263,11 @@ export function useGateEventsFeed(propertyId: string | null) {
           table: "gate_events",
           filter: `property_id=eq.${propertyId}`,
         },
-        () => qc.invalidateQueries({ queryKey: ["gate-events"] }),
+        () => batcher.schedule([["gate-events"]]),
       )
       .subscribe();
     return () => {
+      batcher.cancel();
       supabase.removeChannel(ch);
     };
   }, [propertyId, qc]);

@@ -116,6 +116,8 @@
 
 **Objective:** Give linked guardians visibility into their child's status — read-first, pay-second.
 
+> Superseded by D-EN (2026-12-08): English only in both apps and every notification; no Hindi locale, no language switcher. The multilingual toggle, Hindi strings, language-switcher test and "in English or Hindi" criterion below are historical.
+
 | Aspect                   | Details                                                                                                                                                                                                                                                                                                     |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Features**             | Parent portal shell, child snapshot (attendance streak, dues), attendance/gate history, complaint tracker (read), direct messaging with warden, multilingual (English + Hindi) toggle                                                                                                                       |

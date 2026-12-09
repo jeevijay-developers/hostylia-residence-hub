@@ -96,7 +96,7 @@ export function ParentProfileEditScreen() {
 
   if (!isRoleFailed && (!userId || guardianQ.isLoading)) {
     return (
-      <ParentScreen title={title}>
+      <ParentScreen title={title} width="narrow">
         <div className={cn(softCardClasses, "space-y-4 p-4 sm:p-5")} aria-busy="true">
           <span className="sr-only" role="status">
             {t("parent.profileScreen.loading")}
@@ -115,7 +115,7 @@ export function ParentProfileEditScreen() {
   if (isRoleFailed || guardianQ.isError || !guardianQ.data) {
     const isError = isRoleFailed || guardianQ.isError;
     return (
-      <ParentScreen title={title}>
+      <ParentScreen title={title} width="narrow">
         <ParentNotice
           icon={isError ? AlertCircle : UserX}
           tone={isError ? "danger" : "muted"}
@@ -155,7 +155,7 @@ export function ParentProfileEditScreen() {
   }
 
   return (
-    <ParentScreen title={title}>
+    <ParentScreen title={title} width="narrow">
       <form noValidate onSubmit={handleSubmit} className="space-y-4">
         <section className={cn(softCardClasses, "space-y-4 p-4 sm:p-5")}>
           <div>

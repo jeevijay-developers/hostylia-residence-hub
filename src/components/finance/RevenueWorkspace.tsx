@@ -462,7 +462,10 @@ function AgingCard({
                         </span>
                       </span>
                     </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                    <div
+                      className="h-1.5 overflow-hidden rounded-full bg-muted dark:bg-border"
+                      aria-hidden="true"
+                    >
                       <div
                         className={cn("h-full rounded-full", b.bar)}
                         style={{ width: total > 0 ? `${(value / total) * 100}%` : "0%" }}

@@ -453,16 +453,20 @@ function currentMonthValue(): string {
 /**
  * Monthly attendance summary, one row per student. When the parent controls the month (the
  * Attendance page, which has its own month picker), this panel shows no picker of its own.
+ * `showKpis={false}` hides the four summary tiles for pages that already show their own KPIs.
  */
 export function AttendanceReportPanel({
   propertyId,
   showExport = true,
+  showKpis = true,
   totalStudentsTile = false,
   month: controlledMonth,
   onMonthChange,
 }: {
   propertyId: string;
   showExport?: boolean;
+  /** Show the four summary tiles above the table (off where the page has its own KPI row). */
+  showKpis?: boolean;
   /** Swap the first KPI tile from "Students marked" to "Total Students". */
   totalStudentsTile?: boolean;
   /** "YYYY-MM" — when given, the month is controlled by the parent page. */
@@ -501,36 +505,38 @@ export function AttendanceReportPanel({
 
   return (
     <div className="min-w-0 space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
-        <FinanceKpiTile
-          {...kpi}
-          icon={Users}
-          label={totalStudentsTile ? "Total students" : "Students marked"}
-          value={n(totalStudentsTile ? summary.totalStudents : summary.studentsMarked)}
-          caption={totalStudentsTile ? "In this month's report" : "With at least one marked day"}
-        />
-        <FinanceKpiTile
-          {...kpi}
-          icon={UserCheck}
-          label="Present (days)"
-          value={n(summary.present)}
-          caption="Across all students"
-        />
-        <FinanceKpiTile
-          {...kpi}
-          icon={UserX}
-          label="Absent (days)"
-          value={n(summary.absent)}
-          caption="Across all students"
-        />
-        <FinanceKpiTile
-          {...kpi}
-          icon={TrendingUp}
-          label="Average attendance"
-          value={summary.avgPct === null ? "—" : `${summary.avgPct}%`}
-          caption="Of students with marked days"
-        />
-      </div>
+      {showKpis ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+          <FinanceKpiTile
+            {...kpi}
+            icon={Users}
+            label={totalStudentsTile ? "Total students" : "Students marked"}
+            value={n(totalStudentsTile ? summary.totalStudents : summary.studentsMarked)}
+            caption={totalStudentsTile ? "In this month's report" : "With at least one marked day"}
+          />
+          <FinanceKpiTile
+            {...kpi}
+            icon={UserCheck}
+            label="Present (days)"
+            value={n(summary.present)}
+            caption="Across all students"
+          />
+          <FinanceKpiTile
+            {...kpi}
+            icon={UserX}
+            label="Absent (days)"
+            value={n(summary.absent)}
+            caption="Across all students"
+          />
+          <FinanceKpiTile
+            {...kpi}
+            icon={TrendingUp}
+            label="Average attendance"
+            value={summary.avgPct === null ? "—" : `${summary.avgPct}%`}
+            caption="Of students with marked days"
+          />
+        </div>
+      ) : null}
 
       <ReportCard
         icon={CalendarCheck}

@@ -7,8 +7,9 @@ import { CalendarCheck, CheckCircle2, Clock, Loader2, XCircle } from "lucide-rea
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useMyLeaveRequests } from "@/lib/leave";
+import { useMyLeaveRequests, type LeaveDateWindow } from "@/lib/leave";
 import { requestLeave } from "@/lib/leave.functions";
 import { cn, getErrorMessage, toneClasses, type SemanticTone } from "@/lib/utils";
 import { leaveRequestSchema, type LeaveStatus } from "@/schemas/leave";
@@ -32,11 +33,23 @@ function formatRange(start: string, end: string): string {
  * Student-side leave: request form + request history with status and any
  * rejection reason. Only APPROVED requests affect attendance (derived
  * server-side); pending / rejected ones never do.
+ *
+ * `period` narrows the history to requests overlapping that date window (the
+ * Attendance page passes its selected month); `label` names it in the heading.
  */
-export function LeaveRequestsPanel({ studentId }: { studentId: string }) {
+export function LeaveRequestsPanel({
+  studentId,
+  period,
+}: {
+  studentId: string;
+  period?: LeaveDateWindow & { label: string };
+}) {
   const qc = useQueryClient();
   const submit = useServerFn(requestLeave);
-  const historyQ = useMyLeaveRequests(studentId);
+  const historyQ = useMyLeaveRequests(
+    studentId,
+    period ? { from: period.from, to: period.to } : undefined,
+  );
   const today = todayIst();
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
@@ -157,11 +170,44 @@ export function LeaveRequestsPanel({ studentId }: { studentId: string }) {
       </Button>
 
       <div className="space-y-2 border-t border-border pt-4">
-        <h3 className="text-sm font-semibold text-foreground">Your requests</h3>
+        <h3 className="text-sm font-semibold text-foreground">
+          Your requests
+          {period ? (
+            <span className="font-normal text-muted-foreground"> · {period.label}</span>
+          ) : null}
+        </h3>
         {historyQ.isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <ul className="space-y-2" aria-busy="true" aria-label="Loading leave requests">
+            {[0, 1].map((i) => (
+              <li key={i} className="space-y-2 rounded-xl border border-border p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Skeleton className="h-4 w-36" />
+                  <Skeleton className="h-5 w-20 rounded-full" />
+                </div>
+                <Skeleton className="h-3 w-3/4" />
+              </li>
+            ))}
+          </ul>
+        ) : historyQ.isError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
+          >
+            <XCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+            Couldn&apos;t load your leave requests.
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto min-h-10 px-1"
+              onClick={() => void historyQ.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
         ) : rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No leave requests yet.</p>
+          <p className="text-sm text-muted-foreground">
+            {period ? `No leave requests for ${period.label}.` : "No leave requests yet."}
+          </p>
         ) : (
           <ul className="space-y-2">
             {rows.map((r) => {

@@ -8,6 +8,7 @@ import {
   Utensils,
 } from "lucide-react";
 
+import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
 import { QuickActionGrid, QuickActionTile } from "@/components/student/ui";
 import { Button } from "@/components/ui/button";
 import { useKycComplete } from "@/lib/kyc";
@@ -98,75 +99,93 @@ export function StudentMessScreen({
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-5">
+    // Desktop (`lg`): hero, actions, timings and the weekly highlight in the
+    // side column; today's menu and meal feedback in the main column. Phones
+    // keep hero, actions, today's menu, timings/highlight, feedback via `order-*`.
+    <div className={cn("mx-auto w-full max-w-6xl", parentSplitClasses, "gap-4 sm:gap-5")}>
       {/* The top bar shows the visible title and back button; keep an h1 for
           the document outline. */}
       <h1 className="sr-only">Mess</h1>
 
-      <MessHero schedule={schedule} isLoading={menusLoading} isError={menusError} />
+      <div className={parentColumnClasses.side}>
+        <div className="order-1 lg:order-none">
+          <MessHero schedule={schedule} isLoading={menusLoading} isError={menusError} />
+        </div>
 
-      <QuickActionGrid label="Mess actions">
-        <QuickActionTile
-          icon={Utensils}
-          label="Today's Menu"
-          isActive
-          onClick={() => scrollTo(todayRef.current)}
-        />
-        <QuickActionTile
-          icon={CalendarDays}
-          label="Weekly Menu"
-          onClick={() => setIsWeekOpen(true)}
-        />
-        <QuickActionTile
-          icon={History}
-          label="Meal History"
-          onClick={() => setIsHistoryOpen(true)}
-        />
-        <QuickActionTile
-          icon={MessageSquareWarning}
-          label="Food Feedback"
-          onClick={() => scrollTo(feedbackRef.current)}
-        />
-      </QuickActionGrid>
+        <QuickActionGrid label="Mess actions" className="order-2 lg:order-none">
+          <QuickActionTile
+            icon={Utensils}
+            label="Today's Menu"
+            isActive
+            onClick={() => scrollTo(todayRef.current)}
+          />
+          <QuickActionTile
+            icon={CalendarDays}
+            label="Weekly Menu"
+            onClick={() => setIsWeekOpen(true)}
+          />
+          <QuickActionTile
+            icon={History}
+            label="Meal History"
+            onClick={() => setIsHistoryOpen(true)}
+          />
+          <QuickActionTile
+            icon={MessageSquareWarning}
+            label="Food Feedback"
+            onClick={() => scrollTo(feedbackRef.current)}
+          />
+        </QuickActionGrid>
 
-      <TodaysMenuCard
-        ref={todayRef}
-        schedule={schedule}
-        isLoading={menusLoading}
-        isError={menusError}
-        onRetry={retryMenus}
-        ratings={ratings}
-      />
-
-      {/* Two columns only from md: at sm the highlight's text column (beside the
-          thali artwork) gets too narrow. */}
-      <div className={cn("grid gap-4 sm:gap-5", highlight && "md:grid-cols-2")}>
-        <MealTimingsCard
-          schedule={schedule}
-          isLoading={menusLoading}
-          isError={menusError}
-          onRetry={retryMenus}
-        />
-        {highlight ? <WeeklyHighlightCard menu={highlight} /> : null}
+        {/* Two columns only from md: at sm the highlight's text column (beside the
+          thali artwork) gets too narrow. Back to one column in the lg side column. */}
+        <div
+          className={cn(
+            "order-4 grid gap-4 sm:gap-5 lg:order-none",
+            highlight && "md:grid-cols-2 lg:grid-cols-1",
+          )}
+        >
+          <MealTimingsCard
+            schedule={schedule}
+            isLoading={menusLoading}
+            isError={menusError}
+            onRetry={retryMenus}
+          />
+          {highlight ? <WeeklyHighlightCard menu={highlight} /> : null}
+        </div>
       </div>
 
-      <MealFeedbackCard
-        ref={feedbackRef}
-        student={student}
-        schedule={schedule}
-        nowMinutes={nowMinutes}
-        ratings={ratings}
-        isLoading={menusLoading || feedbackQ.isLoading}
-        isError={menusError || feedbackQ.isError}
-        onRetry={() => {
-          if (menusQ.isError) void menusQ.refetch();
-          if (feedbackQ.isError) void feedbackQ.refetch();
-        }}
-        canWrite={canWrite}
-        canViewComplaints={canViewComplaints}
-        kycComplete={kyc.complete}
-        isKycLoading={kyc.isLoading}
-      />
+      <div className={parentColumnClasses.main}>
+        <div className="order-3 lg:order-none">
+          <TodaysMenuCard
+            ref={todayRef}
+            schedule={schedule}
+            isLoading={menusLoading}
+            isError={menusError}
+            onRetry={retryMenus}
+            ratings={ratings}
+          />
+        </div>
+
+        <div className="order-5 lg:order-none">
+          <MealFeedbackCard
+            ref={feedbackRef}
+            student={student}
+            schedule={schedule}
+            nowMinutes={nowMinutes}
+            ratings={ratings}
+            isLoading={menusLoading || feedbackQ.isLoading}
+            isError={menusError || feedbackQ.isError}
+            onRetry={() => {
+              if (menusQ.isError) void menusQ.refetch();
+              if (feedbackQ.isError) void feedbackQ.refetch();
+            }}
+            canWrite={canWrite}
+            canViewComplaints={canViewComplaints}
+            kycComplete={kyc.complete}
+            isKycLoading={kyc.isLoading}
+          />
+        </div>
+      </div>
 
       <MenuSheet
         open={isWeekOpen}

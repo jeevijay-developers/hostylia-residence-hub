@@ -8,3 +8,4 @@ export * from "./QuickActionGrid";
 export * from "./SegmentedTabs";
 export * from "./HeroBanner";
 export * from "./illustrations";
+export * from "./StudentPageSkeleton";

@@ -157,7 +157,8 @@ const SCOPE_OPTIONS: FilterChoice<ScopeChoice>[] = [
 
 const clip = (s: string, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-type FormState = { mode: "new" } | { mode: "edit"; complaint: PropertyComplaint } | null;
+/** Only "New complaint": a raised complaint is never edited (CMP1). */
+type FormState = { mode: "new" } | null;
 
 export interface ComplaintsWorkspaceProps {
   tenantId: string;
@@ -256,8 +257,11 @@ export function ComplaintsWorkspace({
   );
   const categoriesQ = useComplaintCategories(propertyId);
   const blocksQ = usePropertyBlocks(propertyId);
-  // The warden list (and its names) comes from an Admin-only server function.
-  const wardensQ = usePropertyWardens(tenantId, propertyId, permissions.canAssign);
+  // Staff names for labels and the Assign list (fn_property_staff_directory; every staff role of the
+  // property may read it). Before that RPC is deployed only an Admin gets names (listStaff).
+  const wardensQ = usePropertyWardens(tenantId, propertyId, {
+    canListStaff: permissions.canAssign,
+  });
   const stats = statsQ.data;
   const wardenNames = wardensQ.data?.names;
 
@@ -317,8 +321,8 @@ export function ComplaintsWorkspace({
 
   const actions: BoardActions = {
     onOpen: (c) => setDetails(c),
-    onEdit: (c) => {
-      if (permissions.canEdit) setForm({ mode: "edit", complaint: c });
+    onAssign: (c) => {
+      if (permissions.canAssign) setStatusChange({ complaint: c, target: "ASSIGNED" });
     },
     onStatus: (c, target) => setStatusChange({ complaint: c, target }),
     assigneeName: nameOf,
@@ -862,11 +866,10 @@ export function ComplaintsWorkspace({
         </div>
       </div>
 
-      {form && (form.mode === "new" ? permissions.canCreate : permissions.canEdit) ? (
+      {form && permissions.canCreate ? (
         <ComplaintFormDialog
-          key={form.mode === "edit" ? form.complaint.id : "new"}
+          key="new"
           property={{ id: propertyId, tenant_id: tenantId }}
-          complaint={form.mode === "edit" ? form.complaint : null}
           wardens={wardensQ.data}
           onClose={() => setForm(null)}
           onSaved={refresh}
@@ -880,8 +883,8 @@ export function ComplaintsWorkspace({
           area={area}
           permissions={permissions}
           onClose={closeDetails}
-          onEdit={() => {
-            setForm({ mode: "edit", complaint: details });
+          onAssign={() => {
+            setStatusChange({ complaint: details, target: "ASSIGNED" });
             closeDetails();
           }}
           onStatus={(target) => {

@@ -19,18 +19,13 @@ const showcaseImage = marketingAssets.devices;
  * /reset-password, /access-pending, /post-login and /403, in the marketing-site
  * style: form card on the left, emerald brand panel on the right (lg+).
  * `auth-brand` re-points the primary/ring tokens at the brand emerald for the
- * forms inside. Supports light and dark mode. There is deliberately no language
- * switcher here: auth screens stay minimal, and the saved locale cookie still applies.
+ * forms inside. Supports light and dark mode. The app is English only (D-EN).
  */
 export function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
-  const { t, i18n } = useTranslation();
-  const langAttr = i18n.language?.startsWith("hi") ? "hi" : "en";
+  const { t } = useTranslation();
   useAutoTheme();
   return (
-    <div
-      className="landing-type auth-brand grid min-h-screen overflow-x-hidden bg-background text-foreground lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]"
-      lang={langAttr}
-    >
+    <div className="landing-type auth-brand grid min-h-screen overflow-x-hidden bg-background text-foreground lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
       <div className="flex min-h-screen flex-col bg-linear-to-b from-mint/60 via-background to-background lg:bg-none">
         <main className="flex flex-1 items-start justify-center px-4 pb-12 pt-8 sm:items-center sm:px-8">
           <div className="w-full max-w-md">
