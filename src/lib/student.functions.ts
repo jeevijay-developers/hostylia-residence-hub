@@ -22,6 +22,11 @@ import {
 import { sendStaffInviteNotification } from "@/lib/admin-staff.functions";
 import { dispatchNotification } from "@/lib/dispatch-notification";
 import {
+  ACCOUNT_AMBIGUOUS_MESSAGE,
+  ACCOUNT_NOT_VERIFIED_MESSAGE,
+  matchVerifiedAccount,
+} from "@/lib/verified-account-match";
+import {
   publicAdmissionSchema,
   manualStudentRowSchema,
   allocationCreateSchema,
@@ -32,6 +37,7 @@ import {
   type AdmitStudentInput,
 } from "@/schemas/student";
 import type { AdmitResult, StudentAuditRow } from "@/lib/student-admit.server";
+import { allocateStudentBedViaRpc } from "@/lib/allocation-rpc";
 
 // Matches uidx_allocations_active_student — the statuses that count as a
 // student's current (not yet closed/cancelled) stay.
@@ -688,19 +694,17 @@ const confirmAdmissionSchema = z.object({
   student_id: z.string().uuid(),
 });
 
-/** Digits only, so "+91 98765-43210", "919876543210" and "9876543210" all
- * reduce to a comparable form regardless of who typed which format. */
-function phoneDigits(phone: string): string {
-  return phone.replace(/\D/g, "");
-}
-
 /**
  * Links an APPLICANT's admission record to the account they signed up with
- * (matched by the phone/email already on file), and grants them the STUDENT
+ * (matched by the phone/email already on file, against the account's
+ * Auth-verified phone/email only), and grants them the STUDENT
  * role for this tenant. Until this runs, the student is stuck on
  * /access-pending no matter what "approving" they see on the admin side —
  * profile_id/tenant_membership/role_assignment are what RoleRedirect and the
  * self-access RLS policies actually key off of.
+ *
+ * Mobile counterpart: the `post-login-link` Edge Function, action
+ * "confirm_admission". Keep the matching and grant rules in step.
  */
 export const confirmStudentAdmission = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -738,48 +742,19 @@ export const confirmStudentAdmission = createServerFn({ method: "POST" })
       if (!wardenOk) throw new Error("Only a Hostel Admin or Warden can confirm admissions");
     }
 
-    // Match the account they already signed up with — same lookup pattern as
-    // staff invites: email first, then phone. `profiles` RLS only allows
-    // reading your own row, so looking up someone else's by contact info
-    // needs the service-role client, not the request-scoped `supabase`.
+    // Match the account they already signed up with, on Auth-VERIFIED
+    // identifiers only (QA SEC-1): public.profiles.email / phone are
+    // self-editable without verification, so matching on them let anyone who
+    // signed up first squat the student's contact details and be linked.
+    // fn_match_verified_account reads auth.users (email_confirmed_at /
+    // phone_confirmed_at) and refuses an ambiguous match; it is service_role
+    // only, hence the admin client. The post-login-link Edge Function
+    // (confirm_admission) uses the same function — keep them in step.
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    let matchedId: string | null = null;
-    if (student.email) {
-      const { data: p } = await supabaseAdmin
-        .from("profiles")
-        .select("id")
-        .eq("email", student.email)
-        .limit(1);
-      if (p && p.length) matchedId = p[0].id;
-    }
-    if (!matchedId && student.phone) {
-      const { data: p } = await supabaseAdmin
-        .from("profiles")
-        .select("id")
-        .eq("phone", student.phone)
-        .limit(1);
-      if (p && p.length) matchedId = p[0].id;
-    }
-    // Fall back to a country-code-agnostic match: the admission phone may
-    // have been entered without "+91" while the signed-up account's phone
-    // (captured verbatim from the OTP flow) has it, or vice versa.
-    if (!matchedId && student.phone) {
-      const suffix = phoneDigits(student.phone).slice(-10);
-      if (suffix.length === 10) {
-        const { data: candidates } = await supabaseAdmin
-          .from("profiles")
-          .select("id, phone")
-          .like("phone", `%${suffix}`)
-          .limit(5);
-        const match = candidates?.find((c) => phoneDigits(c.phone ?? "").endsWith(suffix));
-        if (match) matchedId = match.id;
-      }
-    }
-    if (!matchedId) {
-      throw new Error(
-        "No account found with this student's phone/email yet — ask them to sign up first, then confirm again.",
-      );
-    }
+    const match = await matchVerifiedAccount(supabaseAdmin, student.email, student.phone);
+    if (match.status === "none") throw new Error(ACCOUNT_NOT_VERIFIED_MESSAGE);
+    if (match.status === "ambiguous") throw new Error(ACCOUNT_AMBIGUOUS_MESSAGE);
+    const matchedId = match.profile_id;
 
     const { data: already } = await supabase
       .from("students")
@@ -789,6 +764,27 @@ export const confirmStudentAdmission = createServerFn({ method: "POST" })
       .limit(1);
     if (already && already.length) {
       throw new Error("That account is already linked to another student record");
+    }
+
+    // A SUSPENDED / REVOKED membership in this tenant is a staff decision: confirming an admission
+    // must not quietly undo it (same rule as fn_post_login_link 'membership_blocked' and S4
+    // fn_activate_my_invites, and the post-login-link Edge Function). Checked before linking.
+    const { data: membership, error: memErr } = await supabaseAdmin
+      .from("tenant_memberships")
+      .select("status, revoked_at, joined_at")
+      .eq("tenant_id", student.tenant_id)
+      .eq("user_id", matchedId)
+      .maybeSingle();
+    if (memErr) throw new Error(memErr.message);
+    if (
+      membership &&
+      (membership.status === "SUSPENDED" ||
+        membership.status === "REVOKED" ||
+        membership.revoked_at !== null)
+    ) {
+      throw new Error(
+        "That account's access to this hostel is suspended. Restore it on the web first.",
+      );
     }
 
     const { error: linkErr } = await supabase
@@ -803,16 +799,31 @@ export const confirmStudentAdmission = createServerFn({ method: "POST" })
     // they were just authorized above — use the service-role client for
     // just these two writes now that the caller (Admin or in-scope Warden)
     // has already been validated.
-    const { error: mErr } = await supabaseAdmin.from("tenant_memberships").upsert(
-      {
+    // Insert ACTIVE, or promote an INVITED row; an ACTIVE row is left alone and a row that turned
+    // SUSPENDED / REVOKED since the check above is never overwritten.
+    const joinedAt = new Date().toISOString();
+    let promoteInvited = membership?.status === "INVITED";
+    if (!membership) {
+      const { error: insErr } = await supabaseAdmin.from("tenant_memberships").insert({
         tenant_id: student.tenant_id,
         user_id: matchedId,
         status: "ACTIVE",
-        joined_at: new Date().toISOString(),
-      },
-      { onConflict: "tenant_id,user_id" },
-    );
-    if (mErr) throw new Error(mErr.message);
+        joined_at: joinedAt,
+      });
+      if (insErr && insErr.code !== "23505") throw new Error(insErr.message);
+      // 23505: a row appeared concurrently; promote it only if it is a pending invite.
+      promoteInvited = insErr !== null;
+    }
+    if (promoteInvited) {
+      const { error: upErr } = await supabaseAdmin
+        .from("tenant_memberships")
+        .update({ status: "ACTIVE", joined_at: membership?.joined_at ?? joinedAt })
+        .eq("tenant_id", student.tenant_id)
+        .eq("user_id", matchedId)
+        .eq("status", "INVITED")
+        .is("revoked_at", null);
+      if (upErr) throw new Error(upErr.message);
+    }
 
     const { error: rErr } = await supabaseAdmin.from("role_assignments").insert({
       tenant_id: student.tenant_id,
@@ -842,22 +853,15 @@ export const confirmStudentAdmission = createServerFn({ method: "POST" })
       const guardianPhoneRaw = typeof meta?.guardian_phone === "string" ? meta.guardian_phone : "";
       if (guardianName.trim() && guardianPhoneRaw.trim()) {
         const guardianPhone = normalizeIndianPhone(guardianPhoneRaw);
-        const { data: existingG } = await supabase
-          .from("guardians")
-          .select("id")
-          .eq("tenant_id", student.tenant_id)
-          .eq("phone", guardianPhone)
-          .maybeSingle();
-        let guardianId = existingG?.id;
-        if (!guardianId) {
-          const { data: gIns, error: gErr } = await supabase
-            .from("guardians")
-            .insert({ tenant_id: student.tenant_id, full_name: guardianName, phone: guardianPhone })
-            .select("id")
-            .single();
-          if (gErr) throw new Error(gErr.message);
-          guardianId = gIns.id;
-        }
+        // Tenant-wide "same phone = same guardian" re-use runs in SQL: a warden only reads the
+        // guardians of their own properties (20261208092600, fn_staff_upsert_guardian).
+        const { upsertGuardianForStudent } = await import("@/lib/student-admit.server");
+        const guardianId = await upsertGuardianForStudent(supabase, {
+          studentId: student.id,
+          fullName: guardianName.trim(),
+          phone: guardianPhone,
+          email: null,
+        });
         await supabase.from("student_guardians").insert({
           tenant_id: student.tenant_id,
           student_id: student.id,
@@ -904,6 +908,19 @@ export const createAllocation = createServerFn({ method: "POST" })
   .validator((data) => allocationCreateSchema.parse(data))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
+
+    // BED1 (migration 20261209090200): one transaction for allocation + agreement + audit, row
+    // locks on student and bed, idempotent on client_request_id, and a MOVED_OUT student
+    // (re-allocation after a move-out) goes back to VERIFIED. null = not deployed yet: fall through
+    // to the previous two-request path below, which the live database still accepts.
+    const viaRpc = await allocateStudentBedViaRpc(supabase, data);
+    if (viaRpc) {
+      return {
+        allocation_id: viaRpc.allocation_id,
+        agreement_id: viaRpc.agreement_id,
+        replayed: viaRpc.replayed ?? false,
+      };
+    }
 
     const { data: bed, error: bErr } = await supabase
       .from("beds")
@@ -969,9 +986,16 @@ export const createAllocation = createServerFn({ method: "POST" })
     if (agErr) throw new Error(agErr.message);
 
     await supabase.from("allocations").update({ agreement_id: agree.id }).eq("id", alloc.id);
-    return { allocation_id: alloc.id, agreement_id: agree.id };
+    return { allocation_id: alloc.id, agreement_id: agree.id, replayed: false };
   });
 
+/**
+ * Student click-consent signing. Mobile counterpart: the `accept-agreement`
+ * Edge Function (supabase/functions/accept-agreement), a port of this handler
+ * and generateFirstInvoiceForAllocation (it additionally checks ownership up
+ * front, is idempotent for an already-signed agreement, and dates the first
+ * invoice in the property timezone). Keep the invoice rules in step.
+ */
 export const acceptAgreementClickwrap = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data) => clickConsentSchema.parse(data))

@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 
 import gateBanner from "@/assets/illustrations/gate-pass-banner.webp";
+import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
 import { HeroBanner, softCardClasses } from "@/components/student/ui";
 import {
   AlertDialog,
@@ -106,11 +107,15 @@ export function StudentGatePassDetailsScreen({
 
   if (!pass) {
     return (
-      <div className={PAGE_CLASSES} aria-busy="true">
+      <div className={cn("mx-auto w-full max-w-6xl", parentSplitClasses)} aria-busy="true">
         {header}
-        <Skeleton className="h-24 w-full rounded-3xl" />
-        <Skeleton className="h-64 w-full rounded-2xl" />
-        <Skeleton className="h-56 w-full rounded-2xl" />
+        <div className={parentColumnClasses.main}>
+          <Skeleton className="h-24 w-full rounded-3xl" />
+          <Skeleton className="h-64 w-full rounded-2xl" />
+        </div>
+        <div className={parentColumnClasses.side}>
+          <Skeleton className="h-56 w-full rounded-2xl" />
+        </div>
       </div>
     );
   }
@@ -118,48 +123,55 @@ export function StudentGatePassDetailsScreen({
   const meta = gatePassStatusMeta(pass.status);
 
   return (
-    <div className={PAGE_CLASSES}>
+    // Desktop (`lg`): status banner + details in the main column; timeline, QR
+    // and cancel in the side column. Phones keep the same top-to-bottom order
+    // (main column first, then side), so no `order-*` is needed.
+    <div className={cn("mx-auto w-full max-w-6xl", parentSplitClasses)}>
       {header}
 
-      <HeroBanner
-        variant="soft"
-        tone={meta.tone}
-        icon={meta.pillIcon}
-        title={meta.heroTitle}
-        description={
-          // break-words: a rejection reason can hold a long unbroken token, and the
-          // text column is narrow on phones once the icon and artwork take their share.
-          <span className="break-words">{gatePassStatusDescription(pass, canWrite)}</span>
-        }
-        artwork={{
-          src: gateBanner,
-          width: 960,
-          height: 404,
-          // Narrower than the list banner because the status icon also needs room:
-          // 2/5 on phones (the kit's leading-icon width), a third from sm.
-          // The 16:9 box crops the asset's left margin and outer bushes so the
-          // booth, barrier and gate stay legible at this size. Hidden below 360px,
-          // where it would squeeze the text column under ~110px. Known deviation
-          // from the mockup: on phones the status copy wraps to 3-5 lines, so the
-          // art fills ~40-50% of the card height, not all of it. Inactive states
-          // (draft/expired/cancelled, muted tone) show the scene desaturated.
-          className: cn(
-            "hidden aspect-video w-2/5 object-cover min-[360px]:block sm:w-1/3",
-            meta.tone === "muted" && "grayscale",
-          ),
-        }}
-      />
+      <div className={parentColumnClasses.main}>
+        <HeroBanner
+          variant="soft"
+          tone={meta.tone}
+          icon={meta.pillIcon}
+          title={meta.heroTitle}
+          description={
+            // break-words: a rejection reason can hold a long unbroken token, and the
+            // text column is narrow on phones once the icon and artwork take their share.
+            <span className="break-words">{gatePassStatusDescription(pass, canWrite)}</span>
+          }
+          artwork={{
+            src: gateBanner,
+            width: 960,
+            height: 404,
+            // Narrower than the list banner because the status icon also needs room:
+            // 2/5 on phones (the kit's leading-icon width), a third from sm.
+            // The 16:9 box crops the asset's left margin and outer bushes so the
+            // booth, barrier and gate stay legible at this size. Hidden below 360px,
+            // where it would squeeze the text column under ~110px. Known deviation
+            // from the mockup: on phones the status copy wraps to 3-5 lines, so the
+            // art fills ~40-50% of the card height, not all of it. Inactive states
+            // (draft/expired/cancelled, muted tone) show the scene desaturated.
+            className: cn(
+              "hidden aspect-video w-2/5 object-cover min-[360px]:block sm:w-1/3",
+              meta.tone === "muted" && "grayscale",
+            ),
+          }}
+        />
 
-      <GatePassDetailsCard pass={pass} />
+        <GatePassDetailsCard pass={pass} />
+      </div>
 
-      <GatePassTimeline
-        pass={pass}
-        approvals={approvalsQ.isSuccess ? approvalsQ.data : undefined}
-      />
+      <div className={parentColumnClasses.side}>
+        <GatePassTimeline
+          pass={pass}
+          approvals={approvalsQ.isSuccess ? approvalsQ.data : undefined}
+        />
 
-      {canWrite && isScannable(pass.status) ? <GatePassQrCard pass={pass} /> : null}
+        {canWrite && isScannable(pass.status) ? <GatePassQrCard pass={pass} /> : null}
 
-      {canWrite && isCancellable(pass.status) ? <CancelGatePassButton pass={pass} /> : null}
+        {canWrite && isCancellable(pass.status) ? <CancelGatePassButton pass={pass} /> : null}
+      </div>
     </div>
   );
 }

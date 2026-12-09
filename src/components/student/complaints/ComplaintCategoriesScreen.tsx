@@ -45,7 +45,9 @@ export function ComplaintCategoriesScreen({ student, access }: ComplaintCategori
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-5">
+    // Desktop: the full page width (max-w-6xl like the other dashboards) with
+    // three / four category columns instead of a narrow two-column strip.
+    <div className="mx-auto w-full max-w-6xl space-y-5">
       {/* The top bar shows the visible title and back button; keep an h1 for
           the document outline. */}
       <h1 className="sr-only">Complaint Categories</h1>
@@ -74,7 +76,7 @@ export function ComplaintCategoriesScreen({ student, access }: ComplaintCategori
 
         {categoriesQ.isLoading ? (
           <ul
-            className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2"
+            className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-3 lg:gap-4 xl:grid-cols-4"
             aria-busy="true"
             aria-label="Loading categories"
           >
@@ -109,7 +111,7 @@ export function ComplaintCategoriesScreen({ student, access }: ComplaintCategori
             <p>Your hostel hasn&apos;t set up complaint categories. Please check back later.</p>
           </div>
         ) : (
-          <ul className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-3 lg:gap-4 xl:grid-cols-4">
             {categories.map((c) => (
               <CategoryCard key={c.id} category={c} isInteractive={canRaise} />
             ))}

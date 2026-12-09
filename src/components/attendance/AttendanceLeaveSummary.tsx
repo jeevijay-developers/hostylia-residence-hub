@@ -1,51 +1,34 @@
 import { Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
 import { CalendarPlus, ChartNoAxesColumn, RotateCw } from "lucide-react";
 
+import { currentMonthIst } from "@/components/parent/attendance/attendance-format";
+import { useAttendanceMonthSummary } from "@/components/parent/attendance/queries";
 import { CalendarIllustration, SectionTitle, softCardClasses } from "@/components/student/ui";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
-
-interface MonthlySummary {
-  attendance_pct: number | null;
-  marked_days: number;
-}
-
-function currentMonthStart(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
-}
 
 /**
  * Student Home: this month's attendance % plus shortcuts into the existing
  * /student/attendance page (report + Request Leave form). The % comes from
- * v_attendance_monthly_summary — the same view and query key as
- * MonthlyAttendanceReport — so Late counts as Present and approved leave is
- * excluded; nothing is recalculated here.
+ * v_attendance_monthly_summary through `useAttendanceMonthSummary` — the same
+ * hook (and cache entry) as the student/parent Attendance screens — so Late
+ * counts as Present and approved leave is excluded.
+ *
+ * The view groups by property *and block*, so a month in which some rows were
+ * marked with a block and some without (or the student changed block) has more
+ * than one row. The previous `.maybeSingle()` read failed with PGRST116
+ * ("multiple rows") in that case, which this card showed as "Attendance is
+ * unavailable right now." on every load; the hook sums the rows instead.
  */
 export function AttendanceLeaveSummary({ studentId }: { studentId: string }) {
-  const monthStart = currentMonthStart();
-  const q = useQuery({
-    queryKey: ["attendance-monthly-summary", studentId, monthStart],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("v_attendance_monthly_summary" as never)
-        .select("*")
-        .eq("student_id", studentId)
-        .eq("month", monthStart)
-        .maybeSingle();
-      if (error) throw error;
-      return data as unknown as MonthlySummary | null;
-    },
-  });
+  const q = useAttendanceMonthSummary(studentId, currentMonthIst());
 
-  const pct = q.data?.attendance_pct ?? null;
+  const pct = q.data?.attendancePct ?? null;
   let hint = "Late counts as present · approved leave is not counted.";
   if (q.isError) {
     hint = "Attendance is unavailable right now.";
-  } else if (!q.isLoading && !q.data) {
+  } else if (!q.isLoading && (!q.data || q.data.markedDays === 0)) {
     hint = "No attendance recorded yet this month.";
   } else if (!q.isLoading && pct === null) {
     hint = "No present or absent days recorded yet this month.";

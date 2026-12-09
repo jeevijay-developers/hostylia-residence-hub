@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { supabase } from "@/integrations/supabase/client";
+import { fillStudentEmbeds, nameEmbed } from "@/lib/student-finance-directory";
 import { IST_TIME_ZONE } from "@/lib/ist";
 
 /**
@@ -336,9 +337,11 @@ export function usePropertyDuesList(propertyId: string, page: number) {
         .order("id", { ascending: true })
         .range(from, from + DUES_PAGE - 1);
       if (error) throw new Error("We couldn't load outstanding dues. Please try again.");
+      // A finance-only Accountant reads no students rows (S3 / B25): names from the labels RPC.
+      const withNames = await fillStudentEmbeds(supabase, data ?? [], (r) => r.students, nameEmbed);
       return {
         total: count ?? 0,
-        rows: (data ?? []).map((r) => ({
+        rows: withNames.map((r) => ({
           invoiceId: r.id,
           invoiceNumber: r.invoice_number,
           studentId: r.student_id,
@@ -466,8 +469,13 @@ export function usePropertyTransactions(
       if (payments?.error || refunds?.error) {
         throw new Error("We couldn't load recent transactions. Please try again.");
       }
+      // A finance-only Accountant reads no students rows (S3 / B25): names from the labels RPC.
+      const [paymentRows, refundRows] = await Promise.all([
+        fillStudentEmbeds(supabase, payments?.data ?? [], (r) => r.students, nameEmbed),
+        fillStudentEmbeds(supabase, refunds?.data ?? [], (r) => r.students, nameEmbed),
+      ]);
       const items: FinanceTransaction[] = [];
-      for (const p of payments?.data ?? []) {
+      for (const p of paymentRows) {
         items.push({
           key: `pay-${p.id}`,
           kind: "PAYMENT",
@@ -481,7 +489,7 @@ export function usePropertyTransactions(
           status: p.status,
         });
       }
-      for (const r of refunds?.data ?? []) {
+      for (const r of refundRows) {
         items.push({
           key: `ref-${r.id}`,
           kind: "REFUND",

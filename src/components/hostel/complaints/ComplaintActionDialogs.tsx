@@ -8,7 +8,11 @@ import {
   ComplaintStatusPill,
 } from "@/components/hostel/complaints/ComplaintBadges";
 import type { WardenData } from "@/components/hostel/complaints/ComplaintFormDialog";
-import { statusLabel, type StatusTarget } from "@/components/hostel/complaints/complaint-display";
+import {
+  assignActionLabel,
+  statusLabel,
+  type StatusTarget,
+} from "@/components/hostel/complaints/complaint-display";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -60,9 +64,11 @@ import { cn, getErrorMessage } from "@/lib/utils";
 import { reopenOverrideReasonError, resolutionSummaryError } from "@/schemas/complaint";
 
 /**
- * One status change: Assign (pick a warden), Start working, Resolve (summary), Reopen override.
- * In the Warden and Accountant areas Start working / Resolve go through setStaffComplaintStatus (the
- * caller's own RLS scope); the Admin writes stay on saveAdminComplaint.
+ * One complaint action: Assign / Reassign warden (target ASSIGNED: pick a warden; an Open or
+ * Reopened complaint moves to Assigned, an Assigned / In progress one keeps its status), Start
+ * working, Resolve (summary), Reopen override. In the Warden and Accountant areas Start working /
+ * Resolve go through setStaffComplaintStatus (the caller's own RLS scope); the Admin writes stay on
+ * saveAdminComplaint. Nothing here edits the complaint's content (CMP1).
  */
 export function ComplaintStatusDialog({
   complaint,
@@ -98,7 +104,9 @@ export function ComplaintStatusDialog({
         ? reopenOverrideReasonError(text)
         : target === "ASSIGNED" && !warden
           ? "Choose a warden."
-          : null;
+          : target === "ASSIGNED" && warden === complaint.assigned_to
+            ? "Choose a different warden."
+            : null;
 
   const run = async () => {
     setBusy(true);
@@ -117,17 +125,23 @@ export function ComplaintStatusDialog({
         toast.success(target === "RESOLVED" ? "Marked resolved" : "Work started");
       } else {
         await saveFn({
-          data: {
-            mode: "update",
-            complaint_id: complaint.id,
-            status: target,
-            ...(target === "ASSIGNED" ? { assigned_to: warden } : {}),
-            ...(target === "RESOLVED" ? { resolution_summary: text } : {}),
-          },
+          data:
+            target === "ASSIGNED"
+              ? // No status: the server moves an Open / Reopened complaint to Assigned and keeps
+                // an Assigned / In progress one where it is (reassignment).
+                { mode: "update", complaint_id: complaint.id, assigned_to: warden }
+              : {
+                  mode: "update",
+                  complaint_id: complaint.id,
+                  status: target,
+                  ...(target === "RESOLVED" ? { resolution_summary: text } : {}),
+                },
         });
         toast.success(
           target === "ASSIGNED"
-            ? "Complaint assigned"
+            ? complaint.assigned_to
+              ? "Warden reassigned"
+              : "Complaint assigned"
             : target === "RESOLVED"
               ? "Marked resolved"
               : "Work started",
@@ -152,7 +166,7 @@ export function ComplaintStatusDialog({
 
   const title =
     target === "ASSIGNED"
-      ? "Assign complaint"
+      ? assignActionLabel(complaint)
       : target === "IN_PROGRESS"
         ? "Start working on this complaint?"
         : target === "RESOLVED"
@@ -235,7 +249,9 @@ export function ComplaintStatusDialog({
             <Button onClick={submit} disabled={busy || (touched && !!error)}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {target === "ASSIGNED"
-                ? "Assign"
+                ? complaint.assigned_to
+                  ? "Reassign"
+                  : "Assign"
                 : target === "IN_PROGRESS"
                   ? "Start working"
                   : target === "RESOLVED"

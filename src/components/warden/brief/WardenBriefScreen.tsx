@@ -20,7 +20,7 @@ import { IconTile, SectionTitle, softCardClasses } from "@/components/student/ui
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WardenErrorState, WardenScreen } from "@/components/warden/ui";
-import { useComplaints } from "@/lib/complaint";
+import { usePendingComplaints } from "@/lib/complaint";
 import { useAttendance, useGatePasses, useStudentsInProperty, useVisitors } from "@/lib/ops";
 import { useMyStaffProperty } from "@/lib/staff-scope";
 import { useResolvedRole } from "@/lib/user-role";
@@ -36,14 +36,6 @@ import { MessMenuLinkCard } from "./MessMenuLinkCard";
 import { PendingComplaintsPanel } from "./PendingComplaintsPanel";
 import { PendingGatePassesPanel } from "./PendingGatePassesPanel";
 import { useIsDesktopBrief } from "./useIsDesktopBrief";
-
-const PENDING_COMPLAINT_STATUSES = [
-  "OPEN",
-  "ASSIGNED",
-  "IN_PROGRESS",
-  "WAITING_FOR_STUDENT",
-  "REOPENED",
-];
 
 // Matches warden.gate's own "pending" definition (APPROVAL_FILTER_STATUSES.PENDING):
 // a request awaiting parent sign-off is still a pending gate pass a warden can act on.
@@ -74,7 +66,8 @@ export function WardenBriefScreen() {
   const studentsQ = useStudentsInProperty(propertyId, { page: 0, pageSize: 1 });
   const studentTotal = studentsQ.data?.total ?? 0;
   const attendanceQ = useAttendance(propertyId, today);
-  const complaintsQ = useComplaints({ propertyId });
+  // Pending (OPEN_COMPLAINT_STATUSES) only, filtered, SLA-sorted and counted in the database.
+  const complaintsQ = usePendingComplaints(propertyId);
   const gatePassesQ = useGatePasses(propertyId, PENDING_GATE_PASS_STATUSES);
   const visitorsQ = useVisitors(propertyId);
   const activity = useRecentActivity(propertyId);
@@ -99,13 +92,8 @@ export function WardenBriefScreen() {
     return counts;
   }, [attendanceQ.data, studentTotal]);
 
-  const pendingComplaints = useMemo(
-    () =>
-      (complaintsQ.data ?? [])
-        .filter((c) => PENDING_COMPLAINT_STATUSES.includes(c.status))
-        .sort((a, b) => new Date(a.sla_due_at).getTime() - new Date(b.sla_due_at).getTime()),
-    [complaintsQ.data],
-  );
+  const pendingComplaints = useMemo(() => complaintsQ.data?.rows ?? [], [complaintsQ.data]);
+  const pendingComplaintTotal = complaintsQ.data?.total ?? 0;
 
   const visitorsToday = useMemo(
     () =>
@@ -167,7 +155,7 @@ export function WardenBriefScreen() {
       icon: MessageSquareWarning,
       tone: "warning",
       label: "Pending Complaints",
-      value: pendingComplaints.length,
+      value: pendingComplaintTotal,
       caption: "To resolve",
       captionIcon: Clock,
       link: { to: "/warden/complaints", search: { status: "PENDING" } },
@@ -226,6 +214,7 @@ export function WardenBriefScreen() {
     <PendingComplaintsPanel
       variant={variant}
       complaints={pendingComplaints}
+      total={pendingComplaintTotal}
       isLoading={scopeLoading || complaintsQ.isLoading}
       isError={complaintsQ.isError}
       isRetrying={complaintsQ.isFetching}

@@ -10,7 +10,7 @@ import {
   Flame,
   LayoutList,
   MoreHorizontal,
-  Pencil,
+  UserPlus,
   UserRound,
   X,
 } from "lucide-react";
@@ -28,6 +28,7 @@ import {
   categoryIcon,
   STATUS_META,
   TARGET_LABEL,
+  assignActionLabel,
   useStatusTargets,
   type StatusTarget,
 } from "@/components/hostel/complaints/complaint-display";
@@ -61,7 +62,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { complaintLocation, type ComplaintsPermissions } from "@/lib/complaints-access";
+import {
+  canAssignComplaintWarden,
+  complaintLocation,
+  type ComplaintsPermissions,
+} from "@/lib/complaints-access";
 import {
   COMPLAINT_PAGE,
   SORT_PRESETS,
@@ -82,7 +87,8 @@ import { cn } from "@/lib/utils";
 
 export interface BoardActions {
   onOpen: (c: PropertyComplaint) => void;
-  onEdit: (c: PropertyComplaint) => void;
+  /** Assign / reassign the warden (complaints are never edited — CMP1). */
+  onAssign: (c: PropertyComplaint) => void;
   onStatus: (c: PropertyComplaint, target: StatusTarget) => void;
   /** Display name of the assigned staff member ("You" for the caller), or null when unknown. */
   assigneeName: (userId: string | null) => string | null;
@@ -96,7 +102,7 @@ function studentLine(c: PropertyComplaint, permissions: ComplaintsPermissions) {
   return room ? `${who} · ${room}` : who;
 }
 
-/** The status menu (View / Edit / status moves) shared by table rows and Kanban cards. */
+/** The actions menu (View / Assign warden / status moves) shared by table rows and Kanban cards. */
 function ComplaintActionsMenu({
   c,
   actions,
@@ -109,6 +115,7 @@ function ComplaintActionsMenu({
   triggerClassName?: string;
 }) {
   const targets = useStatusTargets(c, permissions);
+  const canAssign = canAssignComplaintWarden(permissions, c);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -126,9 +133,9 @@ function ComplaintActionsMenu({
         <DropdownMenuItem onSelect={() => actions.onOpen(c)}>
           <Eye className="h-4 w-4" /> View details
         </DropdownMenuItem>
-        {permissions.canEdit ? (
-          <DropdownMenuItem onSelect={() => actions.onEdit(c)}>
-            <Pencil className="h-4 w-4" /> Edit complaint
+        {canAssign ? (
+          <DropdownMenuItem onSelect={() => actions.onAssign(c)}>
+            <UserPlus className="h-4 w-4" /> {assignActionLabel(c)}
           </DropdownMenuItem>
         ) : null}
         {targets.length ? (
@@ -150,7 +157,7 @@ function ComplaintActionsMenu({
 }
 
 /**
- * One complaint as a table row. The columns are the fields of the New / Edit complaint form
+ * One complaint as a table row. The columns are the fields of the New complaint form
  * (student + room / bed, title + description, category, priority, status, assigned warden,
  * raised at, SLA due) plus the complaint number.
  */
@@ -260,16 +267,16 @@ function ComplaintTableRow({
           >
             <Eye className="h-4 w-4" />
           </Button>
-          {permissions.canEdit ? (
+          {canAssignComplaintWarden(permissions, c) ? (
             <Button
               variant="outline"
               size="icon"
               className="h-8 w-8 rounded-lg lg:@max-[76rem]:hidden"
-              onClick={() => actions.onEdit(c)}
-              aria-label={`Edit ${c.complaint_number}`}
-              title="Edit complaint"
+              onClick={() => actions.onAssign(c)}
+              aria-label={`${assignActionLabel(c)} for ${c.complaint_number}`}
+              title={assignActionLabel(c)}
             >
-              <Pencil className="h-4 w-4" />
+              <UserPlus className="h-4 w-4" />
             </Button>
           ) : null}
           <ComplaintActionsMenu c={c} actions={actions} permissions={permissions} />
@@ -567,7 +574,7 @@ function ComplaintsTable({
           496px (<56rem), 712px (56-76rem) or 960px (76rem+); Title takes the rest. Category
           sits under the number, Assigned to under the status; under 56rem Priority moves
           under the status too and Raised drops (the Sort select in the header sorts by
-          both); under 76rem Student moves under the title and View / Edit into the menu.
+          both); under 76rem Student moves under the title and View / Assign warden into the menu.
           Below lg the table is unchanged. */}
       <div
         className={cn(

@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 
 import { AccountantErrorState, AccountantScreen } from "@/components/accountant/ui";
+import { NotificationPreferencesCard } from "@/components/notifications/NotificationPreferencesCard";
+import { AppearanceSettingsCard } from "@/components/settings/AppearanceSettingsCard";
 import { SignOutCard } from "@/components/student/profile/security/SignOutCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -64,6 +66,8 @@ export function AccountantProfileScreen() {
         <ProfileGroup label="Account & security">
           <AccountantAccountCard model={model} />
           <AccountantPasswordCard model={model} />
+          <NotificationPreferencesCard />
+          <AppearanceSettingsCard />
           <SignOutCard />
         </ProfileGroup>
       </div>

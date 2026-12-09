@@ -22,6 +22,7 @@ import {
 } from "@/components/dashboard/admin/DashboardStatCard";
 import { OccupancyTowerCard } from "@/components/dashboard/admin/OccupancyTowerCard";
 import { PlanExpiryBanner } from "@/components/dashboard/admin/PlanExpiryBanner";
+import { GuardianLinkReviewCard } from "@/components/dashboard/admin/GuardianLinkReviewCard";
 import { RecentActivityCard } from "@/components/dashboard/admin/RecentActivityCard";
 import { KycApprovalQueueCard } from "@/components/students/KycApprovalQueue";
 import { supabase } from "@/integrations/supabase/client";
@@ -90,7 +91,7 @@ function AdminDashboardPage() {
   const collectionsMtd = useCollectionsSummary(propertyId, "this-month");
   const collectionsChart = useCollectionsSummary(propertyId, collectionsRange);
   const attendance = useAttendanceToday(propertyId, property?.timezone);
-  const pendingKyc = usePendingKycCount();
+  const pendingKyc = usePendingKycCount(propertyId);
   const moveOutNotices = useMoveOutNoticeCount(tenantId, propertyId);
   const planExpiry = usePlanExpiry(tenantId);
   const { items: recentActivity, isLoading: activityLoading } = useAdminRecentActivity(
@@ -141,6 +142,9 @@ function AdminDashboardPage() {
   return (
     <div className="w-full space-y-5 sm:space-y-6">
       {planExpiry.data ? <PlanExpiryBanner expiry={planExpiry.data} /> : null}
+
+      {/* Parent sign-in reviews (D-TAKEOVER): renders nothing when there are none. */}
+      <GuardianLinkReviewCard tenantId={tenantId} />
 
       <AdminDashboardHeader
         propertyName={property?.name}
@@ -269,7 +273,7 @@ function AdminDashboardPage() {
           </div>
 
           <section id={KYC_SECTION_ID} className="scroll-mt-24">
-            <KycApprovalQueueCard />
+            <KycApprovalQueueCard propertyId={propertyId} />
           </section>
         </>
       )}

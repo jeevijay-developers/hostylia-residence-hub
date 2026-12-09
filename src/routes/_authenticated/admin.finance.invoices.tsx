@@ -39,6 +39,7 @@ function AdminInvoicesPage() {
         canVoid: isHostelAdmin,
         canExport: isHostelAdmin,
         canRecordPayment: isHostelAdmin,
+        canViewPayments: isHostelAdmin,
       }}
       overdueScope={search.scope === "overdue" ? { from: search.from, to: search.to } : null}
       onClearOverdueScope={() => navigate({ to: "/admin/finance/invoices", search: {} })}

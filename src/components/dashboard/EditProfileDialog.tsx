@@ -13,6 +13,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { AppearancePreferenceOptions } from "@/components/settings/AppearanceSettingsCard";
 import { supabase } from "@/integrations/supabase/client";
 import { profileUpdateSchema } from "@/schemas/profile";
 
@@ -110,6 +112,20 @@ export function EditProfileDialog({ open, onOpenChange }: EditProfileDialogProps
             <Label htmlFor="edit-email">Email</Label>
             <Input id="edit-email" value={profile?.email ?? ""} disabled />
           </div>
+
+          {/* Appearance is a device setting, not part of the profile: it applies
+              as soon as it is picked and is not affected by Save / Cancel. Same
+              preference as the topbar Appearance menu. */}
+          <Separator />
+          <section aria-labelledby="edit-appearance-title" className="space-y-2">
+            <div>
+              <h3 id="edit-appearance-title" className="text-sm font-medium text-foreground">
+                Appearance
+              </h3>
+              <p className="text-xs text-muted-foreground">Applies right away on this device.</p>
+            </div>
+            <AppearancePreferenceOptions labelledBy="edit-appearance-title" />
+          </section>
         </div>
 
         <DialogFooter>

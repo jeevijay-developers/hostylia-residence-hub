@@ -54,7 +54,15 @@ export function DesktopShell({
   return (
     <RoleGuard allow={allow}>
       <ImpersonationBanner />
-      <div className="flex h-dvh overflow-hidden bg-muted/30 lg:h-screen">
+      {/* `relative` (here and on <main>) makes the shell the containing block for
+          absolutely positioned descendants such as Tailwind's `sr-only` text.
+          Without it their containing block is the viewport, so an sr-only label
+          deep in a long list (gate-pass rows, tab counts...) is laid out at its
+          in-flow position far below the fold and stretches the document:
+          wheel-scrolling over the sidebar (whose nav doesn't overflow) then
+          chains to <html> and scrolls the whole shell away, leaving a blank
+          band underneath. */}
+      <div className="relative flex h-dvh overflow-hidden bg-muted/30 lg:h-screen">
         <Sidebar
           items={navItems}
           showPropertySwitcher={showPropertySwitcher}
@@ -79,7 +87,7 @@ export function DesktopShell({
           />
           <main
             className={cn(
-              "overscroll-contain",
+              "relative overscroll-contain",
               mobileHeaderScrollsWithContent
                 ? "lg:flex-1 lg:min-h-0 lg:overflow-y-auto"
                 : "flex-1 min-h-0 overflow-y-auto",

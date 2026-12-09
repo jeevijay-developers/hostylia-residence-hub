@@ -1,11 +1,10 @@
 import { useId, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Flag, Loader2, RotateCw, Send, X } from "lucide-react";
+import { AlertCircle, Info, Loader2, RotateCw, Send, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { categoryVisual } from "@/components/student/complaints/complaint-category";
-import { COMPLAINT_PRIORITIES } from "@/components/student/complaints/complaint-priority";
 import { softCardClasses, toneTextClasses } from "@/components/student/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,20 +22,18 @@ import { useComplaintCategories } from "@/lib/complaint";
 import type { ParentChild } from "@/lib/parent";
 import { cn } from "@/lib/utils";
 import { complaintFormSchema } from "@/schemas/complaint";
-import { parentComplaintPriority } from "./complaint-labels";
 
 const TITLE_MAX = 160;
 const DESCRIPTION_MAX = 4000;
-/** Select sentinel for "no explicit priority" (Radix items cannot use ""). */
-const DEFAULT_PRIORITY = "default";
 
 type FieldKey = "category_id" | "title" | "description";
 
 /**
  * Parent "raise a complaint for my child" form. The insert is unchanged from
  * the previous ParentComplaintForm: explicit child (tenant/property/student),
- * created_by = the parent's own user id, is_anonymous = false, priority
- * defaulting to MEDIUM, complaint_number / sla_due_at filled by triggers.
+ * created_by = the parent's own user id, is_anonymous = false; priority,
+ * complaint_number and sla_due_at are set by triggers (priority from the
+ * title + description, CMP1 — any client value is ignored).
  * RLS ("complaints parent insert") enforces the guardian link +
  * can_create_complaints — the caller only renders this when that flag is on.
  */
@@ -56,7 +53,6 @@ export function ParentRaiseComplaintCard({
     category: useId(),
     title: useId(),
     description: useId(),
-    priority: useId(),
   };
   const cats = useComplaintCategories(child.property_id);
   const qc = useQueryClient();
@@ -64,7 +60,6 @@ export function ParentRaiseComplaintCard({
   const [categoryId, setCategoryId] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [priority, setPriority] = useState<string>("");
   const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
 
   const submit = useMutation({
@@ -73,7 +68,6 @@ export function ParentRaiseComplaintCard({
         category_id: categoryId,
         title,
         description,
-        priority: priority || undefined,
         is_anonymous: false,
       });
       const { error } = await supabase.from("complaints").insert({
@@ -83,7 +77,6 @@ export function ParentRaiseComplaintCard({
         category_id: parsed.category_id,
         title: parsed.title,
         description: parsed.description,
-        priority: parsed.priority ?? "MEDIUM",
         is_anonymous: false,
         created_by: userId,
         complaint_number: "", // trigger fills
@@ -96,7 +89,6 @@ export function ParentRaiseComplaintCard({
       setCategoryId("");
       setTitle("");
       setDescription("");
-      setPriority("");
       setErrors({});
       qc.invalidateQueries({ queryKey: ["complaints"] });
       onDone?.();
@@ -113,7 +105,6 @@ export function ParentRaiseComplaintCard({
       category_id: categoryId,
       title,
       description,
-      priority: priority || undefined,
       is_anonymous: false,
     });
     if (!check.success) {
@@ -214,37 +205,13 @@ export function ParentRaiseComplaintCard({
           </div>
 
           <div className="min-w-0 space-y-1.5">
-            <Label htmlFor={ids.priority}>{t("parent.complaints.form.priority")}</Label>
-            <Select
-              value={priority || DEFAULT_PRIORITY}
-              onValueChange={(v) => setPriority(v === DEFAULT_PRIORITY ? "" : v)}
-            >
-              <SelectTrigger id={ids.priority} className="min-h-11">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={DEFAULT_PRIORITY} className="min-h-10">
-                  <span className="inline-flex items-center gap-2">
-                    <Flag className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    {t("parent.complaints.form.priorityDefault")}
-                  </span>
-                </SelectItem>
-                {COMPLAINT_PRIORITIES.map((p) => {
-                  const meta = parentComplaintPriority(t, p);
-                  return (
-                    <SelectItem key={p} value={p} className="min-h-10">
-                      <span className="inline-flex items-center gap-2">
-                        <meta.icon
-                          className={cn("h-4 w-4 shrink-0", toneTextClasses[meta.tone])}
-                          aria-hidden="true"
-                        />
-                        {meta.label}
-                      </span>
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
+            <p className="text-sm font-medium leading-none text-foreground">
+              {t("parent.complaints.form.priority")}
+            </p>
+            <p className="flex min-h-11 items-start gap-2 rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground">
+              <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{t("parent.complaints.form.priorityAuto")}</span>
+            </p>
           </div>
         </div>
 

@@ -76,7 +76,7 @@ function Tower({
       </defs>
 
       {/* ground + trees */}
-      <ellipse cx="74" cy={ground + 3} rx="64" ry="6" fill="var(--muted)" />
+      <ellipse cx="74" cy={ground + 3} rx="64" ry="6" className="fill-muted dark:fill-border" />
       {[
         [16, 10],
         [27, 7],
@@ -97,8 +97,18 @@ function Tower({
       ))}
 
       {/* empty building */}
-      <polygon points={front} fill="var(--muted)" stroke="var(--border)" strokeWidth={1} />
-      <polygon points={side} fill="var(--muted)" stroke="var(--border)" strokeWidth={1} />
+      <polygon
+        points={front}
+        className="fill-muted dark:fill-border"
+        stroke="var(--border)"
+        strokeWidth={1}
+      />
+      <polygon
+        points={side}
+        className="fill-muted dark:fill-border"
+        stroke="var(--border)"
+        strokeWidth={1}
+      />
       <polygon points={side} fill="var(--foreground)" opacity={0.08} />
 
       {/* occupancy fill */}

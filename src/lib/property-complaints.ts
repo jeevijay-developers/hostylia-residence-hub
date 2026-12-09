@@ -5,6 +5,11 @@ import { format } from "date-fns";
 
 import { supabase } from "@/integrations/supabase/client";
 import { listStaff } from "@/lib/admin-staff.functions";
+import {
+  fetchPropertyStaffDirectory,
+  StaffDirectoryUnavailableError,
+  staffDisplayName,
+} from "@/lib/staff-directory";
 import { OPEN_COMPLAINT_STATUSES, type ComplaintWithRelations } from "@/lib/complaint";
 import { BED_HOLDING } from "@/lib/rooms-beds";
 import type { ComplaintPriority } from "@/schemas/complaint";
@@ -777,16 +782,48 @@ export interface WardenOption {
 /**
  * This property's active wardens who may handle complaints (an explicitly revoked `complaints`
  * permission excludes them, matching can_manage_complaints()). Also the name lookup for the
- * activity feed and CSV export.
+ * activity feed, the board's "assigned to" labels and CSV export.
+ *
+ * Source: fn_property_staff_directory (B24), readable by the property's Hostel Admins, wardens and
+ * accountants, so a Warden's workspace shows real names too (the mobile app reads the same RPC).
+ * `assigneeIds` (assignees on screen) also resolves people who have since left. Before B24 is
+ * deployed (PGRST202) an Admin falls back to the Admin-only listStaff server function; anyone else
+ * gets no names (labels read "Assigned", as before).
  */
-export function usePropertyWardens(tenantId: string, propertyId: string, enabled = true) {
+export function usePropertyWardens(
+  tenantId: string,
+  propertyId: string,
+  options: { canListStaff: boolean; assigneeIds?: readonly string[] } = { canListStaff: true },
+) {
   const listStaffFn = useServerFn(listStaff);
+  const assigneeIds = [...new Set(options.assigneeIds ?? [])].sort();
   return useQuery({
-    queryKey: ["property-complaints", propertyId, "wardens", tenantId],
-    // listStaff is Hostel-Admin-only: a Warden's workspace never asks for it.
-    enabled,
+    queryKey: ["property-complaints", propertyId, "wardens", tenantId, assigneeIds.join(",")],
+    enabled: !!propertyId,
     staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
     queryFn: async () => {
+      try {
+        const directory = await fetchPropertyStaffDirectory(supabase, propertyId, assigneeIds);
+        const names = new Map<string, string>();
+        for (const s of directory) {
+          if (!names.has(s.user_id)) names.set(s.user_id, staffDisplayName(s));
+        }
+        const assignable: WardenOption[] = directory
+          .filter((s) => s.is_current && s.role === "WARDEN" && s.handles_complaints)
+          .map((s) => ({
+            user_id: s.user_id,
+            name: names.get(s.user_id) ?? staffDisplayName(s),
+            block_id: s.block_id,
+          }));
+        return { assignable, names };
+      } catch (e) {
+        if (!(e instanceof StaffDirectoryUnavailableError)) throw e;
+        if (!options.canListStaff) {
+          return { assignable: [] as WardenOption[], names: new Map<string, string>() };
+        }
+      }
+      // listStaff is Hostel-Admin-only: a Warden's workspace never asks for it.
       const rows: StaffRow[] = await listStaffFn({
         data: { tenant_id: tenantId, property_id: propertyId },
       });

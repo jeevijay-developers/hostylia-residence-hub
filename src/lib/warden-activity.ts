@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { useAttendance, useMessMenusForDate } from "@/lib/ops";
-import { useComplaints } from "@/lib/complaint";
+import { useComplaintActivitySince } from "@/lib/complaint";
 import { supabase } from "@/integrations/supabase/client";
 
 export interface ActivityItem {
@@ -20,7 +20,8 @@ export interface ActivityItem {
 export function useRecentActivity(propertyId: string | null) {
   const today = new Date().toISOString().slice(0, 10);
   const attendanceQ = useAttendance(propertyId, today);
-  const complaintsQ = useComplaints({ propertyId });
+  // Only complaints updated or resolved today (UTC day, the same day the rows are matched on below).
+  const complaintsQ = useComplaintActivitySince(propertyId, `${today}T00:00:00Z`);
   const menusQ = useMessMenusForDate(propertyId, today);
 
   const approvedTodayQ = useQuery({

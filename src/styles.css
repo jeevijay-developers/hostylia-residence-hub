@@ -376,16 +376,23 @@
   --primary-foreground: #04161a;
   --secondary: #0e6ba8; /* brand blue */
   --secondary-foreground: #ffffff;
-  --muted: #0f1730;
+  /* Dark-mode visibility audit (2026-12-09): muted/accent/border/input were
+     within ~1.05–1.3:1 of the indigo card (#111b3d), so muted wells, chips,
+     icon tiles, donut/progress tracks, hover rows, the unchecked Switch track
+     and field outlines all vanished inside cards. Re-stepped to sit at least
+     the same distance from the card as light mode's equivalents (muted ≈1.18:1,
+     accent ≈1.27:1, border ≈1.7:1, input ≈2.2:1 vs card) while keeping
+     muted-foreground ≥7:1 and foreground ≥11:1 on them. Light mode untouched. */
+  --muted: #1c2850; /* was #0f1730 */
   --muted-foreground: #b8c0cc; /* soft-grey */
   /* `accent` is shadcn's subtle hover surface (hover:bg-accent), not a
      vivid brand colour — keep it a raised navy so hovers stay quiet. */
-  --accent: #17223f;
+  --accent: #212e56; /* was #17223f */
   --accent-foreground: #e9eef7;
   --destructive: #f87171;
   --destructive-foreground: #070b18;
-  --border: #263247; /* dark-border — same as marketing */
-  --input: #263247;
+  --border: #36445f; /* was #263247 (marketing keeps it via --dark-border) */
+  --input: #43536f; /* was #263247 */
   --ring: #5eead4; /* light teal focus ring, distinct from the teal primary */
 
   --brand-green: #3fcf98;
@@ -411,10 +418,21 @@
   --info-foreground: #070b18;
   --neutral-accent: #a78bfa;
   --neutral-accent-foreground: #070b18;
-  /* Same three series, re-stepped and validated against the dark card (#111b3d). */
-  --chart-cat-1: #2a6fbf;
-  --chart-cat-2: #a184ee;
+  /* Same three series, re-stepped and validated against the dark card (#111b3d).
+     They double as text on their own 10–15% tints (complaint/notice/staff/
+     student/finance pills: `bg-chart-cat-N/15 text-chart-cat-N`), so each must
+     clear 4.5:1 there too: cat-1 was 2.8:1 (#2a6fbf), cat-2 4.48:1 (#a184ee). */
+  --chart-cat-1: #5b9be0;
+  --chart-cat-2: #ab90f2;
   --chart-cat-3: #c38d2f;
+
+  /* Bed-status palette had no dark values, so the light fills (3.35:1 on the
+     card) were used as text (`text-bed-*` on 10–15% `bg-bed-*` tints). Mirrors the
+     dark status tokens they map to (occupied→success, maintenance→warning,
+     blocked→destructive); vacant's neutral grey already clears 4.5:1. */
+  --bed-occupied: #34d399;
+  --bed-maintenance: #fbbf24;
+  --bed-blocked: #f87171;
 
   /* Re-pin the original theme-formula shadow explicitly. `:root`'s light
      block (above) now overrides `--shadow-card-ambient` with a fixed light

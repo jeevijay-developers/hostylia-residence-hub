@@ -31,8 +31,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
+import { fillStudentEmbeds, nameAndAdmissionEmbed } from "@/lib/student-finance-directory";
 import { formatInr } from "@/lib/finance";
+import { readAllPages } from "@/lib/paged-read";
 import { recordManualPayment } from "@/lib/finance.functions";
+import { useIntentKey } from "@/lib/idempotency";
 import { PAYABLE_INVOICE_STATUSES } from "@/lib/invoice-display";
 import { fullDate } from "@/lib/property-finance";
 import { cn, getErrorMessage } from "@/lib/utils";
@@ -91,21 +94,29 @@ function paiseToRupeesText(paise: number) {
  * server call (record_manual_payment) as the Students tab's Record payment —
  * just with an invoice picker across all residents. A receipt is generated
  * automatically.
+ *
+ * `canDownloadReceipt` = the caller can read payments (payments_view). A Warden with Cash collection
+ * cannot (payments_view is never a Warden key), so the success toast offers no "Download receipt"
+ * (it would always fail to load the payment) and says the receipt is sent automatically instead.
  */
 export function RecordPropertyPaymentDialog({
   open,
   onOpenChange,
   propertyId,
   initialInvoiceId,
+  canDownloadReceipt = true,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   propertyId: string;
   /** Opens with this invoice chosen and its balance filled in (e.g. from an invoice row). */
   initialInvoiceId?: string | null;
+  /** Offer "Download receipt" after recording (needs payments_view to read the payment back). */
+  canDownloadReceipt?: boolean;
 }) {
   const qc = useQueryClient();
   const recordFn = useServerFn(recordManualPayment);
+  const intent = useIntentKey();
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -114,29 +125,37 @@ export function RecordPropertyPaymentDialog({
 
   useEffect(() => {
     if (!open) {
+      intent.reset();
       setForm(EMPTY_FORM);
       setIsSubmitted(false);
       setPickerOpen(false);
       setIsSeeded(false);
     }
-  }, [open]);
+  }, [open, intent]);
 
   const invoicesQ = useQuery({
     queryKey: ["open-invoices", propertyId],
     enabled: open,
     queryFn: async (): Promise<OpenInvoice[]> => {
-      const { data, error } = await supabase
-        .from("invoices")
-        .select(
-          "id, invoice_number, status, balance_paise, total_paise, due_date, students(full_name, admission_number), fee_plans(name)",
-        )
-        .eq("property_id", propertyId)
-        .in("status", PAYABLE_INVOICE_STATUSES)
-        .gt("balance_paise", 0)
-        .is("deleted_at", null)
-        .order("due_date");
+      // Every page: a single read stopped at PostgREST's 1000-row limit, so unpaid invoices past it
+      // could not be picked (or preselected from an invoice row).
+      const { data, error } = await readAllPages((from, to) =>
+        supabase
+          .from("invoices")
+          .select(
+            "id, invoice_number, status, balance_paise, total_paise, due_date, student_id, students(full_name, admission_number), fee_plans(name)",
+          )
+          .eq("property_id", propertyId)
+          .in("status", PAYABLE_INVOICE_STATUSES)
+          .gt("balance_paise", 0)
+          .is("deleted_at", null)
+          .order("due_date")
+          .order("id")
+          .range(from, to),
+      );
       if (error) throw new Error("We couldn't load unpaid invoices. Please try again.");
-      return data ?? [];
+      // A finance-only Accountant reads no students rows (S3 / B25): names from the labels RPC.
+      return fillStudentEmbeds(supabase, data, (r) => r.students, nameAndAdmissionEmbed);
     },
   });
   const invoices = useMemo(() => invoicesQ.data ?? [], [invoicesQ.data]);
@@ -201,35 +220,42 @@ export function RecordPropertyPaymentDialog({
           "That invoice is no longer unpaid — choose it again from the refreshed list",
         );
       }
+      const body = {
+        invoice_id: selected.id,
+        mode: payment.mode,
+        amount_paise: payment.amount_paise,
+        offline_reference: payment.reference ?? "",
+        cheque_date: payment.cheque_date ?? "",
+        notes: form.notes.trim(),
+      };
       return recordFn({
-        data: {
-          invoice_id: selected.id,
-          mode: payment.mode,
-          amount_paise: payment.amount_paise,
-          offline_reference: payment.reference ?? "",
-          cheque_date: payment.cheque_date ?? "",
-          notes: form.notes.trim(),
-        },
+        data: { ...body, idempotency_key: intent.keyFor(JSON.stringify(body)) },
       });
     },
     onSuccess: async (out) => {
+      intent.reset();
       const paidInFull =
         !!selected && rupeesTextToPaise(form.amountRupees) >= selected.balance_paise;
+      const summary = `${selected?.students?.full_name ?? "Resident"} — invoice ${
+        paidInFull ? "is now Paid" : "is now Partially paid"
+      }.`;
       toast.success(`Payment recorded: ${out.payment_number}`, {
-        description: `${selected?.students?.full_name ?? "Resident"} — invoice ${
-          paidInFull ? "is now Paid" : "is now Partially paid"
-        }.`,
-        action: {
-          label: "Download receipt",
-          onClick: () => {
-            // jsPDF loads on this click, not with the dialog.
-            import("@/lib/finance-pdf")
-              .then((m) => m.downloadReceiptPdf(out.payment_id))
-              .catch((e: unknown) =>
-                toast.error(getErrorMessage(e, "Could not download the receipt")),
-              );
-          },
-        },
+        description: canDownloadReceipt
+          ? summary
+          : `${summary} A receipt is sent to the student and guardians automatically.`,
+        action: canDownloadReceipt
+          ? {
+              label: "Download receipt",
+              onClick: () => {
+                // jsPDF loads on this click, not with the dialog.
+                import("@/lib/finance-pdf")
+                  .then((m) => m.downloadReceiptPdf(out.payment_id))
+                  .catch((e: unknown) =>
+                    toast.error(getErrorMessage(e, "Could not download the receipt")),
+                  );
+              },
+            }
+          : undefined,
         duration: 10_000,
       });
       await Promise.all(

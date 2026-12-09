@@ -147,7 +147,7 @@ export function AgreementViewer({ studentId, readOnly = false, onAccepted }: Pro
         {AGREEMENT_TEXT}
       </pre>
       {signed ? (
-        <div className="flex items-center gap-2 rounded-md bg-bed-occupied/10 p-3 text-sm text-bed-occupied">
+        <div className="flex items-center gap-2 rounded-md bg-bed-occupied/10 p-3 text-sm text-bed-occupied dark:text-success">
           <ShieldCheck className="h-5 w-5" />
           Signed on {new Date(agreementQ.data.signed_at ?? "").toLocaleString()} via click-wrap.
         </div>

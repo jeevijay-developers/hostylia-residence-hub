@@ -778,7 +778,7 @@ function roomState(room: Room, beds: Bed[]): { label: string; className: string;
 const BED_CHIP: Record<BedStatus, { label: string; className: string; Icon: LucideIcon }> = {
   OCCUPIED: {
     label: "Occupied",
-    className: "border-bed-occupied/30 bg-bed-occupied/10 text-bed-occupied",
+    className: "border-bed-occupied/30 bg-bed-occupied/10 text-bed-occupied dark:text-success",
     Icon: BedDouble,
   },
   VACANT: {
@@ -788,12 +788,13 @@ const BED_CHIP: Record<BedStatus, { label: string; className: string; Icon: Luci
   },
   MAINTENANCE: {
     label: "Maintenance",
-    className: "border-bed-maintenance/30 bg-bed-maintenance/10 text-bed-maintenance",
+    className:
+      "border-bed-maintenance/30 bg-bed-maintenance/10 text-bed-maintenance dark:text-warning",
     Icon: Wrench,
   },
   BLOCKED: {
     label: "Blocked",
-    className: "border-bed-blocked/30 bg-bed-blocked/10 text-bed-blocked",
+    className: "border-bed-blocked/30 bg-bed-blocked/10 text-bed-blocked dark:text-destructive",
     Icon: Ban,
   },
 };

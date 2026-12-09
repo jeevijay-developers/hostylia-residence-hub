@@ -71,8 +71,11 @@ export function BriefStatTile({
     <div
       className={cn(
         softCardClasses,
-        "relative flex h-full flex-col overflow-hidden p-4 transition-shadow",
-        isLinked && "hover:shadow-md has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring",
+        "relative flex h-full flex-col overflow-hidden p-4 transition-[box-shadow,border-color]",
+        // The hover shadow is invisible on the dark navy ground, so dark mode also
+        // lifts the border (light mode is unchanged: shadow only).
+        isLinked &&
+          "hover:shadow-md dark:hover:border-primary/40 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring",
       )}
       aria-busy={isLoading || undefined}
     >

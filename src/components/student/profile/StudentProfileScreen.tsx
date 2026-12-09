@@ -16,7 +16,15 @@ import { SecurityTab } from "./tabs/SecurityTab";
 import { useStudentProfile, type StudentProfileModel } from "./use-student-profile";
 
 const SCREEN_TITLE = "Profile";
-const WRAPPER = "mx-auto w-full max-w-3xl space-y-5";
+/** The same max-w-6xl frame as the other dashboards; tab panels flow into two columns from `lg`. */
+const WRAPPER = "mx-auto w-full max-w-6xl space-y-5";
+/**
+ * Section cards: one column on phones; a two-column masonry flow from `lg`
+ * (CSS columns, so cards of different heights pack without row gaps and the
+ * reading order is still top-to-bottom, then the next column).
+ */
+const PANEL_CLASSES =
+  "space-y-3 lg:columns-2 lg:gap-4 lg:space-y-0 lg:[&>*]:mb-4 lg:[&>*]:break-inside-avoid";
 
 /**
  * Student Profile (mockups 31/32): header card, a 4-tab control (tab kept in
@@ -118,7 +126,10 @@ function ProfileTabPanel({ value, children }: { value: ProfileTab; children: Rea
   return (
     <TabsPrimitive.Content
       value={value}
-      className="space-y-3 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className={cn(
+        PANEL_CLASSES,
+        "rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      )}
     >
       {children}
     </TabsPrimitive.Content>
@@ -161,9 +172,11 @@ function ProfileSkeleton() {
         </div>
       </div>
       <Skeleton className="h-16 w-full rounded-2xl" />
-      {Array.from({ length: 3 }).map((_, i) => (
-        <Skeleton key={i} className="h-20 w-full rounded-2xl" />
-      ))}
+      <div className={PANEL_CLASSES}>
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className={cn("w-full rounded-2xl", i % 2 ? "h-40" : "h-56")} />
+        ))}
+      </div>
     </div>
   );
 }

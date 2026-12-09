@@ -2,8 +2,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { hasBackendCapability } from "@/lib/backend-capabilities";
 import { dispatchNotification } from "@/lib/dispatch-notification";
 import { formatGateTime } from "@/lib/gate-time";
+import { gatePassManualScanSchema } from "@/schemas/gate-pass";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database, Tables } from "@/integrations/supabase/types";
 
 // --- token helpers (Web Crypto, Worker-safe) ---
 async function sha256Hex(input: string): Promise<string> {
@@ -73,6 +77,20 @@ const reissueQrSchema = z.object({
   qr_token_hash: z.string().length(64),
 });
 
+/** fn_issue_gate_pass_codes result (GPM1). */
+const issuedCodesSchema = z.object({
+  pass_number: z.string().nullable(),
+  manual_code: z.string().regex(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/),
+});
+
+/** fn_issue_gate_pass_codes hints -> messages (same wording as the legacy path below). */
+const ISSUE_HINT_MESSAGE: Record<string, string> = {
+  NOT_AUTHENTICATED: "Sign in again to continue",
+  GATE_PASS_NOT_FOUND: "Gate pass not found",
+  GATE_FORBIDDEN: "You can't update this gate pass",
+  GATE_QR_HASH_INVALID: "Couldn't prepare the QR. Please try again.",
+};
+
 /**
  * Re-issues a gate pass's QR (rotates qr_token_hash). The token itself is
  * still generated client-side and only its hash reaches here — same as
@@ -83,15 +101,43 @@ const reissueQrSchema = z.object({
  * that created the pass. Scanning (scanGatePass) is untouched — it already
  * just compares a hash, so it doesn't care which device issued the token it's
  * currently checking.
+ *
+ * GPM1 (migration 20261209090300): the same call also issues the pass's manual code
+ * (fn_issue_gate_pass_codes sets qr_token_hash and manual_code_hash in one update and returns the
+ * plaintext code once), so the warden can verify the pass by pass number + code when the QR can't
+ * be scanned. Before GPM1 the legacy token-only update runs and `manual_code` is null; once GPM1
+ * is live, a token-only update from an older client clears the stored code (DB trigger).
  */
 export const reissueGatePassQrToken = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d: unknown) => reissueQrSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
+    if (await hasBackendCapability(supabase, "GPM1")) {
+      const rpc = supabase as unknown as UntypedRpc;
+      const { data: issued, error: rpcErr } = await rpc.rpc("fn_issue_gate_pass_codes", {
+        p_pass_id: data.pass_id,
+        p_qr_token_hash: data.qr_token_hash,
+      });
+      if (!rpcErr) {
+        const parsed = issuedCodesSchema.safeParse(issued);
+        if (!parsed.success) throw new Error("Couldn't prepare the QR. Please try again.");
+        return {
+          ok: true as const,
+          manual_code: parsed.data.manual_code as string | null,
+          pass_number: parsed.data.pass_number,
+        };
+      }
+      // RPC not in the schema cache yet (PGRST202 / 42883): fall back to the token-only update.
+      if (rpcErr.code !== "PGRST202" && rpcErr.code !== "42883") {
+        // GATE_PASS_NOT_SCANNABLE carries "Cannot issue a QR for a <status> pass", as below.
+        throw new Error(ISSUE_HINT_MESSAGE[rpcErr.hint ?? ""] ?? rpcErr.message);
+      }
+    }
+
     const { data: gp, error: gErr } = await supabase
       .from("gate_passes")
-      .select("id, status")
+      .select("id, status, pass_number")
       .eq("id", data.pass_id)
       .maybeSingle();
     if (gErr || !gp) throw new Error("Gate pass not found");
@@ -103,7 +149,7 @@ export const reissueGatePassQrToken = createServerFn({ method: "POST" })
       .update({ qr_token_hash: data.qr_token_hash })
       .eq("id", data.pass_id);
     if (error) throw new Error(error.message);
-    return { ok: true as const };
+    return { ok: true as const, manual_code: null as string | null, pass_number: gp.pass_number };
   });
 
 const createVisitorSchema = z.object({
@@ -158,11 +204,83 @@ const decisionSchema = z.object({
   reason: z.string().max(300).optional(),
 });
 
+/** PostgREST error from an RPC that follows the contract convention (HINT = machine code). */
+type RpcError = { message: string; code?: string; hint?: string | null };
+type UntypedRpc = {
+  rpc: (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => PromiseLike<{ data: unknown; error: RpcError | null }>;
+};
+
+/**
+ * Messages for the v2 gate RPC / gate-scan machine codes. Scan messages keep the wording web used
+ * before (CameraQrScanner.classifyScanError reads them), so the scanner screen behaves the same.
+ */
+const GATE_HINT_MESSAGE: Record<string, string> = {
+  NOT_AUTHENTICATED: "Sign in again to continue",
+  UNAUTHORIZED: "Sign in again to continue",
+  GATE_PASS_NOT_FOUND: "Pass not found",
+  GATE_FORBIDDEN: "You don't have permission to do this at this gate",
+  GATE_DECISION_INVALID: "Choose approve or reject",
+  GATE_REASON_REQUIRED: "Write a reason to reject the pass",
+  GATE_REASON_TOO_LONG: "Keep the reason under 300 characters",
+  GATE_PASS_NOT_PENDING: "This pass was already decided. Refresh the list.",
+  GATE_PASS_NO_QR: "Pass has no QR issued",
+  GATE_PASS_TOKEN_INVALID: "Invalid QR token",
+  GATE_PASS_QR_EXPIRED: "QR expired",
+  GATE_PASS_NOT_APPROVED: "Cannot check out from status: pass is not approved",
+  GATE_PASS_ALREADY_OUT: "Cannot check out from status ACTIVE: already checked out",
+  GATE_PASS_NOT_ACTIVE: "Pass not currently active",
+  // GPM1 manual code entry (scanGatePassByCode). GATE_MANUAL_RATE_LIMITED keeps the server's message.
+  GATE_PASS_CODE_INVALID: "Pass not found or code invalid",
+  NOT_AVAILABLE: "Manual code entry isn't available yet. Use the QR scanner.",
+};
+
+/** Reads `{ ok: false, code, error }` from a non-2xx Edge Function response. */
+async function readEdgeFunctionError(error: unknown): Promise<{ code: string; message: string }> {
+  const ctx = (error as { context?: Response } | null)?.context;
+  if (ctx && typeof ctx.json === "function") {
+    try {
+      const parsed = z
+        .object({ code: z.string().optional(), error: z.string().optional() })
+        .safeParse(await ctx.json());
+      if (parsed.success) {
+        return { code: parsed.data.code ?? "", message: parsed.data.error ?? "" };
+      }
+    } catch {
+      // Not JSON: fall through to the generic message.
+    }
+  }
+  return { code: "", message: "" };
+}
+
 export const decideGatePass = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d: unknown) => decisionSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
+
+    // B2 live: the same transaction the mobile app uses (fn_decide_gate_pass): row lock, approver
+    // type decided by the server (not the client-sent role), approval row + status in one commit,
+    // idempotent retry, and the student SMS sent once from the RPC. Web sends no SMS of its own here.
+    if (await hasBackendCapability(supabase, "B2")) {
+      const rpc = supabase as unknown as UntypedRpc;
+      const { data: row, error: rpcErr } = await rpc.rpc("fn_decide_gate_pass", {
+        p_pass_id: data.pass_id,
+        p_decision: data.decision,
+        p_reason: data.reason?.trim() || null,
+      });
+      if (rpcErr) {
+        throw new Error(
+          GATE_HINT_MESSAGE[rpcErr.hint ?? ""] ??
+            "Couldn't update the gate pass. Please try again.",
+        );
+      }
+      // fn_decide_gate_pass RETURNS public.gate_passes (the updated row), same shape as legacy.
+      return { pass: row as Tables<"gate_passes"> };
+    }
+
     const { data: gp, error } = await supabase
       .from("gate_passes")
       .select("*")
@@ -214,8 +332,8 @@ export const decideGatePass = createServerFn({ method: "POST" })
           .maybeSingle();
         const phone = student?.phone?.trim();
         if (phone) {
-          const returnBy = gp.expected_return_at
-            ? new Date(gp.expected_return_at).toLocaleString("en-IN", {
+          const returnBy = gp.expected_in_at
+            ? new Date(gp.expected_in_at).toLocaleString("en-IN", {
                 day: "numeric",
                 month: "short",
                 hour: "2-digit",
@@ -250,13 +368,16 @@ const scanSchema = z.object({
   token: z.string().min(8),
   direction: z.enum(["IN", "OUT"]),
   device_id: z.string().optional(),
+  // Optional per-scan key (B3 path); one is generated per request when absent.
+  idempotency_key: z.string().uuid().optional(),
 });
 
 /**
- * Active wardens who may be told about a late entry on this pass: WARDEN role assignments in the pass's tenant
- * that cover its property (property-wide or this property) and its block (all blocks or this block) - the same
- * scope rule as warden_can_write_scope. Read with the server client because a warden's own session cannot read
- * other wardens' assignments. Never throws: a lookup failure just means no warden is notified.
+ * LEGACY (until migration 20261208090300 / capability 'B1' is live): active wardens who may be told
+ * about a late entry on this pass: WARDEN role assignments in the pass's tenant that cover its property
+ * (property-wide or this property) and its block (all blocks or this block) - the same scope rule as
+ * warden_can_write_scope. Read with the server client because a warden's own session cannot read other
+ * wardens' assignments. Never throws: a lookup failure just means no warden is notified.
  */
 async function listPropertyWardenIds(gp: {
   tenant_id: string;
@@ -271,6 +392,7 @@ async function listPropertyWardenIds(gp: {
       .eq("tenant_id", gp.tenant_id)
       .eq("role", "WARDEN")
       .eq("is_active", true)
+      .is("revoked_at", null)
       .or(`property_id.is.null,property_id.eq.${gp.property_id}`);
     const { data } = gp.block_id
       ? await wardens.or(`block_id.is.null,block_id.eq.${gp.block_id}`)
@@ -282,11 +404,74 @@ async function listPropertyWardenIds(gp: {
   }
 }
 
+/**
+ * Guardian late-entry SMS for a scan recorded from this server (not through the gate-scan Edge
+ * Function, which sends its own): one per linked guardian (unlinked_at IS NULL,
+ * can_view_gate_events) with a phone. referenceId matches gate-scan, so send-notification dedupes
+ * retries. Never throws.
+ */
+async function sendGuardianLateEntrySms(
+  supabase: SupabaseClient<Database>,
+  args: {
+    tenantId: string;
+    propertyId: string;
+    studentId: string;
+    gateEventId: string;
+    variables: Record<string, unknown>;
+  },
+): Promise<void> {
+  try {
+    const { data: guardianRows } = await supabase
+      .from("student_guardians")
+      .select("can_view_gate_events, guardians(phone)")
+      .eq("student_id", args.studentId)
+      .is("unlinked_at", null);
+    for (const row of guardianRows ?? []) {
+      if (!row.can_view_gate_events) continue;
+      const phone = (row as { guardians?: { phone?: string | null } }).guardians?.phone?.trim();
+      if (!phone) continue;
+      await dispatchNotification(supabase, {
+        channel: "SMS",
+        templateKey: "late_entry",
+        recipient: { phone },
+        variables: args.variables,
+        eventType: "LATE_ENTRY",
+        tenantId: args.tenantId,
+        propertyId: args.propertyId,
+        referenceId: `${args.gateEventId}-late-sms-${phone.slice(-4)}`,
+      });
+    }
+  } catch (e) {
+    console.warn("[gate] late-entry SMS failed", e);
+  }
+}
+
 export const scanGatePass = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d: unknown) => scanSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
+
+    // B3 live: the gate-scan Edge Function the mobile app uses (fn_scan_gate_pass + the guardian
+    // late-entry SMS). The token is compared in the database, OUT on an already-out pass is refused,
+    // and in-app notifications come from the gate_events trigger, so this path sends nothing itself.
+    if (await hasBackendCapability(supabase, "B3")) {
+      const { error } = await supabase.functions.invoke("gate-scan", {
+        body: {
+          pass_id: data.pass_id,
+          token: data.token,
+          direction: data.direction,
+          idempotency_key: data.idempotency_key ?? crypto.randomUUID(),
+          ...(data.device_id ? { device_id: data.device_id.slice(0, 100) } : {}),
+        },
+      });
+      if (error) {
+        const { code, message } = await readEdgeFunctionError(error);
+        throw new Error(GATE_HINT_MESSAGE[code] ?? (message || "Scan failed. Please try again."));
+      }
+      return { ok: true };
+    }
+
     const { data: gp } = await supabase
       .from("gate_passes")
       .select("*")
@@ -335,33 +520,41 @@ export const scanGatePass = createServerFn({ method: "POST" })
       .update(passPatch as never)
       .eq("id", gp.id);
 
-    // Notify parent(s)
-    try {
-      const { data: guardians } = await supabase
-        .from("student_guardians")
-        .select("can_view_gate_events, guardians(profile_id)")
-        .eq("student_id", gp.student_id)
-        .is("unlinked_at", null);
-      for (const g of guardians ?? []) {
-        if (!g.can_view_gate_events) continue;
-        const uid = (g as { guardians?: { profile_id?: string } }).guardians?.profile_id;
-        if (!uid) continue;
-        await dispatchNotification(supabase, {
-          channel: "IN_APP",
-          templateKey: "gate_event",
-          recipient: { userId: uid },
-          variables: { direction: data.direction, pass_number: gp.pass_number },
-          eventType: "GATE_EVENT",
-          tenantId: gp.tenant_id,
-          propertyId: gp.property_id,
-          referenceId: `${gp.id}-${data.direction}-${bucket}`,
-        });
+    // In-app rows (guardians: GATE_EVENT; property wardens: LATE_ENTRY) come from the
+    // trg_gate_events_notify trigger (20261208090300_gate_kyc_notification_triggers.sql), whichever
+    // client recorded the scan. Until that migration is live (capability 'B1'), this function still
+    // writes them itself, so a web build that ships before the migrations never silences gate
+    // notifications. The guardian late-entry SMS is always sent from here (the mobile path sends it
+    // from the gate-scan Edge Function instead), so nobody is notified twice.
+    const gateTriggersLive = await hasBackendCapability(supabase, "B1");
+    if (!gateTriggersLive) {
+      try {
+        const { data: guardians } = await supabase
+          .from("student_guardians")
+          .select("can_view_gate_events, guardians(profile_id)")
+          .eq("student_id", gp.student_id)
+          .is("unlinked_at", null);
+        for (const g of guardians ?? []) {
+          if (!g.can_view_gate_events) continue;
+          const uid = (g as { guardians?: { profile_id?: string } }).guardians?.profile_id;
+          if (!uid) continue;
+          await dispatchNotification(supabase, {
+            channel: "IN_APP",
+            templateKey: "gate_event",
+            recipient: { userId: uid },
+            variables: { direction: data.direction, pass_number: gp.pass_number },
+            eventType: "GATE_EVENT",
+            tenantId: gp.tenant_id,
+            propertyId: gp.property_id,
+            referenceId: `${gp.id}-${data.direction}-${bucket}`,
+          });
+        }
+      } catch (e) {
+        console.warn("[scanGatePass] legacy guardian notify failed", e);
       }
-
-      // Late entry → notify the property's wardens. Eligible: this student IN event, which the curfew
-      // trigger marked late (whether or not the pass has an approving warden). Everything is keyed on the
-      // gate event id, so processing the same scan again never notifies twice.
-      if (data.direction === "IN") {
+    }
+    if (data.direction === "IN") {
+      try {
         const { data: lateEvent } = await supabase
           .from("gate_events")
           .select("id, is_late")
@@ -371,7 +564,7 @@ export const scanGatePass = createServerFn({ method: "POST" })
         if (lateEvent?.is_late) {
           const { data: student } = await supabase
             .from("students")
-            .select("full_name, phone")
+            .select("full_name")
             .eq("id", gp.student_id)
             .maybeSingle();
           const { data: property } = await supabase
@@ -379,53 +572,180 @@ export const scanGatePass = createServerFn({ method: "POST" })
             .select("name, timezone")
             .eq("id", gp.property_id)
             .maybeSingle();
-          const time = formatGateTime(new Date(), property?.timezone);
           const lateVars = {
             name: student?.full_name ?? "Student",
             property: property?.name ?? "hostel",
-            time,
+            time: formatGateTime(new Date(), property?.timezone),
             pass_number: gp.pass_number,
           };
-          for (const wardenId of await listPropertyWardenIds(gp)) {
-            await dispatchNotification(supabase, {
-              channel: "IN_APP",
-              templateKey: "late_entry",
-              recipient: { userId: wardenId },
-              variables: lateVars,
-              eventType: "LATE_ENTRY",
-              tenantId: gp.tenant_id,
-              propertyId: gp.property_id,
-              referenceId: `${lateEvent.id}-late`,
-            });
+          if (!gateTriggersLive) {
+            for (const wardenId of await listPropertyWardenIds(gp)) {
+              await dispatchNotification(supabase, {
+                channel: "IN_APP",
+                templateKey: "late_entry",
+                recipient: { userId: wardenId },
+                variables: lateVars,
+                eventType: "LATE_ENTRY",
+                tenantId: gp.tenant_id,
+                propertyId: gp.property_id,
+                referenceId: `${lateEvent.id}-late`,
+              });
+            }
           }
-          const { data: guardianRows } = await supabase
-            .from("student_guardians")
-            .select("can_view_gate_events, guardians(phone)")
-            .eq("student_id", gp.student_id)
-            .is("unlinked_at", null);
-          for (const row of guardianRows ?? []) {
-            if (!row.can_view_gate_events) continue;
-            const phone = (
-              row as { guardians?: { phone?: string | null } }
-            ).guardians?.phone?.trim();
-            if (!phone) continue;
-            await dispatchNotification(supabase, {
-              channel: "SMS",
-              templateKey: "late_entry",
-              recipient: { phone },
-              variables: lateVars,
-              eventType: "LATE_ENTRY",
-              tenantId: gp.tenant_id,
-              propertyId: gp.property_id,
-              referenceId: `${lateEvent.id}-late-sms-${phone.slice(-4)}`,
-            });
-          }
+          await sendGuardianLateEntrySms(supabase, {
+            tenantId: gp.tenant_id,
+            propertyId: gp.property_id,
+            studentId: gp.student_id,
+            gateEventId: lateEvent.id,
+            variables: lateVars,
+          });
         }
+      } catch (e) {
+        console.warn("[scanGatePass] late-entry SMS failed", e);
       }
-    } catch (e) {
-      console.warn("[scanGatePass] notify failed", e);
     }
     return { ok: true };
+  });
+
+/**
+ * GPM1 manual entry: pass number + manual code (shown on the student's pass page) instead of the
+ * Pass ID + QR token. Goes through the gate-scan Edge Function like a B3 QR scan, which calls
+ * fn_scan_gate_pass_by_code (same scan path, permission scope, idempotency and notifications as a QR
+ * scan; gate_events.method = MANUAL) and sends the guardian late-entry SMS. Wrong or unknown pass /
+ * code is one generic error, and repeated misses are rate limited per warden in the database.
+ * The UI shows this form only once 'GPM1' is live; the Pass ID + token form stays until then.
+ *
+ * Deploy gap: GPM1 goes live with `supabase db push`, but gate-scan learns the code body only when
+ * it is redeployed. Until then (or if gate-scan is not deployed at all) the scan calls
+ * fn_scan_gate_pass_by_code directly with the caller's session (same RPC, same scope, same failure
+ * counter) and sends the guardian late-entry SMS from here, so manual entry never stops working.
+ */
+const codeScanResultSchema = z.object({
+  gate_event_id: z.string().uuid(),
+  gate_pass_id: z.string().uuid(),
+  student_id: z.string().uuid(),
+  student_name: z.string().nullable().optional(),
+  pass_number: z.string().nullable().optional(),
+  direction: z.enum(["IN", "OUT"]).optional(),
+  is_late: z.boolean().optional(),
+  replayed: z.boolean().optional(),
+});
+
+/** fn_scan_gate_pass_by_code answers a wrong / unknown pass or code with this instead of raising. */
+const codeScanMissSchema = z.object({ error_code: z.string(), message: z.string().optional() });
+
+async function scanByCodeDirect(
+  supabase: SupabaseClient<Database>,
+  body: {
+    pass_number: string;
+    code: string;
+    direction: "IN" | "OUT";
+    idempotency_key: string;
+    device_id?: string;
+  },
+): Promise<z.infer<typeof codeScanResultSchema>> {
+  const rpc = supabase as unknown as UntypedRpc;
+  const { data: res, error: rpcErr } = await rpc.rpc("fn_scan_gate_pass_by_code", {
+    p_pass_number: body.pass_number,
+    p_code: body.code,
+    p_direction: body.direction,
+    p_idempotency_key: body.idempotency_key,
+    p_device_id: body.device_id ?? null,
+  });
+  if (rpcErr) {
+    if (rpcErr.code === "PGRST202" || rpcErr.code === "42883") {
+      throw new Error(GATE_HINT_MESSAGE.NOT_AVAILABLE);
+    }
+    const hint = rpcErr.hint ?? "";
+    // GATE_MANUAL_RATE_LIMITED keeps the server's message ("Wait 15 minutes ...").
+    if (hint === "GATE_MANUAL_RATE_LIMITED") throw new Error(rpcErr.message);
+    throw new Error(GATE_HINT_MESSAGE[hint] ?? "Scan failed. Please try again.");
+  }
+  const miss = codeScanMissSchema.safeParse(res);
+  if (miss.success) {
+    throw new Error(
+      GATE_HINT_MESSAGE[miss.data.error_code] ?? GATE_HINT_MESSAGE.GATE_PASS_CODE_INVALID,
+    );
+  }
+  const parsed = codeScanResultSchema.safeParse(res);
+  if (!parsed.success) throw new Error("Scan failed. Please try again.");
+  const result = parsed.data;
+
+  if (result.is_late && result.direction === "IN" && !result.replayed) {
+    try {
+      const { data: gp } = await supabase
+        .from("gate_passes")
+        .select("tenant_id, property_id")
+        .eq("id", result.gate_pass_id)
+        .maybeSingle();
+      if (gp) {
+        const { data: property } = await supabase
+          .from("properties")
+          .select("name, timezone")
+          .eq("id", gp.property_id)
+          .maybeSingle();
+        await sendGuardianLateEntrySms(supabase, {
+          tenantId: gp.tenant_id,
+          propertyId: gp.property_id,
+          studentId: result.student_id,
+          gateEventId: result.gate_event_id,
+          variables: {
+            name: result.student_name ?? "Student",
+            property: property?.name ?? "hostel",
+            time: formatGateTime(new Date(), property?.timezone),
+            pass_number: result.pass_number ?? null,
+          },
+        });
+      }
+    } catch (e) {
+      console.warn("[scanGatePassByCode] late-entry SMS failed", e);
+    }
+  }
+  return result;
+}
+
+export const scanGatePassByCode = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d: unknown) => gatePassManualScanSchema.parse(d))
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    if (!(await hasBackendCapability(supabase, "GPM1"))) {
+      throw new Error(GATE_HINT_MESSAGE.NOT_AVAILABLE);
+    }
+    const body = {
+      pass_number: data.pass_number,
+      code: data.code,
+      direction: data.direction,
+      // One key for both attempts: if gate-scan did record the scan, the direct call replays it.
+      idempotency_key: data.idempotency_key ?? crypto.randomUUID(),
+      ...(data.device_id ? { device_id: data.device_id.slice(0, 100) } : {}),
+    };
+    const { data: res, error } = await supabase.functions.invoke("gate-scan", { body });
+    let outcome: unknown = res;
+    if (error) {
+      const { code, message } = await readEdgeFunctionError(error);
+      // The input was validated above, so VALIDATION_FAILED means a gate-scan deployment that
+      // predates GPM1 (it only knows the pass_id + token body); NOT_FOUND is the functions
+      // gateway's answer when gate-scan is not deployed. Either way: call the RPC directly.
+      if (code === "VALIDATION_FAILED" || code === "NOT_FOUND") {
+        outcome = await scanByCodeDirect(supabase, body);
+      } else {
+        throw new Error(GATE_HINT_MESSAGE[code] ?? (message || "Scan failed. Please try again."));
+      }
+    }
+    const parsed = z
+      .object({
+        student_name: z.string().nullable().optional(),
+        pass_number: z.string().nullable().optional(),
+        is_late: z.boolean().optional(),
+      })
+      .safeParse(outcome);
+    return {
+      ok: true as const,
+      student_name: parsed.success ? (parsed.data.student_name ?? null) : null,
+      pass_number: parsed.success ? (parsed.data.pass_number ?? null) : null,
+      is_late: parsed.success ? parsed.data.is_late === true : false,
+    };
   });
 
 const visitorScanSchema = z.object({
@@ -466,27 +786,31 @@ export const checkVisitor = createServerFn({ method: "POST" })
       )
       .eq("id", v.id);
 
-    // Notify host student
-    try {
-      const { data: st } = await supabase
-        .from("students")
-        .select("profile_id")
-        .eq("id", v.host_student_id)
-        .maybeSingle();
-      if (st?.profile_id) {
-        await dispatchNotification(supabase, {
-          channel: "IN_APP",
-          templateKey: "visitor_gate",
-          recipient: { userId: st.profile_id },
-          variables: { name: v.name, direction: data.direction },
-          eventType: "VISITOR_GATE",
-          tenantId: v.tenant_id,
-          propertyId: v.property_id,
-          referenceId: `${v.id}-${data.direction}-${bucket}`,
-        });
+    // The host student's in-app VISITOR_GATE row comes from the trg_gate_events_notify trigger
+    // (20261208090300_gate_kyc_notification_triggers.sql). Until that migration is live (capability
+    // 'B1'), this function still writes it itself.
+    if (!(await hasBackendCapability(supabase, "B1"))) {
+      try {
+        const { data: st } = await supabase
+          .from("students")
+          .select("profile_id")
+          .eq("id", v.host_student_id)
+          .maybeSingle();
+        if (st?.profile_id) {
+          await dispatchNotification(supabase, {
+            channel: "IN_APP",
+            templateKey: "visitor_gate",
+            recipient: { userId: st.profile_id },
+            variables: { name: v.name, direction: data.direction },
+            eventType: "VISITOR_GATE",
+            tenantId: v.tenant_id,
+            propertyId: v.property_id,
+            referenceId: `${v.id}-${data.direction}-${bucket}`,
+          });
+        }
+      } catch {
+        /* noop */
       }
-    } catch {
-      /* noop */
     }
     return { ok: true };
   });

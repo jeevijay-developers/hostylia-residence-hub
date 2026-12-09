@@ -133,6 +133,7 @@ export function FinanceQuickActionsCard({
           open={dialog === "payment"}
           onOpenChange={close}
           propertyId={propertyId}
+          canDownloadReceipt={permissions.canViewPayments}
         />
       ) : null}
 

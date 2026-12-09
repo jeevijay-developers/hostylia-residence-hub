@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 
 import { supabase } from "@/integrations/supabase/client";
+import { fillStudentEmbeds, type StudentFinanceLabel } from "@/lib/student-finance-directory";
 import { BILLED_COMPONENT_TYPES } from "@/lib/fee-plan-display";
 import { billingPeriodLabel, INVOICE_STATUS_LABEL } from "@/lib/invoice-display";
 import { fullDate, humanize } from "@/lib/property-finance";
@@ -289,18 +290,29 @@ const TABLE_STYLE = {
 
 const RECEIVED_STATUSES = ["CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"];
 
+/** Bill-to / received-from block from a finance label: no phone or email (S3 / B25). */
+const pdfStudentEmbed = (l: StudentFinanceLabel) => ({
+  full_name: l.full_name,
+  admission_number: l.admission_number,
+  phone: null,
+  email: null,
+});
+
 /* ------------------------------------------------------------------ invoice */
 
 /** Downloads a professional A4 PDF of one invoice. Throws with a readable message on failure. */
 export async function downloadInvoicePdf(invoiceId: string): Promise<void> {
-  const { data: inv, error } = await supabase
+  const { data: invRow, error } = await supabase
     .from("invoices")
     .select(
-      "id, invoice_number, issue_date, due_date, billing_period_start, billing_period_end, status, subtotal_paise, discount_paise, tax_paise, late_fee_paise, total_paise, paid_paise, refunded_paise, balance_paise, gst_invoice, seller_gstin_snapshot, buyer_gstin_snapshot, notes, void_reason, property_id, fee_plan_id, students(full_name, admission_number, phone, email), fee_plans(name), allocations(rooms(room_number), beds(code))",
+      "id, invoice_number, issue_date, due_date, billing_period_start, billing_period_end, status, subtotal_paise, discount_paise, tax_paise, late_fee_paise, total_paise, paid_paise, refunded_paise, balance_paise, gst_invoice, seller_gstin_snapshot, buyer_gstin_snapshot, notes, void_reason, property_id, fee_plan_id, student_id, students(full_name, admission_number, phone, email), fee_plans(name), allocations(rooms(room_number), beds(code))",
     )
     .eq("id", invoiceId)
     .single();
-  if (error || !inv) throw new Error("We couldn't load this invoice. Please try again.");
+  if (error || !invRow) throw new Error("We couldn't load this invoice. Please try again.");
+  // A finance-only Accountant reads no students rows (S3 / B25): the bill-to block then shows the
+  // finance identity (name, admission number) without contact details, as on mobile.
+  const [inv] = await fillStudentEmbeds(supabase, [invRow], (r) => r.students, pdfStudentEmbed);
 
   const loadComponents = async () => {
     if (!inv.fee_plan_id) return [];
@@ -527,14 +539,15 @@ export async function downloadInvoicePdf(invoiceId: string): Promise<void> {
 
 /** Downloads an A4 PDF receipt for one payment. Throws with a readable message on failure. */
 export async function downloadReceiptPdf(paymentId: string): Promise<void> {
-  const { data: pay, error } = await supabase
+  const { data: payRow, error } = await supabase
     .from("payments")
     .select(
-      "id, payment_number, amount_paise, mode, status, offline_reference, provider_payment_ref, cheque_date, notes, paid_at, created_at, property_id, provider, students(full_name, admission_number, phone, email), invoices(invoice_number, billing_period_start, billing_period_end, total_paise, paid_paise, balance_paise, status)",
+      "id, payment_number, amount_paise, mode, status, offline_reference, provider_payment_ref, cheque_date, notes, paid_at, created_at, property_id, provider, student_id, students(full_name, admission_number, phone, email), invoices(invoice_number, billing_period_start, billing_period_end, total_paise, paid_paise, balance_paise, status)",
     )
     .eq("id", paymentId)
     .single();
-  if (error || !pay) throw new Error("We couldn't load this payment. Please try again.");
+  if (error || !payRow) throw new Error("We couldn't load this payment. Please try again.");
+  const [pay] = await fillStudentEmbeds(supabase, [payRow], (r) => r.students, pdfStudentEmbed);
   if (!RECEIVED_STATUSES.includes(pay.status)) {
     throw new Error("A receipt is only issued for a successful payment.");
   }

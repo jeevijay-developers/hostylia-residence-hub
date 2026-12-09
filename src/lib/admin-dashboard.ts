@@ -321,19 +321,21 @@ export function useAttendanceToday(propertyId: string | null, timeZone: string |
 // ---------------------------------------------------------------------------
 
 /**
- * Pending KYC documents — the same rows KycApprovalQueueCard lists (RLS-scoped,
- * not property-filtered, exactly like that card). Keyed under
+ * Pending KYC documents of the selected property — the same rows the dashboard's
+ * KycApprovalQueueCard lists for that property (RLS-scoped as well). Keyed under
  * ["kyc-pending-queue", …] so the card's own invalidation after an
  * approve/reject refreshes this count too.
  */
-export function usePendingKycCount() {
+export function usePendingKycCount(propertyId: string | null) {
   return useQuery({
-    queryKey: ["kyc-pending-queue", "count"],
+    queryKey: ["kyc-pending-queue", "count", propertyId],
+    enabled: !!propertyId,
     staleTime: STALE,
     queryFn: async () => {
       const { count, error } = await supabase
         .from("documents")
         .select("id", { count: "exact", head: true })
+        .eq("property_id", propertyId ?? "")
         .eq("owner_type", "STUDENT")
         .eq("verification_status", "PENDING")
         .is("deleted_at", null);

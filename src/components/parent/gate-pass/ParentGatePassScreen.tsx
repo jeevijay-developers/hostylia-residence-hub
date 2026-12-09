@@ -3,7 +3,7 @@ import { AlertCircle, Clock, LogOut, RotateCw, ShieldCheck, Ticket } from "lucid
 import { useTranslation } from "react-i18next";
 
 import gateBanner from "@/assets/illustrations/gate-pass-banner.webp";
-import { ParentNotice } from "@/components/parent/ui";
+import { ParentNotice, parentColumnClasses, parentSplitClasses } from "@/components/parent/ui";
 import {
   formatShortDateTime,
   matchesFilter,
@@ -31,6 +31,10 @@ const COLLAPSED_ROWS = 5;
  * `can_view_gate_events`, which is also what gp_parent_read / ge_parent_read
  * check). Read-only: parents no longer approve or reject passes — every
  * request goes straight to the warden — so there are no actions here.
+ *
+ * Desktop (`lg`): requests and the gate activity timeline fill the main
+ * column; the hero, live status pill and warden note sit in the side column
+ * (which also comes first in the DOM, so phones keep the same order).
  */
 export function ParentGatePassScreen({ child }: { child: ParentChild }) {
   const { t } = useTranslation();
@@ -87,110 +91,114 @@ export function ParentGatePassScreen({ child }: { child: ParentChild }) {
   }
 
   return (
-    <div className="space-y-5">
-      <HeroBanner
-        title={
-          activePass
-            ? t("parent.gatePass.heroTitleOut", { name: firstName })
-            : t("parent.gatePass.heroTitle", { name: firstName })
-        }
-        description={
-          activePass
-            ? t("parent.gatePass.heroOutBody", {
-                time: formatShortDateTime(activePass.expected_in_at),
-              })
-            : t("parent.gatePass.heroBody")
-        }
-        artwork={{
-          src: gateBanner,
-          width: 960,
-          height: 404,
-          // Student Gate Pass crop, but narrower on phones (as MessHero) so the
-          // longer parent titles ("{name} is out right now") keep ~170px at 360px.
-          className: "aspect-video object-cover w-[45%] sm:aspect-[2/1] sm:w-1/2",
-        }}
-      />
-
-      {statusPill ? <div className="-mt-1 flex">{statusPill}</div> : null}
-
-      <p className="-mt-1 flex items-start gap-2 text-sm text-muted-foreground">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-        {t("parent.gatePass.wardenNote")}
-      </p>
-
-      <section aria-labelledby="pgp-requests-heading" className="space-y-3">
-        <SectionTitle
-          id="pgp-requests-heading"
-          title={t("parent.gatePass.requestsTitle")}
-          hasAccent={false}
-          action={
-            hasMore
-              ? { label: t("parent.gatePass.viewAll"), onClick: () => setIsExpanded(true) }
-              : undefined
+    <div className={parentSplitClasses}>
+      <div className={parentColumnClasses.side}>
+        <HeroBanner
+          title={
+            activePass
+              ? t("parent.gatePass.heroTitleOut", { name: firstName })
+              : t("parent.gatePass.heroTitle", { name: firstName })
           }
-        />
-        <SegmentedTabs
-          value={filter}
-          onValueChange={setFilter}
-          items={tabs}
-          label={t("parent.gatePass.filterLabel")}
-          countsFrom="sm"
+          description={
+            activePass
+              ? t("parent.gatePass.heroOutBody", {
+                  time: formatShortDateTime(activePass.expected_in_at),
+                })
+              : t("parent.gatePass.heroBody")
+          }
+          artwork={{
+            src: gateBanner,
+            width: 960,
+            height: 404,
+            // Student Gate Pass crop, but narrower on phones (as MessHero) so the
+            // longer parent titles ("{name} is out right now") keep ~170px at 360px.
+            className: "aspect-video object-cover w-[45%] sm:aspect-[2/1] sm:w-1/2",
+          }}
         />
 
-        {passesQ.isLoading ? (
-          <ul className="space-y-3" aria-busy="true" aria-label={t("parent.gatePass.loading")}>
-            {Array.from({ length: 3 }).map((_, i) => (
-              <li key={i}>
-                <Skeleton className="h-[104px] w-full rounded-2xl" />
-              </li>
-            ))}
-          </ul>
-        ) : passesQ.isError ? (
-          <ParentNotice
-            icon={AlertCircle}
-            tone="danger"
-            title={t("parent.gatePass.loadErrorTitle")}
-            body={t("parent.frame.loadErrorBody")}
+        {statusPill ? <div className="-mt-1 flex">{statusPill}</div> : null}
+
+        <p className="-mt-1 flex items-start gap-2 text-sm text-muted-foreground">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          {t("parent.gatePass.wardenNote")}
+        </p>
+      </div>
+
+      <div className={parentColumnClasses.main}>
+        <section aria-labelledby="pgp-requests-heading" className="space-y-3">
+          <SectionTitle
+            id="pgp-requests-heading"
+            title={t("parent.gatePass.requestsTitle")}
+            hasAccent={false}
             action={
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-10"
-                onClick={() => void passesQ.refetch()}
-              >
-                <RotateCw className="h-4 w-4" aria-hidden="true" />
-                {t("parent.frame.retry")}
-              </Button>
+              hasMore
+                ? { label: t("parent.gatePass.viewAll"), onClick: () => setIsExpanded(true) }
+                : undefined
             }
           />
-        ) : filtered.length === 0 ? (
-          <ParentNotice
-            icon={Ticket}
-            tone="primary"
-            title={
-              passes.length === 0
-                ? t("parent.gatePass.emptyTitle")
-                : t("parent.gatePass.emptyFilter")
-            }
-            body={passes.length === 0 ? t("parent.gatePass.emptyBody") : undefined}
+          <SegmentedTabs
+            value={filter}
+            onValueChange={setFilter}
+            items={tabs}
+            label={t("parent.gatePass.filterLabel")}
+            countsFrom="sm"
           />
-        ) : (
-          <>
-            <ul className="space-y-3">
-              {visible.map((p) => (
-                <ParentGatePassRow key={p.id} pass={p} />
+
+          {passesQ.isLoading ? (
+            <ul className="space-y-3" aria-busy="true" aria-label={t("parent.gatePass.loading")}>
+              {Array.from({ length: 3 }).map((_, i) => (
+                <li key={i}>
+                  <Skeleton className="h-[104px] w-full rounded-2xl" />
+                </li>
               ))}
             </ul>
-            {isExpanded && passes.length >= PARENT_PASSES_LIMIT ? (
-              <p className="text-center text-xs text-muted-foreground">
-                {t("parent.gatePass.showingLatest", { count: PARENT_PASSES_LIMIT })}
-              </p>
-            ) : null}
-          </>
-        )}
-      </section>
+          ) : passesQ.isError ? (
+            <ParentNotice
+              icon={AlertCircle}
+              tone="danger"
+              title={t("parent.gatePass.loadErrorTitle")}
+              body={t("parent.frame.loadErrorBody")}
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-10"
+                  onClick={() => void passesQ.refetch()}
+                >
+                  <RotateCw className="h-4 w-4" aria-hidden="true" />
+                  {t("parent.frame.retry")}
+                </Button>
+              }
+            />
+          ) : filtered.length === 0 ? (
+            <ParentNotice
+              icon={Ticket}
+              tone="primary"
+              title={
+                passes.length === 0
+                  ? t("parent.gatePass.emptyTitle")
+                  : t("parent.gatePass.emptyFilter")
+              }
+              body={passes.length === 0 ? t("parent.gatePass.emptyBody") : undefined}
+            />
+          ) : (
+            <>
+              <ul className="space-y-3">
+                {visible.map((p) => (
+                  <ParentGatePassRow key={p.id} pass={p} />
+                ))}
+              </ul>
+              {isExpanded && passes.length >= PARENT_PASSES_LIMIT ? (
+                <p className="text-center text-xs text-muted-foreground">
+                  {t("parent.gatePass.showingLatest", { count: PARENT_PASSES_LIMIT })}
+                </p>
+              ) : null}
+            </>
+          )}
+        </section>
 
-      <ParentGateActivityTimeline studentId={studentId} />
+        <ParentGateActivityTimeline studentId={studentId} />
+      </div>
     </div>
   );
 }

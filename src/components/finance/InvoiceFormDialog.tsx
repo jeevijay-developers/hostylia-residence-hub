@@ -50,10 +50,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
+import { fillStudentEmbeds } from "@/lib/student-finance-directory";
 import { formatInr } from "@/lib/finance";
 import { createManualInvoice, editInvoice, voidInvoice } from "@/lib/finance.functions";
 import { BILLED_COMPONENT_TYPES } from "@/lib/fee-plan-display";
 import { isInvoiceEditable, isInvoicePayable } from "@/lib/invoice-display";
+import { readAllPages } from "@/lib/paged-read";
 import { fullDate } from "@/lib/property-finance";
 import { cn, getErrorMessage } from "@/lib/utils";
 import { createInvoiceSchema, editInvoiceSchema } from "@/schemas/finance";
@@ -104,18 +106,31 @@ function useEligibleAllocations(propertyId: string, enabled: boolean) {
     queryKey: ["invoice-eligible-allocations", propertyId],
     enabled,
     queryFn: async (): Promise<EligibleAllocation[]> => {
-      const { data: allocs, error } = await supabase
-        .from("allocations")
-        .select(
-          "id, fee_plan_id, students(full_name, admission_number, status), rooms(room_number), beds(code)",
-        )
-        .eq("property_id", propertyId)
-        .eq("status", "ACTIVE")
-        .not("fee_plan_id", "is", null)
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false });
+      // Every page: a single read stopped at PostgREST's 1000-row limit (residents past it could
+      // not be invoiced from here).
+      const { data: allocs, error } = await readAllPages((from, to) =>
+        supabase
+          .from("allocations")
+          .select(
+            "id, fee_plan_id, student_id, students(full_name, admission_number, status), rooms(room_number), beds(code)",
+          )
+          .eq("property_id", propertyId)
+          .eq("status", "ACTIVE")
+          .not("fee_plan_id", "is", null)
+          .is("deleted_at", null)
+          .order("created_at", { ascending: false })
+          .order("id")
+          .range(from, to),
+      );
       if (error) throw new Error("We couldn't load active residents. Please try again.");
-      const active = (allocs ?? []).filter((r) => r.students?.status === "ACTIVE");
+      // A finance-only Accountant reads no students rows (S3 / B25): fill them from the labels RPC.
+      const withStudents = await fillStudentEmbeds(
+        supabase,
+        allocs,
+        (r) => r.students,
+        (l) => ({ full_name: l.full_name, admission_number: l.admission_number, status: l.status }),
+      );
+      const active = withStudents.filter((r) => r.students?.status === "ACTIVE");
       const planIds = Array.from(
         new Set(active.map((r) => r.fee_plan_id).filter((id): id is string => !!id)),
       );

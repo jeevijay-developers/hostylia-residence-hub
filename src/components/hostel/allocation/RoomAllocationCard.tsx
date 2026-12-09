@@ -55,7 +55,7 @@ const STATUS_META: Record<
   MAINTENANCE: {
     label: "Maintenance",
     icon: Wrench,
-    className: "bg-bed-maintenance/15 text-bed-maintenance",
+    className: "bg-bed-maintenance/15 text-bed-maintenance dark:text-warning",
   },
   BLOCKED: { label: "Blocked", icon: Ban, className: "bg-destructive/15 text-destructive" },
   INACTIVE: { label: "Inactive", icon: CirclePause, className: "bg-muted text-muted-foreground" },
@@ -96,7 +96,7 @@ function OccupancyBar({ room, className }: { room: AllocationRoom; className?: s
         {occupied} / {beds}
       </span>
       <div
-        className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
+        className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted dark:bg-border"
         role="progressbar"
         aria-label={`${roomTitle(room)}: ${occupied} of ${beds} beds occupied`}
         aria-valuemin={0}

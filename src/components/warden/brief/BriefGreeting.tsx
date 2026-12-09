@@ -21,7 +21,14 @@ const dateEyebrowFmt = new Intl.DateTimeFormat("en-IN", {
  * heading, so the greeting becomes one modest line with the date as a chip on
  * the right of the row (like the module pages' right-aligned actions row).
  */
-export function BriefGreeting({ variant = "hero" }: { variant?: "hero" | "inline" }) {
+export function BriefGreeting({
+  variant = "hero",
+  lead = "Here's your hostel at a glance today",
+}: {
+  variant?: "hero" | "inline";
+  /** The one-line lead after the greeting (the Accountant Dashboard reuses this greeting). */
+  lead?: string;
+}) {
   const { data: profile } = useQuery({
     queryKey: ["own-profile"],
     queryFn: fetchOwnProfile,
@@ -39,7 +46,7 @@ export function BriefGreeting({ variant = "hero" }: { variant?: "hero" | "inline
             {firstName ? `, ${firstName}` : ""}
           </span>
           <span aria-hidden="true"> · </span>
-          Here&apos;s your hostel at a glance today
+          {lead}
         </p>
         <span
           className="inline-flex h-10 items-center gap-2 rounded-xl border border-border/80 bg-card px-3 text-sm font-medium text-foreground shadow-card-ambient"
@@ -72,9 +79,7 @@ export function BriefGreeting({ variant = "hero" }: { variant?: "hero" | "inline
           {getGreeting(now.getHours())}
           {firstName ? `, ${firstName}` : ""}
         </p>
-        <p className="mt-1 text-sm text-muted-foreground sm:text-base">
-          Here&apos;s your hostel at a glance today
-        </p>
+        <p className="mt-1 text-sm text-muted-foreground sm:text-base">{lead}</p>
       </div>
     </div>
   );

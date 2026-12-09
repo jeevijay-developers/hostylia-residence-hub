@@ -1,16 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Info, Loader2, Lock, Send, Settings2, UserCog, UserPlus } from "lucide-react";
 
-import { PermissionEditor } from "@/components/admin/staff/StaffPermissionViews";
+import {
+  PermissionEditor,
+  RoleDefaultsSummary,
+} from "@/components/admin/staff/StaffPermissionViews";
 import {
   STAFF_ROLE_LABEL,
-  accessSectionsForRole,
-  defaultPermissions,
-  editableKeysForRole,
   isStaffRole,
-  otherRoleLabel,
-  type StaffPermissions,
-  type StaffRole,
   type StaffRow,
 } from "@/components/admin/staff/staff-permissions";
 import { Button } from "@/components/ui/button";
@@ -32,13 +29,20 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { isWardenCustomized, seedWardenPermissions } from "@/lib/warden-permissions";
 import {
   displayIndianPhone,
   emailSchema,
   indianMobileSchema,
   normalizeIndianPhone,
 } from "@/schemas/auth";
+import {
+  ACCOUNTANT_IMPLICIT_ACCESS,
+  effectiveStaffPermissions,
+  isStaffPermissionsCustomized,
+  staffRoleDefaults,
+  type StaffPermissionKey,
+  type StaffRole,
+} from "@/schemas/staff-permissions";
 
 export interface StaffFormValues {
   role: StaffRole;
@@ -48,7 +52,8 @@ export interface StaffFormValues {
   /** A block id, or "ALL" for property-wide (Warden only). */
   blockId: string;
   customize: boolean;
-  permissions: StaffPermissions;
+  /** Every catalog key of the role (src/schemas/staff-permissions.ts) with its value. */
+  permissions: Record<StaffPermissionKey, boolean>;
 }
 
 /** Contacts already used by active / invited staff of this property (a quick local hint; the
@@ -58,13 +63,15 @@ export interface ActiveContacts {
   emails: Set<string>;
 }
 
-/** Starting permissions for the editor: what the person really has today, so saving changes nothing by itself. */
-function seedPermissions(role: StaffRole, row: StaffRow | null): StaffPermissions {
-  const keys = editableKeysForRole(role);
-  if (!row) return defaultPermissions(role);
-  if (role === "WARDEN") return seedWardenPermissions(row.permissions, keys);
-  const defaults = defaultPermissions(role);
-  return Object.fromEntries(keys.map((k) => [k, row.permissions?.[k] ?? defaults[k] ?? false]));
+/**
+ * Starting permissions for the editor: what the person really has today (role defaults for a new
+ * invite), so turning "Customize permissions" on and saving changes nothing by itself.
+ */
+function seedPermissions(
+  role: StaffRole,
+  row: StaffRow | null,
+): Record<StaffPermissionKey, boolean> {
+  return row ? effectiveStaffPermissions(role, row.permissions) : staffRoleDefaults(role);
 }
 
 function initialValues(row: StaffRow | null): StaffFormValues {
@@ -76,21 +83,17 @@ function initialValues(row: StaffRow | null): StaffFormValues {
       phone: "",
       blockId: "ALL",
       customize: false,
-      permissions: defaultPermissions("WARDEN"),
+      permissions: staffRoleDefaults("WARDEN"),
     };
   }
   const role = row.role;
-  const keys = editableKeysForRole(role);
   return {
     role,
     email: row.profile?.email ?? "",
     name: row.profile?.full_name ?? "",
     phone: row.profile?.phone ? displayIndianPhone(row.profile.phone) : "",
     blockId: row.block_id ?? "ALL",
-    customize:
-      role === "WARDEN"
-        ? isWardenCustomized(row.permissions)
-        : keys.some((k) => row.permissions?.[k] !== undefined),
+    customize: isStaffPermissionsCustomized(role, row.permissions),
     permissions: seedPermissions(role, row),
   };
 }
@@ -201,7 +204,8 @@ export function StaffFormDialog({
                         patch({
                           role: next,
                           blockId: "ALL",
-                          permissions: defaultPermissions(next),
+                          customize: false,
+                          permissions: staffRoleDefaults(next),
                         });
                       }}
                     >
@@ -318,8 +322,8 @@ export function StaffFormDialog({
                       </Label>
                       <p className="mt-0.5 text-xs text-muted-foreground">
                         {v.role === "WARDEN"
-                          ? "Off = the standard Warden access. On = choose module by module."
-                          : `Off = the standard Accountant access. On = also grant ${otherRoleLabel(v.role)} features.`}
+                          ? "Off = the standard Warden access to hostel operations (no cash collection). On = choose module by module, including optional cash collection."
+                          : "Off = the standard Accountant access to finance. On = choose finance actions one by one."}
                       </p>
                     </div>
                   </div>
@@ -330,7 +334,11 @@ export function StaffFormDialog({
                     onCheckedChange={(on) =>
                       patch({
                         customize: on,
-                        permissions: on ? seedPermissions(v.role, row) : v.permissions,
+                        // On: start from what they have today. Off: back to the role defaults.
+                        permissions:
+                          on && isEdit && row?.role === v.role
+                            ? seedPermissions(v.role, row)
+                            : staffRoleDefaults(v.role),
                       })
                     }
                   />
@@ -338,20 +346,43 @@ export function StaffFormDialog({
                 {v.customize ? (
                   <div className="border-t border-border/60 px-4 pb-4 pt-3">
                     <PermissionEditor
+                      role={v.role}
                       disabled={isSaving}
-                      sections={accessSectionsForRole(v.role)}
                       values={v.permissions}
-                      defaults={defaultPermissions(v.role)}
                       onChange={(permissions) => patch({ permissions })}
                     />
+                    {v.role === "WARDEN" &&
+                    v.blockId !== "ALL" &&
+                    (v.permissions.invoices_view || v.permissions.payments_create) ? (
+                      <p className="mt-3 flex items-start gap-2 rounded-xl bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+                        <Info
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                          aria-hidden="true"
+                        />
+                        Cash collection covers the whole property: this Warden will see dues and
+                        collect payments from students in every block, not only{" "}
+                        {blocks.find((b) => b.id === v.blockId)?.name ?? "their block"}.
+                      </p>
+                    ) : null}
                   </div>
                 ) : (
-                  <p className="mx-4 mb-4 flex items-start gap-2 rounded-xl bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
-                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-                    Uses the standard {STAFF_ROLE_LABEL[v.role]} access. Turn this on to fine-tune
-                    it.
-                  </p>
+                  <div className="space-y-3 border-t border-border/60 px-4 pb-4 pt-3">
+                    <p className="flex items-start gap-2 rounded-xl bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+                      <Info
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                        aria-hidden="true"
+                      />
+                      Uses the standard {STAFF_ROLE_LABEL[v.role]} access below. Turn this on to
+                      fine-tune it.
+                    </p>
+                    <RoleDefaultsSummary role={v.role} />
+                  </div>
                 )}
+                {v.role === "ACCOUNTANT" ? (
+                  <p className="border-t border-border/60 px-4 py-3 text-xs text-muted-foreground">
+                    {ACCOUNTANT_IMPLICIT_ACCESS}
+                  </p>
+                ) : null}
               </div>
             </section>
           </div>

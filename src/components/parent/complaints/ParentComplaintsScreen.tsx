@@ -3,7 +3,7 @@ import { AlertCircle, Eye, MessageSquareWarning, RotateCw, SquarePlus } from "lu
 import { useTranslation } from "react-i18next";
 
 import complaintsBanner from "@/assets/illustrations/complaints-banner.webp";
-import { ParentNotice } from "@/components/parent/ui";
+import { ParentNotice, parentColumnClasses, parentSplitClasses } from "@/components/parent/ui";
 import {
   COMPLAINT_FILTERS,
   countComplaintsByFilter,
@@ -34,6 +34,10 @@ import { ParentRaiseComplaintCard } from "./ParentRaiseComplaintCard";
  * rows that open a read-only details sheet. `highlightId` (from a
  * notification's `?complaintId=`) outlines that complaint, scrolls to it and
  * opens its details once.
+ *
+ * Desktop (`lg`): the raise form (when open) and the list fill the main
+ * column; the hero and the view-only note sit in the side column. Phones keep
+ * hero, form or note, list (via `order-*`).
  */
 export function ParentComplaintsScreen({
   child,
@@ -93,30 +97,46 @@ export function ParentComplaintsScreen({
   }));
 
   return (
-    <div className="space-y-5">
-      <HeroBanner
-        variant="soft"
-        tone="primary"
-        title={<span className="text-foreground">{t("parent.complaints.heroTitle")}</span>}
-        description={t("parent.complaints.heroBody", { name: child.student_name })}
-        artwork={{
-          src: complaintsBanner,
-          width: 720,
-          height: 501,
-          className: "aspect-[2/1] w-1/2 object-cover object-[50%_30%] sm:w-2/5",
-        }}
-      >
-        {canRaise && !isFormOpen ? (
-          <Button type="button" className="min-h-10" onClick={openForm}>
-            <SquarePlus className="h-4 w-4" aria-hidden="true" />
-            {t("parent.complaints.raiseCta")}
-          </Button>
-        ) : null}
-      </HeroBanner>
+    <div className={parentSplitClasses}>
+      <div className={parentColumnClasses.side}>
+        <div className="order-1 lg:order-none">
+          <HeroBanner
+            variant="soft"
+            tone="primary"
+            title={<span className="text-foreground">{t("parent.complaints.heroTitle")}</span>}
+            description={t("parent.complaints.heroBody", { name: child.student_name })}
+            artwork={{
+              src: complaintsBanner,
+              width: 720,
+              height: 501,
+              className: "aspect-[2/1] w-1/2 object-cover object-[50%_30%] sm:w-2/5",
+            }}
+          >
+            {canRaise && !isFormOpen ? (
+              <Button type="button" className="min-h-10" onClick={openForm}>
+                <SquarePlus className="h-4 w-4" aria-hidden="true" />
+                {t("parent.complaints.raiseCta")}
+              </Button>
+            ) : null}
+          </HeroBanner>
+        </div>
 
-      {canRaise ? (
-        isFormOpen ? (
-          <div ref={formRef} className="scroll-mt-4">
+        {!canRaise ? (
+          <p
+            className={cn(
+              softCardClasses,
+              "order-2 flex items-start gap-3 p-4 text-sm text-muted-foreground shadow-none lg:order-none",
+            )}
+          >
+            <Eye className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            {t("parent.complaints.viewOnly")}
+          </p>
+        ) : null}
+      </div>
+
+      <div className={parentColumnClasses.main}>
+        {canRaise && isFormOpen ? (
+          <div ref={formRef} className="order-2 scroll-mt-4 lg:order-none">
             <ParentRaiseComplaintCard
               child={child}
               userId={userId}
@@ -131,113 +151,106 @@ export function ParentComplaintsScreen({
               }}
             />
           </div>
-        ) : null
-      ) : (
-        <p
-          className={cn(
-            softCardClasses,
-            "flex items-start gap-3 p-4 text-sm text-muted-foreground shadow-none",
-          )}
+        ) : null}
+
+        <section
+          ref={listRef}
+          tabIndex={-1}
+          aria-labelledby="parent-complaints-list-title"
+          className="order-3 scroll-mt-4 space-y-3 rounded-2xl focus-visible:outline-none lg:order-none"
         >
-          <Eye className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          {t("parent.complaints.viewOnly")}
-        </p>
-      )}
+          <SectionTitle
+            id="parent-complaints-list-title"
+            title={t("parent.complaints.listTitle")}
+          />
 
-      <section
-        ref={listRef}
-        tabIndex={-1}
-        aria-labelledby="parent-complaints-list-title"
-        className="scroll-mt-4 space-y-3 rounded-2xl focus-visible:outline-none"
-      >
-        <SectionTitle id="parent-complaints-list-title" title={t("parent.complaints.listTitle")} />
+          <SegmentedTabs
+            value={filter}
+            onValueChange={setFilter}
+            items={tabItems}
+            label={t("parent.complaints.filterLabel")}
+            countsFrom="sm"
+          />
 
-        <SegmentedTabs
-          value={filter}
-          onValueChange={setFilter}
-          items={tabItems}
-          label={t("parent.complaints.filterLabel")}
-          countsFrom="sm"
-        />
-
-        {q.isLoading ? (
-          <div aria-busy="true">
-            <span className="sr-only" role="status">
-              {t("parent.complaints.loading")}
-            </span>
+          {q.isLoading ? (
+            <div aria-busy="true">
+              <span className="sr-only" role="status">
+                {t("parent.complaints.loading")}
+              </span>
+              <ul className="space-y-3">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <li key={i} className={cn(softCardClasses, "flex items-center gap-3 p-4")}>
+                    <Skeleton className="h-11 w-11 shrink-0 rounded-2xl" />
+                    <div className="flex-1 space-y-2">
+                      <Skeleton className="h-3 w-24" />
+                      <Skeleton className="h-5 w-2/3" />
+                      <Skeleton className="h-3 w-1/2" />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : q.isError ? (
+            <ParentNotice
+              icon={AlertCircle}
+              tone="danger"
+              title={t("parent.complaints.loadErrorTitle")}
+              body={t("parent.complaints.loadErrorBody")}
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-10"
+                  onClick={() => void q.refetch()}
+                >
+                  <RotateCw className="h-4 w-4" aria-hidden="true" />
+                  {t("parent.frame.retry")}
+                </Button>
+              }
+            />
+          ) : all.length === 0 ? (
+            <ParentNotice
+              icon={MessageSquareWarning}
+              title={t("parent.complaints.emptyTitle")}
+              body={t("parent.complaints.emptyBody")}
+            />
+          ) : visible.length === 0 ? (
+            <ParentNotice
+              icon={MessageSquareWarning}
+              title={t("parent.complaints.filterEmptyTitle")}
+              body={t("parent.complaints.filterEmptyBody")}
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-10"
+                  onClick={() => setFilter("all")}
+                >
+                  {t("parent.complaints.showAll")}
+                </Button>
+              }
+            />
+          ) : (
             <ul className="space-y-3">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <li key={i} className={cn(softCardClasses, "flex items-center gap-3 p-4")}>
-                  <Skeleton className="h-11 w-11 shrink-0 rounded-2xl" />
-                  <div className="flex-1 space-y-2">
-                    <Skeleton className="h-3 w-24" />
-                    <Skeleton className="h-5 w-2/3" />
-                    <Skeleton className="h-3 w-1/2" />
-                  </div>
-                </li>
+              {visible.map((c) => (
+                <ParentComplaintRow
+                  key={c.id}
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(c.id, el);
+                    else rowRefs.current.delete(c.id);
+                  }}
+                  complaint={c}
+                  isHighlighted={c.id === highlightId}
+                  onOpen={() => {
+                    lastOpenedId.current = c.id;
+                    setSelectedId(c.id);
+                  }}
+                />
               ))}
             </ul>
-          </div>
-        ) : q.isError ? (
-          <ParentNotice
-            icon={AlertCircle}
-            tone="danger"
-            title={t("parent.complaints.loadErrorTitle")}
-            body={t("parent.complaints.loadErrorBody")}
-            action={
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-10"
-                onClick={() => void q.refetch()}
-              >
-                <RotateCw className="h-4 w-4" aria-hidden="true" />
-                {t("parent.frame.retry")}
-              </Button>
-            }
-          />
-        ) : all.length === 0 ? (
-          <ParentNotice
-            icon={MessageSquareWarning}
-            title={t("parent.complaints.emptyTitle")}
-            body={t("parent.complaints.emptyBody")}
-          />
-        ) : visible.length === 0 ? (
-          <ParentNotice
-            icon={MessageSquareWarning}
-            title={t("parent.complaints.filterEmptyTitle")}
-            body={t("parent.complaints.filterEmptyBody")}
-            action={
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-10"
-                onClick={() => setFilter("all")}
-              >
-                {t("parent.complaints.showAll")}
-              </Button>
-            }
-          />
-        ) : (
-          <ul className="space-y-3">
-            {visible.map((c) => (
-              <ParentComplaintRow
-                key={c.id}
-                ref={(el) => {
-                  if (el) rowRefs.current.set(c.id, el);
-                  else rowRefs.current.delete(c.id);
-                }}
-                complaint={c}
-                isHighlighted={c.id === highlightId}
-                onOpen={() => {
-                  lastOpenedId.current = c.id;
-                  setSelectedId(c.id);
-                }}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
+          )}
+        </section>
+      </div>
 
       <ParentComplaintDetailsSheet
         complaint={selected}

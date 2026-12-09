@@ -42,7 +42,7 @@ export function ParentFeesHero({
     );
   } else {
     title = (
-      <span className="block text-2xl [overflow-wrap:anywhere] min-[400px]:text-3xl sm:text-4xl">
+      <span className="block text-2xl [overflow-wrap:anywhere] min-[400px]:text-3xl sm:text-4xl lg:text-2xl">
         {formatInr(state.totalDuePaise)}
       </span>
     );

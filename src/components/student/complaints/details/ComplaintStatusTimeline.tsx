@@ -208,7 +208,7 @@ export function ComplaintStatusTimeline({
   headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const reopenedQ = useComplaintReopenedAt(complaint.id);
-  const resolvedByQ = useResolvedByLabel(complaint.resolved_by);
+  const resolvedByQ = useResolvedByLabel(complaint.id, complaint.resolved_by);
   const steps = buildComplaintTimeline(complaint, reopenedQ.data ?? null, resolvedByQ.data ?? null);
 
   return (

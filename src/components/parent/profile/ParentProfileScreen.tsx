@@ -1,7 +1,14 @@
 import { AlertCircle, RotateCw, UserX, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { ParentNotice, ParentScreen } from "@/components/parent/ui";
+import { NotificationPreferencesCard } from "@/components/notifications/NotificationPreferencesCard";
+import { AppearanceSettingsCard } from "@/components/settings/AppearanceSettingsCard";
+import {
+  ParentNotice,
+  ParentScreen,
+  parentColumnClasses,
+  parentSplitClasses,
+} from "@/components/parent/ui";
 import { SectionTitle, softCardClasses } from "@/components/student/ui";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,6 +31,10 @@ import { useParentProfile, type ParentProfileModel } from "./use-parent-profile"
  * sign-in & account, password), the linked children with what this guardian
  * may see for each (read-only), and sign out. All data, validation and writes
  * live in `useParentProfile`; edits happen in one sheet.
+ *
+ * Desktop (`lg`): the header spans the top; the account sections fill the
+ * main column and linked children, notification preferences and sign out sit
+ * in the side column (DOM order = phone order).
  */
 export function ParentProfileScreen() {
   const { t } = useTranslation();
@@ -95,14 +106,22 @@ export function ParentProfileScreen() {
   return (
     <ParentScreen title={title}>
       <ParentProfileHeader model={model} />
-      <div className="space-y-3">
-        <PersonalInfoSection model={model} />
-        <ContactSection model={model} />
-        <AccountSection model={model} />
-        <PasswordSection model={model} />
+      <div className={parentSplitClasses}>
+        <div className={parentColumnClasses.main}>
+          <div className="space-y-3">
+            <PersonalInfoSection model={model} />
+            <ContactSection model={model} />
+            <AccountSection model={model} />
+            <PasswordSection model={model} />
+          </div>
+        </div>
+        <div className={parentColumnClasses.side}>
+          <LinkedChildrenSection model={model} />
+          <NotificationPreferencesCard />
+          <AppearanceSettingsCard />
+          <SignOutSection />
+        </div>
       </div>
-      <LinkedChildrenSection model={model} />
-      <SignOutSection />
       <ParentProfileEditSheet model={model} />
     </ParentScreen>
   );

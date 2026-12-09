@@ -33,19 +33,42 @@ async function fetchLeaveRows(query: LeaveQuery): Promise<LeaveRequestRow[]> {
   return z.array(leaveRequestRowSchema).parse(data ?? []);
 }
 
+/**
+ * Optional date window for `useMyLeaveRequests`: keeps requests whose
+ * [start_date, end_date] overlaps it. `to` omitted = open-ended (this month
+ * and everything after it).
+ */
+export interface LeaveDateWindow {
+  /** "YYYY-MM-DD", inclusive. */
+  from: string;
+  /** "YYYY-MM-DD", inclusive. */
+  to?: string;
+}
+
 /** The signed-in student's own requests, newest first (RLS: owning student). */
-export function useMyLeaveRequests(studentId: string | null | undefined) {
+export function useMyLeaveRequests(
+  studentId: string | null | undefined,
+  dateWindow?: LeaveDateWindow,
+) {
   return useQuery({
-    queryKey: ["leave-requests", "mine", studentId],
+    queryKey: [
+      "leave-requests",
+      "mine",
+      studentId,
+      dateWindow?.from ?? null,
+      dateWindow?.to ?? null,
+    ],
     enabled: !!studentId,
-    queryFn: () =>
-      fetchLeaveRows(
-        leaveTable()
-          .select(COLUMNS)
-          .eq("student_id", studentId ?? "")
-          .order("created_at", { ascending: false })
-          .limit(50),
-      ),
+    queryFn: () => {
+      let query = leaveTable()
+        .select(COLUMNS)
+        .eq("student_id", studentId ?? "");
+      if (dateWindow) {
+        query = query.gte("end_date", dateWindow.from);
+        if (dateWindow.to) query = query.lte("start_date", dateWindow.to);
+      }
+      return fetchLeaveRows(query.order("created_at", { ascending: false }).limit(50));
+    },
   });
 }
 

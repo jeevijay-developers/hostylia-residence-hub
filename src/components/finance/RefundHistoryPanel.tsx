@@ -26,6 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
+import { fillStudentEmbeds, nameAndAdmissionEmbed } from "@/lib/student-finance-directory";
 import { formatInr } from "@/lib/finance";
 import { processRefund, syncRefundStatus } from "@/lib/finance.functions";
 import { fullDate } from "@/lib/property-finance";
@@ -126,7 +127,9 @@ export function RefundHistoryPanel({
         .order("initiated_at", { ascending: false })
         .limit(100);
       if (error) throw new Error(error.message);
-      return z.array(refundRowSchema).parse(data ?? []);
+      const rows = z.array(refundRowSchema).parse(data ?? []);
+      // A finance-only Accountant reads no students rows (S3 / B25): names from the labels RPC.
+      return fillStudentEmbeds(supabase, rows, (r) => r.students, nameAndAdmissionEmbed);
     },
     // A PROCESSING gateway refund can be confirmed by webhook at any time.
     refetchInterval: (query) =>

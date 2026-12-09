@@ -81,7 +81,7 @@ export function OccupancyRing({
           r={r}
           fill="none"
           strokeWidth={stroke}
-          className="stroke-muted"
+          className="stroke-muted dark:stroke-border"
         />
         <circle
           cx={size / 2}

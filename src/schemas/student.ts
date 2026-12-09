@@ -115,6 +115,9 @@ export const allocationCreateSchema = z.object({
   billing_cycle_day: z.number().int().min(1).max(28).default(1),
   lock_in_until: z.string().date().optional().or(z.literal("")),
   notice_period_days: z.number().int().min(0).default(30),
+  // One uuid per allocation draft, resent on every retry: fn_allocate_student_bed (BED1) returns the
+  // original allocation instead of creating a second one when a lost response is retried.
+  client_request_id: z.string().uuid().optional(),
 });
 
 // PRD 6.2.3 one-tap bed swap — moves a student's existing open allocation to

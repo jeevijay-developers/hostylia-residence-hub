@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
+import { fillStudentEmbeds, nameAndAdmissionEmbed } from "@/lib/student-finance-directory";
 import { formatInr } from "@/lib/finance";
 import { decideRefund } from "@/lib/finance.functions";
 import { fullDate } from "@/lib/property-finance";
@@ -69,7 +70,8 @@ export function RefundApprovalList({ propertyId }: { propertyId: string }) {
         .eq("status", "PENDING_APPROVAL")
         .order("initiated_at", { ascending: false });
       if (error) throw new Error("We couldn't load refund requests. Please try again.");
-      return data ?? [];
+      // A finance-only Accountant reads no students rows (S3 / B25): names from the labels RPC.
+      return fillStudentEmbeds(supabase, data ?? [], (r) => r.students, nameAndAdmissionEmbed);
     },
   });
   const rows = q.data ?? [];
@@ -220,8 +222,8 @@ function RefundDecisionDialog({
     onError: (e) => toast.error(getErrorMessage(e, "Could not record the decision")),
   });
 
-  const noteError =
-    isReject && note.trim().length < 3 ? "Give a reason (at least 3 characters)" : null;
+  // fn_approve_refund requires a reason (3-500 chars) for both approve and reject (maker-checker audit).
+  const noteError = note.trim().length < 3 ? "Give a reason (at least 3 characters)" : null;
 
   return (
     <Dialog open={!!refund} onOpenChange={(o) => (!o && m.isPending ? undefined : onOpenChange(o))}>
@@ -240,7 +242,7 @@ function RefundDecisionDialog({
               ? `${formatInr(refund.amount_paise)} to ${refund.students?.full_name ?? "this resident"}. ${
                   isReject
                     ? "The requester will see your reason."
-                    : "Once approved it can be processed and paid out."
+                    : "Once approved it can be processed and paid out. Your reason is kept with the decision."
                 }`
               : null}
           </DialogDescription>
@@ -255,8 +257,8 @@ function RefundDecisionDialog({
         ) : null}
         <div className="space-y-1.5">
           <Label htmlFor="refund-decision-note">
-            {isReject ? "Reason" : "Note (optional)"}
-            {isReject ? <span className="ml-0.5 text-destructive">*</span> : null}
+            Reason
+            <span className="ml-0.5 text-destructive">*</span>
           </Label>
           <Textarea
             id="refund-decision-note"

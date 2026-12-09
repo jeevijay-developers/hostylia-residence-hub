@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { recordManualPayment } from "@/lib/finance.functions";
+import { useIntentKey } from "@/lib/idempotency";
 import { formatIstDate } from "@/lib/ist";
 import { useStudentForEdit } from "@/lib/property-students";
 import { formatRupees, paiseToRupeesText } from "@/lib/student-placement";
@@ -105,6 +106,7 @@ export function RecordPaymentDialog({
     [owedInvoices],
   );
   const recordFn = useServerFn(recordManualPayment);
+  const intent = useIntentKey();
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -113,10 +115,11 @@ export function RecordPaymentDialog({
   // Closing discards the draft so the next student starts clean.
   useEffect(() => {
     if (!open) {
+      intent.reset();
       setForm(EMPTY_FORM);
       setIsSubmitted(false);
     }
-  }, [open]);
+  }, [open, intent]);
 
   // With a single unpaid invoice there is nothing to choose.
   useEffect(() => {
@@ -163,18 +166,20 @@ export function RecordPaymentDialog({
     mutationFn: async () => {
       const { payment } = validation;
       if (!selected || !payment) throw new Error("Check the highlighted fields");
+      const body = {
+        invoice_id: selected.id,
+        mode: payment.mode,
+        amount_paise: payment.amount_paise,
+        offline_reference: payment.reference ?? "",
+        cheque_date: payment.cheque_date ?? "",
+        notes: form.notes.trim(),
+      };
       return recordFn({
-        data: {
-          invoice_id: selected.id,
-          mode: payment.mode,
-          amount_paise: payment.amount_paise,
-          offline_reference: payment.reference ?? "",
-          cheque_date: payment.cheque_date ?? "",
-          notes: form.notes.trim(),
-        },
+        data: { ...body, idempotency_key: intent.keyFor(JSON.stringify(body)) },
       });
     },
     onSuccess: async (out) => {
+      intent.reset();
       toast.success(`Payment recorded: ${out.payment_number}`, {
         description: `${studentName} — receipt is being generated.`,
       });

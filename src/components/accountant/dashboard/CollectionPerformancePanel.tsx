@@ -3,7 +3,7 @@ import { ChevronRight, Gauge, Percent, RotateCw, Timer } from "lucide-react";
 
 import { IconTile } from "@/components/student/ui";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BriefPanel } from "@/components/warden/brief/BriefPanel";
+import { BriefPanel, type BriefPanelVariant } from "@/components/warden/brief/BriefPanel";
 
 export interface CollectionPerformancePanelProps {
   /**
@@ -21,6 +21,8 @@ export interface CollectionPerformancePanelProps {
   /** Shows "View full report" (only when the accountant may open Reports). */
   canOpenReports: boolean;
   as?: "h2" | "h3";
+  /** "soft" = phone/tablet card (default); "card" = desktop shadcn Card. */
+  variant?: BriefPanelVariant;
   className?: string;
 }
 
@@ -38,6 +40,7 @@ export function CollectionPerformancePanel({
   isRateLoading,
   canOpenReports,
   as = "h2",
+  variant = "soft",
   className,
 }: CollectionPerformancePanelProps) {
   const rate = Math.min(100, Math.max(0, collectionRatePct));
@@ -48,6 +51,8 @@ export function CollectionPerformancePanel({
       tone="violet"
       title="Collection performance"
       as={as}
+      description="DSO and collection rate"
+      variant={variant}
       className={className}
     >
       <div className="space-y-4">

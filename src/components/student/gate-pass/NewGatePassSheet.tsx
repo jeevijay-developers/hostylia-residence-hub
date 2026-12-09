@@ -252,7 +252,7 @@ function PickerField({
           type={type}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="pr-8 scheme-dark [&::-webkit-calendar-picker-indicator]:hidden"
+          className="pr-8 scheme-light dark:scheme-dark [&::-webkit-calendar-picker-indicator]:hidden"
         />
         <button
           type="button"

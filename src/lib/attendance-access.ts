@@ -9,8 +9,10 @@ import { linkOptions } from "@tanstack/react-router";
  * (can_{view,create,edit,delete}_attendance), which the workspace also asks
  * per block through getAttendanceScope.
  *
- * "accountant" is /accountant/attendance, which has always reused the Warden
- * page for an Accountant granted Attendance.
+ * "accountant" is /accountant/attendance, which reused the Warden page for an
+ * Accountant granted Attendance. Under the staff permission catalog (PRM1)
+ * attendance keys are Warden-only, so an Accountant can no longer be granted
+ * it and the route's attendance_view guard always refuses them.
  */
 export type AttendanceArea = "admin" | "warden" | "accountant";
 
@@ -26,8 +28,8 @@ export interface AttendancePermissions {
   /** The monthly attendance summary (Reports module: reports_view). */
   canViewReports: boolean;
   /**
-   * Link roster names to the student's profile. Admin and Warden: always. Accountant: only with a
-   * student key (students-access.ts accountantCanOpenStudentProfile), matching the
+   * Link roster names to the student's profile. Admin and Warden: always. Accountant: never under
+   * PRM1 (students-access.ts accountantCanOpenStudentProfile), matching the
    * /accountant/students/$id route guard.
    */
   canOpenStudent: boolean;

@@ -40,13 +40,14 @@ const STATIC_ROUTES: Record<string, WardenRouteMeta> = {
   "/warden/rooms-beds": { title: "Rooms & Beds", backTo: "/warden/allocations" },
   "/warden/mess": { title: "Mess", backTo: WARDEN_HOME },
   "/warden/notices": { title: "Notices", backTo: WARDEN_HOME },
-  "/warden/staff": { title: "Staff", backTo: WARDEN_HOME },
   "/warden/reports": { title: "Reports", backTo: WARDEN_HOME },
   "/warden/activity": { title: "Recent Activity", backTo: WARDEN_HOME },
   // Finance landing + its sub-pages.
   "/warden/finance": { title: "Finance", backTo: WARDEN_HOME },
   "/warden/fee-plans": { title: "Fee Templates", backTo: WARDEN_FINANCE },
-  "/warden/invoices": { title: "Invoices", backTo: WARDEN_FINANCE },
+  // Cash collection (the Warden's only finance page; /warden/finance redirects here, so Back goes
+  // Home — going "back" to /warden/finance would bounce straight back to this page).
+  "/warden/invoices": { title: "Collect Payments", backTo: WARDEN_HOME },
   "/warden/payments": { title: "Payments", backTo: WARDEN_FINANCE },
   "/warden/refunds": { title: "Refunds", backTo: WARDEN_FINANCE },
   "/warden/revenue": { title: "Revenue & Collections", backTo: WARDEN_FINANCE },

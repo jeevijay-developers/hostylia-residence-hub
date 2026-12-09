@@ -133,7 +133,9 @@ export function CityCombobox({
                 onMouseEnter={() => setActive(i)}
                 className={cn(
                   "flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2",
-                  i === active ? "bg-accent text-accent-foreground" : "text-foreground",
+                  i === active
+                    ? "bg-accent text-accent-foreground dark:bg-primary/15"
+                    : "text-foreground",
                 )}
               >
                 <span className="font-medium">{s.city}</span>

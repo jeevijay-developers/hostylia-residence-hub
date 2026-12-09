@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { reissueGatePassQrToken } from "@/lib/operations.functions";
 import { cn } from "@/lib/utils";
+import { GatePassManualCode } from "./GatePassManualCode";
 import { randomHex, sha256Hex, type GatePassRow } from "./gate-pass-status";
 
 /**
@@ -16,6 +17,8 @@ import { randomHex, sha256Hex, type GatePassRow } from "./gate-pass-status";
  * QR shown before — so this runs only here, on the details page, and
  * staleTime/gcTime: Infinity keeps it to once per (pass, page load).
  * Mount only when the student can write and the pass is APPROVED / ACTIVE.
+ * Once GPM1 is live the same call also returns the pass's manual code (issued
+ * and rotated together with the QR); before that `manualCode` is null.
  */
 function useGatePassQr(passId: string) {
   const reissue = useServerFn(reissueGatePassQrToken);
@@ -26,12 +29,12 @@ function useGatePassQr(passId: string) {
     queryFn: async () => {
       const token = randomHex(24);
       const hash = await sha256Hex(token);
-      await reissue({ data: { pass_id: passId, qr_token_hash: hash } });
+      const issued = await reissue({ data: { pass_id: passId, qr_token_hash: hash } });
       const dataUrl = await QRCode.toDataURL(JSON.stringify({ id: passId, t: token }), {
         width: 512,
         margin: 2,
       });
-      return { dataUrl, token };
+      return { dataUrl, token, manualCode: issued.manual_code };
     },
   });
 }
@@ -54,8 +57,15 @@ export function GatePassQrCard({ pass }: { pass: GatePassRow }) {
       {/* Row layout (QR | dashed divider | text) as in the mockup on normal phones;
           stacks only below 380px, where the text column would be too narrow. */}
       <div className="flex flex-col items-center gap-4 rounded-xl bg-primary/5 p-4 min-[380px]:flex-row min-[380px]:gap-3 min-[380px]:p-3 sm:gap-5 sm:p-5">
-        {/* QR codes need a light quiet zone to scan, so this tile stays white in dark mode. */}
-        <div className="grid h-40 w-40 shrink-0 place-items-center rounded-2xl bg-white p-2.5 shadow-sm min-[380px]:h-32 min-[380px]:w-32 sm:h-40 sm:w-40 sm:p-3">
+        {/* QR codes need a light quiet zone to scan, so this tile stays white in dark mode.
+            Only the error state (no QR to scan) drops to a dark surface in dark mode, where
+            the brightened destructive icon would otherwise sit at under 3:1 on white. */}
+        <div
+          className={cn(
+            "grid h-40 w-40 shrink-0 place-items-center rounded-2xl bg-white p-2.5 shadow-sm min-[380px]:h-32 min-[380px]:w-32 sm:h-40 sm:w-40 sm:p-3",
+            !qrQ.isLoading && !qrQ.data && "dark:bg-muted",
+          )}
+        >
           {qrQ.isLoading ? (
             <Skeleton className="h-full w-full rounded-lg" aria-label="Preparing QR" />
           ) : qrQ.data ? (
@@ -114,13 +124,18 @@ export function GatePassQrCard({ pass }: { pass: GatePassRow }) {
                 Download Pass
               </Button>
               <p className="mt-3 text-xs text-muted-foreground">
-                A new QR is issued each time this page is freshly opened, and older ones (including
-                downloads) stop working.
+                {qrQ.data?.manualCode
+                  ? "A new QR and manual code are issued each time this page is freshly opened, and older ones (including downloads) stop working."
+                  : "A new QR is issued each time this page is freshly opened, and older ones (including downloads) stop working."}
               </p>
             </>
           )}
         </div>
       </div>
+
+      {qrQ.data?.manualCode && pass.pass_number ? (
+        <GatePassManualCode passNumber={pass.pass_number} manualCode={qrQ.data.manualCode} />
+      ) : null}
     </section>
   );
 }

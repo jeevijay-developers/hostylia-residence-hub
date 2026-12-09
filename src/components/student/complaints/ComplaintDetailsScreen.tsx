@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
 import { softCardClasses } from "@/components/student/ui";
 import { KycGateNotice } from "@/components/students/KycGateNotice";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,8 @@ import {
 } from "./queries";
 
 const PAGE_CLASSES = "mx-auto w-full max-w-3xl space-y-4";
+/** Loaded page: the same max-w-6xl frame as the other dashboards, split from `lg`. */
+const SPLIT_PAGE_CLASSES = "mx-auto w-full max-w-6xl";
 
 /**
  * The top bar shows the visible title and back button; keep an h1 for the
@@ -139,12 +142,16 @@ export function ComplaintDetailsScreen({
 
   if (!complaint) {
     return (
-      <div className={PAGE_CLASSES} aria-busy="true">
+      <div className={cn(SPLIT_PAGE_CLASSES, parentSplitClasses)} aria-busy="true">
         {baseHeader}
-        <Skeleton className="h-32 w-full rounded-3xl" />
-        <Skeleton className="h-64 w-full rounded-2xl" />
-        <Skeleton className="h-72 w-full rounded-2xl" />
-        <Skeleton className="h-24 w-full rounded-2xl" />
+        <div className={parentColumnClasses.main}>
+          <Skeleton className="h-32 w-full rounded-3xl" />
+          <Skeleton className="h-72 w-full rounded-2xl" />
+        </div>
+        <div className={parentColumnClasses.side}>
+          <Skeleton className="h-64 w-full rounded-2xl" />
+          <Skeleton className="h-24 w-full rounded-2xl" />
+        </div>
       </div>
     );
   }
@@ -278,34 +285,58 @@ function ComplaintDetailsBody({
     ) : null;
 
   return (
-    <div className={PAGE_CLASSES}>
+    // Desktop (`lg`): summary, conversation and the student's actions in the
+    // main column; timeline, details and attachments in the side column.
+    // Phones keep the previous single-column order via `order-*`.
+    <div className={cn(SPLIT_PAGE_CLASSES, parentSplitClasses, "gap-4 lg:gap-6")}>
       <ScreenHeading />
 
-      {/* The "more" menu sits beside the status pill in the summary card. */}
-      <ComplaintSummaryCard complaint={complaint} action={actions} />
-      <ComplaintStatusTimeline complaint={complaint} headingRef={timelineHeadingRef} />
-      <ComplaintInfoCard complaint={complaint} />
-      <ComplaintAttachments complaintId={complaint.id} />
+      <div className={cn(parentColumnClasses.main, "lg:gap-4")}>
+        {/* The "more" menu sits beside the status pill in the summary card. */}
+        <div className="order-1 lg:order-none">
+          <ComplaintSummaryCard complaint={complaint} action={actions} />
+        </div>
 
-      {!access.isLoading && access.canEdit && !access.kycComplete ? (
-        <KycGateNotice message="Complete your KYC to comment on, reopen or rate this complaint." />
-      ) : null}
+        {!access.isLoading && access.canEdit && !access.kycComplete ? (
+          <div className="order-5 lg:order-none">
+            <KycGateNotice message="Complete your KYC to comment on, reopen or rate this complaint." />
+          </div>
+        ) : null}
 
-      <ComplaintConversation
-        complaint={complaint}
-        canWrite={canWrite}
-        focusRequest={composeRequest}
-      />
+        <div className="order-6 lg:order-none">
+          <ComplaintConversation
+            complaint={complaint}
+            canWrite={canWrite}
+            focusRequest={composeRequest}
+          />
+        </div>
 
-      <ComplaintRatingCard complaint={complaint} canWrite={canWrite} />
+        <div className="order-7 empty:hidden lg:order-none">
+          <ComplaintRatingCard complaint={complaint} canWrite={canWrite} />
+        </div>
 
-      {canReopen ? (
-        <ReopenComplaintButton
-          complaint={complaint}
-          buttonRef={reopenButtonRef}
-          onReopen={() => openReopen("button")}
-        />
-      ) : null}
+        {canReopen ? (
+          <div className="order-8 lg:order-none">
+            <ReopenComplaintButton
+              complaint={complaint}
+              buttonRef={reopenButtonRef}
+              onReopen={() => openReopen("button")}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      <div className={cn(parentColumnClasses.side, "lg:gap-4")}>
+        <div className="order-2 lg:order-none">
+          <ComplaintStatusTimeline complaint={complaint} headingRef={timelineHeadingRef} />
+        </div>
+        <div className="order-3 lg:order-none">
+          <ComplaintInfoCard complaint={complaint} />
+        </div>
+        <div className="order-4 empty:hidden lg:order-none">
+          <ComplaintAttachments complaintId={complaint.id} />
+        </div>
+      </div>
       {/* Stays mounted after a successful reopen so it can close normally and
           hand focus to the timeline heading. */}
       {canWrite ? (

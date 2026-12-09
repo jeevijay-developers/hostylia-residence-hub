@@ -11,12 +11,28 @@ export const ALREADY_REGISTERED_MESSAGE =
 type PhoneRegistrationState =
   "none" | "auth_exact" | "auth_variant" | "profile_only" | "unavailable";
 
-async function getPhoneRegistrationState(phone: string): Promise<PhoneRegistrationState> {
-  // Untyped client: phone_registration_state is service-role-only and not part
-  // of the generated Database types.
-  const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-    auth: { persistSession: false, autoRefreshToken: false },
+/**
+ * Service-role client for the two privileged checks below (server-only: this
+ * file only runs inside createServerFn handlers; never expose the key through
+ * a VITE_ variable or client code). Untyped: phone_registration_state is
+ * service-role-only and not part of the generated Database types. Returns null
+ * when the server is missing its env, so callers can fail closed with a message.
+ */
+function createServiceClient() {
+  const url = process.env.SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) {
+    console.error("auth-otp: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY missing");
+    return null;
+  }
+  return createClient(url, serviceKey, {
+    auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
   });
+}
+
+async function getPhoneRegistrationState(phone: string): Promise<PhoneRegistrationState> {
+  const admin = createServiceClient();
+  if (!admin) return "unavailable";
   const { data, error } = await admin.rpc("phone_registration_state", { p_phone: phone });
   if (error) {
     console.error("phone_registration_state failed", error.message);
@@ -47,6 +63,11 @@ const sendOtpSchema = z.object({
 /**
  * Rate-limited phone OTP send.
  * Bucket key: `otp:<phone>` — max 5 sends per 10 minutes.
+ *
+ * Mobile counterpart: the `send-phone-otp` Edge Function (login intent only),
+ * which uses the same phone rule, buckets and phone_registration_state checks
+ * (plus an `otp-ip:<ip>` bucket). send-sms-hook also enforces `otp-hook:<phone>`
+ * for every OTP SMS, whichever path triggered it. Keep them in step.
  */
 export const sendPhoneOtp = createServerFn({ method: "POST" })
   .validator((data) => sendOtpSchema.parse(data))
@@ -108,7 +129,19 @@ export const sendPhoneOtp = createServerFn({ method: "POST" })
     // reliably carry a thrown Error's `.message` across the server-fn
     // boundary). Returning a structured result sidesteps that entirely.
     try {
-      const { data: allowed, error: rlErr } = await supabase.rpc("check_rate_limit", {
+      // check_rate_limit is service_role only (QA BWR-2 / contract S5:
+      // 20261208092500 revokes it from anon/authenticated, because a caller
+      // choosing the bucket key could pre-drain another phone's OTP buckets).
+      // So the limit runs through the service-role client; the publishable-key
+      // client above is kept only for signInWithOtp.
+      const admin = createServiceClient();
+      if (!admin) {
+        return {
+          ok: false as const,
+          message: "Could not verify this phone number right now. Please try again.",
+        };
+      }
+      const { data: allowed, error: rlErr } = await admin.rpc("check_rate_limit", {
         p_bucket_key: `otp:${phone}`,
         p_limit: OTP_LIMIT,
         p_window_seconds: OTP_WINDOW_SECONDS,
@@ -117,7 +150,7 @@ export const sendPhoneOtp = createServerFn({ method: "POST" })
       if (rlErr) {
         return { ok: false as const, message: `Rate limit check failed: ${rlErr.message}` };
       }
-      if (!allowed) {
+      if (allowed !== true) {
         return {
           ok: false as const,
           message: "Too many OTP requests. Please wait a few minutes and try again.",

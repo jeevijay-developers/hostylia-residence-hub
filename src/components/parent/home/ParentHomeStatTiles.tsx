@@ -46,10 +46,22 @@ function StatusValue({
 }
 
 /**
- * Home 2x2 stat tiles for the selected child. Each tile is mounted only when
- * its guardian flag is on (so its query never runs otherwise); hidden tiles
- * leave no hole — an odd last tile spans both columns. Renders nothing when
- * every flag is off.
+ * Columns by visible tile count. Phones: two columns, an odd last tile spans
+ * the row. Desktop (the tiles sit in the two-thirds column beside the child
+ * card): three tiles go three across, otherwise 2x2; rows share the height so
+ * the grid lines up with the child card next to it.
+ */
+const TILE_GRID_CLASSES: Record<number, string> = {
+  1: "grid-cols-1",
+  2: "grid-cols-2",
+  3: "grid-cols-2 lg:grid-cols-3 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1",
+  4: "grid-cols-2",
+};
+
+/**
+ * Home stat tiles for the selected child. Each tile is mounted only when its
+ * guardian flag is on (so its query never runs otherwise); hidden tiles leave
+ * no hole. Renders nothing when every flag is off.
  */
 export function ParentHomeStatTiles({ child }: { child: ParentChild }) {
   const { t } = useTranslation();
@@ -69,14 +81,15 @@ export function ParentHomeStatTiles({ child }: { child: ParentChild }) {
   if (tiles.length === 0) return null;
 
   return (
-    <ul className="grid grid-cols-2 gap-3 sm:gap-4" aria-label={t("parent.home.statsLabel")}>
-      {tiles.map((tile, i) => (
-        <li
-          key={tile.key}
-          className={cn(i === tiles.length - 1 && tiles.length % 2 === 1 && "col-span-2")}
-        >
-          {tile.node}
-        </li>
+    <ul
+      className={cn(
+        "grid gap-3 sm:gap-4 lg:h-full lg:auto-rows-fr",
+        TILE_GRID_CLASSES[tiles.length],
+      )}
+      aria-label={t("parent.home.statsLabel")}
+    >
+      {tiles.map((tile) => (
+        <li key={tile.key}>{tile.node}</li>
       ))}
     </ul>
   );

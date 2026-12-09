@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AlertCircle, RotateCw, UserX, type LucideIcon } from "lucide-react";
 
+import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
 import { softCardClasses } from "@/components/student/ui";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -29,16 +30,21 @@ export function ComplaintStudentBoundary({
 
   if (q.isLoading) {
     return (
-      <div className="mx-auto w-full max-w-3xl space-y-4" aria-busy="true">
+      // Same two-column shape as the complaint screens on desktop.
+      <div className={cn("mx-auto w-full max-w-6xl", parentSplitClasses)} aria-busy="true">
         <h1 className="sr-only">{title}</h1>
         <span className="sr-only">Loading complaints…</span>
-        <Skeleton className="h-32 w-full rounded-3xl" />
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-24 rounded-2xl" />
-          ))}
+        <div className={parentColumnClasses.side}>
+          <Skeleton className="h-32 w-full rounded-3xl" />
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-24 rounded-2xl" />
+            ))}
+          </div>
         </div>
-        <Skeleton className="h-48 w-full rounded-2xl" />
+        <div className={parentColumnClasses.main}>
+          <Skeleton className="h-64 w-full rounded-2xl" />
+        </div>
       </div>
     );
   }
