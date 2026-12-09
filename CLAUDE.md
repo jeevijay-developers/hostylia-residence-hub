@@ -95,11 +95,14 @@ Never put Supabase server data in Zustand, and never treat query cache as an aut
 TanStack Query keys should be scoped by tenant+property; invalidate only affected queries; clear cache
 on logout; no optimistic updates for finance mutations.
 
-**i18n** — `src/i18n/index.ts`, i18next + react-i18next, two locales only: `en`/`hi`, loaded eagerly
-from `en.json`/`hi.json`. Locale persisted via `hostylia_locale` cookie (not localStorage), 1yr,
-`SameSite=Lax`. Translation coverage is still partial — `en.json` currently only has `common`,
-`language`, `auth`, `parent` namespaces despite far more of the app being built; don't assume every
-string is already wired for i18n.
+**i18n** — **English only** (owner decision D-EN, 2026-12-08; supersedes the en/hi requirement still
+described in `docs/PRD.md`/`RULES.md`/`DESIGN.md`/`ARCHITECTURE.md`/`PHASES.md`). This covers the web
+app, the mobile app and every notification/push/SMS — there is no Hindi locale, no `hi.json`, no
+language switcher, no `hostylia_locale` cookie and no server-side localization of notifications. Don't
+reintroduce any of them without a new owner decision. `src/i18n/index.ts` still initialises i18next +
+react-i18next with a single `en` resource (`en.json`, fixed `lng: "en"`), so screens keep using `t()`
+keys. Coverage is partial — `en.json` only has `common`, `auth`, `parent` namespaces; plain English
+literals elsewhere are fine.
 
 **Multi-tenancy / DB shape** — `Tenant → Organization → Property → Block(optional) → Floor → Room →
 Bed`. Tenant ≠ Organization by design (Tenant = Hostylia billing/subscription account, Organization =
@@ -117,6 +120,27 @@ for full detail before adding/modifying tables.
 **RLS** — mandatory (`enable row level security` + `force row level security`) on every tenant-owned
 table, never disabled "temporarily." Policies built from helper functions (`current_profile_id()`,
 `current_tenant_id()`, `has_role()`, `has_property_access()`, `has_block_access()`, `is_guardian_of()`).
+SECURITY DEFINER helpers that take a user id (`has_tenant_role(_user_id, …)`, `can_view_*`, …) live in the
+unexposed `private` schema (migration `20261208092700`); the same names in `public` are caller-only
+wrappers (a client may only ask about itself). Only SECURITY DEFINER code (incl. definer triggers),
+`service_role` and cron may ask a wrapper about another user — a SECURITY INVOKER trigger/function runs
+as the client role and gets false/NULL for anyone but `auth.uid()`, so it must call `private.<fn>` directly.
+Put new user-id helpers in `private` and call `private.fn(auth.uid(), …)` from policies; inside a private
+helper call other helpers as `private.<fn>`, never `public.<fn>`; give every new `private` function its
+own `REVOKE ALL … FROM PUBLIC` + explicit GRANTs (a per-schema default-privilege revoke does nothing);
+never `CREATE OR REPLACE` a public wrapper with a helper body.
+Hot-table SELECT/ALL policies (students, attendance, invoices, payments, complaints, gate_passes,
+allocations, gate_events, messages/conversations) use the set-based `private.rls_my_*` helpers instead (no
+user-id argument, they read `auth.uid()` themselves; migration `20261208092900`), and policies wrap
+`auth.uid()` as `(SELECT auth.uid())`. Those set helpers stay equivalent only while every helper they call
+(the ones whose COMMENT carries `RLS-PERF shape`) can only be true through the caller's own rows: an
+`EXISTS` over the caller's `role_assignments` (`property_id IS NULL OR = P`, `block_id IS NULL OR = B`,
+conditions on `ra` columns and constants only) for the staff helpers; `students.profile_id = caller` for
+the student helpers (`is_owning_student`, `can_student_view_*`); a `student_guardians` link to
+`guardians.profile_id = caller` for the parent helpers (`is_viewing_parent`, `is_guardian_of_student`,
+`can_guardian_view_child_profile`); an active `conversation_participants` row of the caller for
+`can_access_conversation`. No condition on other tables, no NULL-as-wildcard for P / B — keep that body
+shape when editing them.
 Parent access requires `student_guardians.guardian_id` linkage AND `portal_access_enabled = true` AND
 `unlinked_at is null` — never infer parent access from same-property/tenant/surname/phone. RLS cannot do
 column-level filtering — an Accountant's "finance-only" view of student data needs a secure view, not
