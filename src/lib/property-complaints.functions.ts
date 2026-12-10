@@ -200,7 +200,7 @@ async function writeAudit(row: {
   entity_id: string;
   before_data: Json | null;
   after_data: Json | null;
-  metadata?: Json;
+  metadata?: NonNullable<Json>;
   entity_type?: string;
 }) {
   try {
