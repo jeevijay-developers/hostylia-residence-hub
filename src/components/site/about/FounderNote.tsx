@@ -26,7 +26,7 @@ export function FounderNote() {
             height={photo.h}
             loading="lazy"
             decoding="async"
-            className="mx-auto aspect-[4/5] w-48 rounded-3xl object-cover shadow-card-ambient ring-4 ring-card md:w-56"
+            className="mx-auto aspect-[3/4] w-48 rounded-3xl object-cover object-top shadow-card-ambient ring-4 ring-card md:w-56"
           />
           <div>
             <Quote className="size-8 text-brand-green" aria-hidden />
