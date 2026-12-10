@@ -3,6 +3,13 @@ import { useServerFn } from "@tanstack/react-start";
 
 import { supabase } from "@/integrations/supabase/client";
 import { BED_HOLDING } from "@/lib/rooms-beds";
+import {
+  fetchStudentFinanceCounts,
+  fetchStudentFinanceDirectory,
+  fillStudentEmbeds,
+  nameAndAdmissionEmbed,
+  StudentFinanceDirectoryUnavailableError,
+} from "@/lib/student-finance-directory";
 import { getStudentForEdit, type StudentEditSnapshot } from "@/lib/student-admin.functions";
 
 /**
@@ -22,6 +29,17 @@ export const STUDENT_FILTERS = [
   "ARCHIVED",
 ] as const;
 export type StudentFilter = (typeof STUDENT_FILTERS)[number];
+
+/**
+ * Where the Students tab reads student rows from.
+ * - "table": the `students` table through RLS (Hostel Admin, Warden, an Accountant granted a student
+ *   key), with contact details and guardians.
+ * - "finance": the accountant-safe finance directory (S3 / B25, `fn_student_finance_directory` /
+ *   `fn_student_finance_counts`): name, admission number, status, stay and dues only. A finance-only
+ *   Accountant reads no `students` rows since B25. Before B25 is deployed the RPCs are missing and the
+ *   "table" read (which then still works for them) is used instead.
+ */
+export type StudentDataSource = "table" | "finance";
 
 export const DIRECTORY_PAGE_SIZE = 8;
 export const KYC_PAGE_SIZE = 3;
@@ -50,11 +68,28 @@ export interface StudentCounts {
   archived: number;
 }
 
-export function useStudentCounts(propertyId: string) {
+export function useStudentCounts(propertyId: string, source: StudentDataSource = "table") {
   return useQuery({
-    queryKey: ["students-tab", propertyId, "counts"],
+    queryKey: ["students-tab", propertyId, "counts", source],
     enabled: !!propertyId,
     queryFn: async (): Promise<StudentCounts> => {
+      if (source === "finance") {
+        try {
+          const c = await fetchStudentFinanceCounts(supabase, propertyId);
+          return {
+            total: c.total,
+            applicant: c.applicant,
+            verified: c.verified,
+            active: c.active,
+            noticeGiven: c.notice_given,
+            movedOut: c.moved_out,
+            rejected: c.rejected,
+            archived: c.archived,
+          };
+        } catch (e) {
+          if (!(e instanceof StudentFinanceDirectoryUnavailableError)) throw e;
+        }
+      }
       const count = (opts: { status?: string; archived?: boolean } = {}) => {
         let q = supabase
           .from("students")
@@ -105,15 +140,95 @@ export interface StudentDirectoryRow {
   dues: DuesState;
 }
 
+/**
+ * Dues for the students on screen, read through invoices RLS (can_view_invoices). A failed read shows
+ * "Not billed" rather than a wrong amount, as before.
+ */
+async function loadDues(ids: string[]): Promise<(studentId: string, status: string) => DuesState> {
+  const invoicesRes = ids.length
+    ? await supabase
+        .from("invoices")
+        .select("student_id, status, balance_paise")
+        .in("student_id", ids)
+        .is("deleted_at", null)
+        .in("status", BILLED_INVOICE)
+        .limit(2000)
+    : null;
+  const due = new Map<string, number>();
+  const billed = new Set<string>();
+  for (const inv of invoicesRes?.data ?? []) {
+    billed.add(inv.student_id);
+    if (OPEN_INVOICE.includes(inv.status) && inv.balance_paise > 0) {
+      due.set(inv.student_id, (due.get(inv.student_id) ?? 0) + inv.balance_paise);
+    }
+  }
+  return (studentId, status) => {
+    const owed = due.get(studentId) ?? 0;
+    if (invoicesRes?.error || !billed.has(studentId)) return { kind: "NOT_BILLED" };
+    if (owed > 0) return { kind: "DUE", paise: owed };
+    return status === "MOVED_OUT" ? { kind: "SETTLED" } : { kind: "PAID" };
+  };
+}
+
+/** One directory page from the finance directory (B25): no contact details, no guardian. */
+async function financeDirectoryPage(
+  propertyId: string,
+  opts: { q: string; filter: StudentFilter; page: number },
+): Promise<{ rows: StudentDirectoryRow[]; total: number }> {
+  const page = await fetchStudentFinanceDirectory(supabase, {
+    propertyId,
+    search: sanitizeSearch(opts.q),
+    filter: opts.filter,
+    // Same order as the table read: newest first.
+    sort: "RECENT",
+    offset: opts.page * DIRECTORY_PAGE_SIZE,
+    limit: DIRECTORY_PAGE_SIZE,
+  });
+  const duesOf = await loadDues(page.rows.map((r) => r.student_id));
+  return {
+    total: page.total,
+    rows: page.rows.map((l): StudentDirectoryRow => ({
+      id: l.student_id,
+      full_name: l.full_name,
+      email: null,
+      phone: null,
+      admission_number: l.admission_number,
+      status: l.status,
+      isLinked: l.has_portal_account,
+      archivedAt: l.archived_at,
+      guardian: null,
+      stay:
+        l.has_open_allocation && l.allocation_id && l.allocation_status
+          ? {
+              allocationId: l.allocation_id,
+              allocationStatus: l.allocation_status,
+              room: l.room_number ?? "—",
+              bed: l.bed_code ?? "—",
+            }
+          : null,
+      hasOpenAllocation: l.has_open_allocation,
+      dues: duesOf(l.student_id, l.status),
+    })),
+  };
+}
+
 export function useStudentsDirectory(
   propertyId: string,
   opts: { q: string; filter: StudentFilter; page: number },
+  source: StudentDataSource = "table",
 ) {
   return useQuery({
-    queryKey: ["students-tab", propertyId, "directory", opts.q, opts.filter, opts.page],
+    queryKey: ["students-tab", propertyId, "directory", opts.q, opts.filter, opts.page, source],
     enabled: !!propertyId,
     placeholderData: keepPreviousData,
     queryFn: async (): Promise<{ rows: StudentDirectoryRow[]; total: number }> => {
+      if (source === "finance") {
+        try {
+          return await financeDirectoryPage(propertyId, opts);
+        } catch (e) {
+          if (!(e instanceof StudentFinanceDirectoryUnavailableError)) throw e;
+        }
+      }
       const from = opts.page * DIRECTORY_PAGE_SIZE;
       const term = sanitizeSearch(opts.q);
       let query = supabase
@@ -148,23 +263,7 @@ export function useStudentsDirectory(
       const students = data ?? [];
       const ids = students.map((s) => s.id);
 
-      const invoicesRes = ids.length
-        ? await supabase
-            .from("invoices")
-            .select("student_id, status, balance_paise")
-            .in("student_id", ids)
-            .is("deleted_at", null)
-            .in("status", BILLED_INVOICE)
-            .limit(2000)
-        : null;
-      const due = new Map<string, number>();
-      const billed = new Set<string>();
-      for (const inv of invoicesRes?.data ?? []) {
-        billed.add(inv.student_id);
-        if (OPEN_INVOICE.includes(inv.status) && inv.balance_paise > 0) {
-          due.set(inv.student_id, (due.get(inv.student_id) ?? 0) + inv.balance_paise);
-        }
-      }
+      const duesOf = await loadDues(ids);
 
       const rows = students.map((s): StudentDirectoryRow => {
         const open = (s.allocations ?? []).find(
@@ -172,7 +271,6 @@ export function useStudentsDirectory(
         );
         const links = (s.student_guardians ?? []).filter((g) => !g.unlinked_at && g.guardians);
         const link = links.find((g) => g.is_primary) ?? links[0];
-        const owed = due.get(s.id) ?? 0;
         return {
           id: s.id,
           full_name: s.full_name,
@@ -198,14 +296,7 @@ export function useStudentsDirectory(
               }
             : null,
           hasOpenAllocation: !!open,
-          dues:
-            invoicesRes?.error || !billed.has(s.id)
-              ? { kind: "NOT_BILLED" }
-              : owed > 0
-                ? { kind: "DUE", paise: owed }
-                : s.status === "MOVED_OUT"
-                  ? { kind: "SETTLED" }
-                  : { kind: "PAID" },
+          dues: duesOf(s.id, s.status),
         };
       });
       return { rows, total: count ?? 0 };
@@ -296,7 +387,7 @@ export function usePropertyMoveOutNotices(tenantId: string, propertyId: string, 
       const { data, error, count } = await supabase
         .from("allocations")
         .select(
-          "id, status, requested_move_out_date, notice_given_at, students(id, full_name, admission_number), rooms(room_number), beds(code)",
+          "id, status, requested_move_out_date, notice_given_at, student_id, students(id, full_name, admission_number), rooms(room_number), beds(code)",
           { count: "exact" },
         )
         .eq("tenant_id", tenantId)
@@ -307,9 +398,20 @@ export function usePropertyMoveOutNotices(tenantId: string, propertyId: string, 
         .order("id")
         .range(from, from + MOVE_OUT_PAGE_SIZE - 1);
       if (error) throw new Error("We couldn't load move-out notices. Please try again.");
+      // A finance-only Accountant reads no students rows (S3 / B25): names from the labels RPC.
+      const withStudents = await fillStudentEmbeds(
+        supabase,
+        data ?? [],
+        (a) => a.students,
+        (l) => ({
+          id: l.student_id,
+          full_name: l.full_name,
+          admission_number: l.admission_number,
+        }),
+      );
       return {
         total: count ?? 0,
-        rows: (data ?? []).flatMap((a): MoveOutNoticeRow[] =>
+        rows: withStudents.flatMap((a): MoveOutNoticeRow[] =>
           a.students
             ? [
                 {
@@ -348,21 +450,28 @@ export interface StudentEvent {
  * logs are not readable from the browser): students added, beds allotted
  * (stay activated), KYC verified, move-out notices and move-outs.
  */
-export function useStudentActivity(propertyId: string, limit = 5) {
+export function useStudentActivity(
+  propertyId: string,
+  limit = 5,
+  source: StudentDataSource = "table",
+) {
   return useQuery({
-    queryKey: ["students-tab", propertyId, "activity", limit],
+    queryKey: ["students-tab", propertyId, "activity", limit, source],
     enabled: !!propertyId,
     queryFn: async (): Promise<StudentEvent[]> => {
       const stay =
-        "id, activated_at, notice_given_at, closed_at, students(full_name, admission_number), rooms(room_number), beds(code)";
-      const [added, allotted, notices, closed, kyc] = await Promise.all([
-        supabase
-          .from("students")
-          .select("id, full_name, admission_number, created_at")
-          .eq("property_id", propertyId)
-          .is("deleted_at", null)
-          .order("created_at", { ascending: false })
-          .limit(limit),
+        "id, student_id, activated_at, notice_given_at, closed_at, students(full_name, admission_number), rooms(room_number), beds(code)";
+      const [added, allottedRaw, noticesRaw, closedRaw, kyc] = await Promise.all([
+        // The finance directory has no "added on" time: a finance-only view shows stay events only.
+        source === "finance"
+          ? Promise.resolve({ data: [] as const, error: null })
+          : supabase
+              .from("students")
+              .select("id, full_name, admission_number, created_at")
+              .eq("property_id", propertyId)
+              .is("deleted_at", null)
+              .order("created_at", { ascending: false })
+              .limit(limit),
         supabase
           .from("allocations")
           .select(stay)
@@ -401,9 +510,17 @@ export function useStudentActivity(propertyId: string, limit = 5) {
           // so over-fetch (bounded) to still find `limit` distinct students.
           .limit(Math.max(limit * 10, 50)),
       ]);
-      if (added.error || allotted.error || notices.error || closed.error) {
+      if (added.error || allottedRaw.error || noticesRaw.error || closedRaw.error) {
         throw new Error("We couldn't load student activity. Please try again.");
       }
+      // A finance-only Accountant reads no students rows (S3 / B25): names from the labels RPC.
+      const fill = (rows: typeof allottedRaw.data) =>
+        fillStudentEmbeds(supabase, rows ?? [], (a) => a.students, nameAndAdmissionEmbed);
+      const [allotted, notices, closed] = await Promise.all([
+        fill(allottedRaw.data),
+        fill(noticesRaw.data),
+        fill(closedRaw.data),
+      ]);
 
       const events: StudentEvent[] = [];
       for (const s of added.data ?? []) {
@@ -421,12 +538,12 @@ export function useStudentActivity(propertyId: string, limit = 5) {
         beds: { code: string } | null;
       }) => (a.rooms ? `${a.rooms.room_number}${a.beds ? ` / ${a.beds.code}` : ""}` : null);
       const stayEvents = (
-        rows: typeof allotted.data,
+        rows: typeof allotted,
         kind: StudentEventKind,
         prefix: string,
-        at: (a: NonNullable<typeof allotted.data>[number]) => string | null,
+        at: (a: (typeof allotted)[number]) => string | null,
       ) => {
-        for (const a of rows ?? []) {
+        for (const a of rows) {
           const when = at(a);
           if (!when || !a.students) continue;
           events.push({
@@ -439,9 +556,9 @@ export function useStudentActivity(propertyId: string, limit = 5) {
           });
         }
       };
-      stayEvents(allotted.data, "ALLOTTED", "in", (a) => a.activated_at);
-      stayEvents(notices.data, "NOTICE", "notice", (a) => a.notice_given_at);
-      stayEvents(closed.data, "MOVED_OUT", "out", (a) => a.closed_at);
+      stayEvents(allotted, "ALLOTTED", "in", (a) => a.activated_at);
+      stayEvents(notices, "NOTICE", "notice", (a) => a.notice_given_at);
+      stayEvents(closed, "MOVED_OUT", "out", (a) => a.closed_at);
 
       // KYC: documents are polymorphic, so look the owners up separately.
       // A failure here just leaves KYC events out.

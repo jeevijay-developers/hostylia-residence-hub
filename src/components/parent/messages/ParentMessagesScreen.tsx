@@ -1,8 +1,9 @@
-import { AlertCircle, Loader2, RotateCw, Send, ShieldCheck } from "lucide-react";
+import type { ReactNode } from "react";
+import { AlertCircle, Info, Loader2, RotateCw, Send, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import helpBanner from "@/assets/illustrations/help-banner.webp";
-import { ChildAvatar, ParentNotice } from "@/components/parent/ui";
+import { ChildAvatar, ChildHeaderCard, ParentNotice } from "@/components/parent/ui";
 import { softCardClasses } from "@/components/student/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,11 +26,42 @@ const CHAT_HEIGHT = "h-[70vh] min-h-[26rem] sm:h-[75vh]";
  * Parent <-> warden chat about the selected child. All data, realtime,
  * mark-read and send logic lives in `useWardenChat` (unchanged from
  * WardenChatThread); this is only the chat layout.
+ *
+ * Desktop (`lg`): the chat fills the main column and a side column shows who
+ * the chat is about and who reads it. Phones show the chat only.
  */
 export function ParentMessagesScreen({ child, userId }: { child: ParentChild; userId: string }) {
-  const { t, i18n } = useTranslation();
+  return (
+    <ChatPageLayout child={child}>
+      <ParentChatPanel child={child} userId={userId} />
+    </ChatPageLayout>
+  );
+}
+
+function ChatPageLayout({ child, children }: { child: ParentChild; children: ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)] lg:items-start lg:gap-6">
+      <div className="min-w-0">{children}</div>
+      <aside
+        aria-label={t("parent.messages.aboutTitle")}
+        className="hidden lg:flex lg:flex-col lg:gap-5"
+      >
+        <ChildHeaderCard child={child} />
+        <ParentNotice
+          icon={Info}
+          tone="primary"
+          title={t("parent.messages.aboutTitle")}
+          body={t("parent.messages.aboutBody", { name: child.student_name })}
+        />
+      </aside>
+    </div>
+  );
+}
+
+function ParentChatPanel({ child, userId }: { child: ParentChild; userId: string }) {
+  const { t } = useTranslation();
   const chat = useWardenChat(child.student_id);
-  const langAttr = i18n.language?.startsWith("hi") ? "hi" : "en";
 
   if (chat.openQ.isLoading) {
     return (
@@ -113,7 +145,6 @@ export function ParentMessagesScreen({ child, userId }: { child: ParentChild; us
       <div
         ref={chat.scrollerRef}
         className="flex-1 overflow-y-auto px-3 py-4 sm:px-4"
-        lang={langAttr}
         role="log"
         aria-live="polite"
         aria-label={t("parent.messages.historyLabel")}
@@ -130,9 +161,28 @@ export function ParentMessagesScreen({ child, userId }: { child: ParentChild; us
             className="h-full justify-center"
           />
         ) : (
-          chat.groups.map((group) => (
-            <DayGroup key={group.key} group={group} currentUserId={userId} />
-          ))
+          <>
+            {chat.hasOlder && (
+              <div className="mb-3 flex justify-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="rounded-full"
+                  disabled={chat.isLoadingOlder}
+                  onClick={chat.loadOlder}
+                >
+                  {chat.isLoadingOlder && (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  )}
+                  Load earlier messages
+                </Button>
+              </div>
+            )}
+            {chat.groups.map((group) => (
+              <DayGroup key={group.key} group={group} currentUserId={userId} />
+            ))}
+          </>
         )}
       </div>
 
@@ -149,7 +199,6 @@ export function ParentMessagesScreen({ child, userId }: { child: ParentChild; us
           placeholder={t("parent.messages.startPlaceholder")}
           aria-label={t("parent.messages.inputLabel")}
           className="min-h-11 rounded-full bg-muted/40"
-          lang={langAttr}
         />
         <Button
           type="submit"

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { formatDistanceToNow } from "date-fns";
 import { ArrowLeft, Loader2, MessageSquare, Search, Send } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
+import { useChatThread } from "@/lib/chat-thread";
 import { sendMessage, markConversationRead } from "@/lib/messaging.functions";
 import { useResolvedRole } from "@/lib/user-role";
 import { cn } from "@/lib/utils";
@@ -23,14 +25,34 @@ interface ConversationRow {
     student_id: string | null;
     students: { full_name: string } | null;
   };
+  /** From fn_my_conversations (last message preview + unread count); absent on the legacy path. */
+  summary?: { lastBody: string | null; unread: number };
 }
 
-interface Msg {
-  id: string;
-  body: string | null;
-  sender_user_id: string;
-  sent_at: string;
-}
+/** fn_my_conversations (migration 20261208093100): not in the generated DB types yet. */
+type UntypedRpc = {
+  rpc: (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>;
+};
+
+const myConversationsSchema = z.array(
+  z.object({
+    conversation_id: z.string(),
+    last_read_at: z.string().nullable(),
+    updated_at: z.string(),
+    last_activity_at: z.string(),
+    student_id: z.string().nullable(),
+    student_full_name: z.string().nullable(),
+    last_message_body: z.string().nullable(),
+    unread_count: z.coerce.number().int(),
+  }),
+);
+
+/** Conversations listed per "Show more" step (the RPC caps a page at 500). */
+const CONVERSATION_PAGE = 50;
+const MAX_CONVERSATIONS = 500;
 
 const AVATAR_TONES = [
   "bg-info/15 text-info",
@@ -55,10 +77,39 @@ function initialsOf(name: string): string {
 
 function useWardenConversations(userId: string | null) {
   const qc = useQueryClient();
+  const [listLimit, setListLimit] = useState(CONVERSATION_PAGE);
+  const listKey = useMemo(() => ["warden-conversations", userId, listLimit], [userId, listLimit]);
   const listQ = useQuery({
-    queryKey: ["warden-conversations", userId],
+    queryKey: listKey,
     enabled: !!userId,
+    // "Show more" keeps the current list on screen while the longer one loads.
+    placeholderData: keepPreviousData,
     queryFn: async (): Promise<ConversationRow[]> => {
+      // Newest activity first, with each row's last message and unread count, counted in SQL per
+      // conversation (fn_my_conversations, RLS-scoped). Replaces an unordered .limit(50) (an arbitrary
+      // 50 conversations once a warden had more) plus one 300-message window shared by every
+      // conversation (one busy thread hid the others' unread badges).
+      const rpc = await (supabase as unknown as UntypedRpc).rpc("fn_my_conversations", {
+        p_conversation_type: "PARENT_WARDEN",
+        p_limit: listLimit,
+      });
+      if (!rpc.error) {
+        return myConversationsSchema.parse(rpc.data).map((r) => ({
+          conversation_id: r.conversation_id,
+          last_read_at: r.last_read_at,
+          conversations: {
+            id: r.conversation_id,
+            // Last message or conversation change, whichever is later (the list order).
+            updated_at: r.last_activity_at,
+            student_id: r.student_id,
+            students: r.student_full_name ? { full_name: r.student_full_name } : null,
+          },
+          summary: { lastBody: r.last_message_body, unread: r.unread_count },
+        }));
+      }
+      if (rpc.error.code !== "PGRST202" && rpc.error.code !== "42883") throw rpc.error;
+
+      // Not deployed yet: the previous reads.
       const { data, error } = await supabase
         .from("conversation_participants")
         .select(
@@ -80,6 +131,7 @@ function useWardenConversations(userId: string | null) {
   });
 
   const ids = (listQ.data ?? []).map((c) => c.conversation_id);
+  const viaRpc = (listQ.data ?? []).some((c) => c.summary !== undefined);
   const idsKey = ids.join(",");
   const recentQueryKey = useMemo(
     () => ["warden-conversations-recent-messages", userId, idsKey],
@@ -90,7 +142,7 @@ function useWardenConversations(userId: string | null) {
   // both so the panel doesn't fire a second round trip per render.
   const recentQ = useQuery({
     queryKey: recentQueryKey,
-    enabled: ids.length > 0,
+    enabled: ids.length > 0 && !viaRpc,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("messages")
@@ -111,6 +163,13 @@ function useWardenConversations(userId: string | null) {
 
   const unreadByConversation = useMemo(() => {
     const map = new Map<string, number>();
+    if (viaRpc) {
+      for (const c of listQ.data ?? []) {
+        const unread = c.summary?.unread ?? 0;
+        if (unread > 0) map.set(c.conversation_id, unread);
+      }
+      return map;
+    }
     const lastRead = new Map((listQ.data ?? []).map((c) => [c.conversation_id, c.last_read_at]));
     for (const m of recentQ.data ?? []) {
       if (m.sender_user_id === userId) continue;
@@ -120,16 +179,22 @@ function useWardenConversations(userId: string | null) {
       }
     }
     return map;
-  }, [listQ.data, recentQ.data, userId]);
+  }, [listQ.data, recentQ.data, userId, viaRpc]);
 
   // First row per conversation in the desc-sorted list is the latest message.
   const lastMessageByConversation = useMemo(() => {
     const map = new Map<string, string>();
+    if (viaRpc) {
+      for (const c of listQ.data ?? []) {
+        if (c.summary?.lastBody) map.set(c.conversation_id, c.summary.lastBody);
+      }
+      return map;
+    }
     for (const m of recentQ.data ?? []) {
       if (!map.has(m.conversation_id) && m.body) map.set(m.conversation_id, m.body);
     }
     return map;
-  }, [recentQ.data]);
+  }, [listQ.data, recentQ.data, viaRpc]);
 
   const totalUnread = useMemo(
     () => Array.from(unreadByConversation.values()).reduce((a, b) => a + b, 0),
@@ -158,12 +223,31 @@ function useWardenConversations(userId: string | null) {
       qc.invalidateQueries({ queryKey: ["warden-conversations", userId] });
       throw error;
     }
-    qc.setQueryData(["warden-conversations", userId], (prev: ConversationRow[] | undefined) =>
-      (prev ?? []).map((c) => ({ ...c, last_read_at: nowIso })),
+    qc.setQueryData(listKey, (prev: ConversationRow[] | undefined) =>
+      (prev ?? []).map((c) => ({
+        ...c,
+        last_read_at: nowIso,
+        summary: c.summary ? { ...c.summary, unread: 0 } : undefined,
+      })),
     );
-  }, [ids, qc, userId]);
+  }, [ids, qc, userId, listKey]);
 
-  return { listQ, unreadByConversation, lastMessageByConversation, totalUnread, markAllAsRead };
+  const canShowMore =
+    viaRpc && (listQ.data ?? []).length >= listLimit && listLimit < MAX_CONVERSATIONS;
+  const showMore = useCallback(
+    () => setListLimit((n) => Math.min(n + CONVERSATION_PAGE, MAX_CONVERSATIONS)),
+    [],
+  );
+
+  return {
+    listQ,
+    unreadByConversation,
+    lastMessageByConversation,
+    totalUnread,
+    markAllAsRead,
+    canShowMore,
+    showMore,
+  };
 }
 
 export function MessagesPanel() {
@@ -178,11 +262,20 @@ export function MessagesPanel() {
   const [listFilter, setListFilter] = useState<"all" | "unread">("all");
   const [search, setSearch] = useState("");
 
-  const { listQ, unreadByConversation, lastMessageByConversation, totalUnread, markAllAsRead } =
-    useWardenConversations(userId);
+  const {
+    listQ,
+    unreadByConversation,
+    lastMessageByConversation,
+    totalUnread,
+    markAllAsRead,
+    canShowMore,
+    showMore,
+  } = useWardenConversations(userId);
 
   const onMessagesRead = useCallback(() => {
     qc.invalidateQueries({ queryKey: ["warden-conversations-recent-messages", userId] });
+    // fn_my_conversations path: unread counts and previews live on the list rows.
+    qc.invalidateQueries({ queryKey: ["warden-conversations", userId] });
   }, [qc, userId]);
 
   const visibleConversations = useMemo(() => {
@@ -366,6 +459,21 @@ export function MessagesPanel() {
                   );
                 })}
               </ul>
+              {canShowMore && !search.trim() && listFilter === "all" && (
+                <div className="flex justify-center p-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="rounded-full"
+                    disabled={listQ.isFetching}
+                    onClick={showMore}
+                  >
+                    {listQ.isFetching && <Loader2 className="h-4 w-4 animate-spin" />}
+                    Show more conversations
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -393,50 +501,19 @@ function ConversationThread({
   const sendFn = useServerFn(sendMessage);
   const markFn = useServerFn(markConversationRead);
 
-  const messagesQ = useQuery({
-    queryKey: ["messages", conversationId],
-    queryFn: async (): Promise<Msg[]> => {
-      const { data } = await supabase
-        .from("messages")
-        .select("id, body, sender_user_id, sent_at")
-        .eq("conversation_id", conversationId)
-        .is("deleted_at", null)
-        .order("sent_at", { ascending: true })
-        .limit(200);
-      return (data ?? []) as Msg[];
-    },
-  });
-
-  useEffect(() => {
-    const channel = supabase
-      .channel(`messages:${conversationId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "messages",
-          filter: `conversation_id=eq.${conversationId}`,
-        },
-        () => {
-          qc.invalidateQueries({ queryKey: ["messages", conversationId] });
-        },
-      )
-      .subscribe();
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [conversationId, qc]);
+  // Newest page first, older pages on demand, realtime inserts appended (src/lib/chat-thread.ts).
+  const thread = useChatThread(conversationId);
 
   useEffect(() => {
     void markFn({ data: { conversation_id: conversationId } }).then(onMessagesRead);
-  }, [conversationId, messagesQ.data?.length, markFn, onMessagesRead]);
+  }, [conversationId, thread.newestMessageId, markFn, onMessagesRead]);
 
   const [body, setBody] = useState("");
   const scrollerRef = useRef<HTMLDivElement>(null);
+  // Stay at the newest message when one arrives; loading older ones keeps the reader's position.
   useEffect(() => {
     scrollerRef.current?.scrollTo({ top: scrollerRef.current.scrollHeight });
-  }, [messagesQ.data?.length]);
+  }, [thread.newestMessageId]);
 
   const send = useMutation({
     mutationFn: () => sendFn({ data: { conversation_id: conversationId, body: body.trim() } }),
@@ -450,8 +527,23 @@ function ConversationThread({
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       <div ref={scrollerRef} className="flex-1 space-y-2 overflow-y-auto p-3">
-        {messagesQ.isLoading && <Skeleton className="h-40 w-full" />}
-        {(messagesQ.data ?? []).map((m) => {
+        {thread.isLoading && <Skeleton className="h-40 w-full" />}
+        {thread.hasOlder && (
+          <div className="flex justify-center pb-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="rounded-full"
+              disabled={thread.isLoadingOlder}
+              onClick={thread.loadOlder}
+            >
+              {thread.isLoadingOlder && <Loader2 className="h-4 w-4 animate-spin" />}
+              Load earlier messages
+            </Button>
+          </div>
+        )}
+        {thread.messages.map((m) => {
           const mine = m.sender_user_id === currentUserId;
           return (
             <div key={m.id} className={mine ? "flex justify-end" : "flex justify-start"}>
@@ -466,7 +558,7 @@ function ConversationThread({
             </div>
           );
         })}
-        {!messagesQ.isLoading && (messagesQ.data ?? []).length === 0 && (
+        {!thread.isLoading && thread.messages.length === 0 && (
           <EmptyMessages
             compact
             title="No messages yet"

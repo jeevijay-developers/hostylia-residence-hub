@@ -7,14 +7,18 @@ import type { Database } from "@/integrations/supabase/types";
 import {
   BED_HOLDING,
   addDays,
+  attendancePoints,
   dayPoints,
+  isRpcMissing,
   loadError,
   loadPropertyDay,
   onePerStudentDay,
   readAll,
+  readDailyTallies,
   readMarks,
   studentsOnLeave,
   studentsOnOutPass,
+  untypedRpc,
   type AttendanceDayPoint,
   type MarkRow,
   type TodayStatus,
@@ -141,7 +145,48 @@ type RpcClient = {
 
 const VERBS = ["view", "create", "edit", "delete"] as const;
 
+const rightsSchema = z.object({
+  view: z.boolean(),
+  create: z.boolean(),
+  edit: z.boolean(),
+  delete: z.boolean(),
+});
+const scopeSchema = z.object({
+  is_admin: z.boolean(),
+  unassigned: rightsSchema,
+  blocks: z.array(rightsSchema.extend({ id: z.string().uuid() })),
+});
+
+/**
+ * One call: fn_my_attendance_scope (migration 20261208093100) runs the same can_*_attendance checks for
+ * "no block" and every block in SQL and lists the blocks with at least one right (a block it leaves out
+ * resolves to the no-block rights in rightsResolver, the same answer). Until it is deployed the old
+ * per-block fan-out (1 + 4 x (blocks + 1) round trips) runs instead.
+ */
 async function loadAttendanceScope(
+  supabase: Db,
+  userId: string,
+  propertyId: string,
+): Promise<AttendanceScope> {
+  const { data, error } = await untypedRpc(supabase).rpc("fn_my_attendance_scope", {
+    p_property_id: propertyId,
+  });
+  if (!error) {
+    const parsed = scopeSchema.safeParse(data);
+    if (!parsed.success) throw loadError();
+    const scope = parsed.data;
+    if (scope.is_admin) return { isAdmin: true, unassigned: ALL_RIGHTS, blocks: [] };
+    return {
+      isAdmin: false,
+      unassigned: scope.unassigned,
+      blocks: scope.blocks.map(({ id, ...rights }) => ({ id, rights })),
+    };
+  }
+  if (!isRpcMissing(error)) throw loadError();
+  return loadAttendanceScopeLegacy(supabase, userId, propertyId);
+}
+
+async function loadAttendanceScopeLegacy(
   supabase: Db,
   userId: string,
   propertyId: string,
@@ -251,6 +296,91 @@ export const getAttendanceScope = createServerFn({ method: "GET" })
     loadAttendanceScope(context.supabase, context.userId, data.property_id),
   );
 
+/* ------------------------------------------------------------ SQL roster */
+
+const sqlRosterSchema = z.object({
+  total: z.coerce.number().int(),
+  counts: z.object({
+    PRESENT: z.coerce.number().int(),
+    LATE: z.coerce.number().int(),
+    ABSENT: z.coerce.number().int(),
+    ON_LEAVE: z.coerce.number().int(),
+    OUT_PASS: z.coerce.number().int(),
+    NOT_MARKED: z.coerce.number().int(),
+  }),
+  rows: z.array(
+    z.object({
+      student_id: z.string(),
+      full_name: z.string(),
+      admission_number: z.string(),
+      photo_path: z.string().nullable(),
+      block_name: z.string().nullable(),
+      floor_name: z.string().nullable(),
+      room_number: z.string().nullable(),
+      bed_code: z.string().nullable(),
+      status: z.enum(DAY_STATUSES),
+      on_leave: z.boolean(),
+      mark: z
+        .object({
+          id: z.string(),
+          status: z.string(),
+          notes: z.string().nullable(),
+          marked_at: z.string(),
+        })
+        .nullable(),
+      write_block_id: z.string().nullable(),
+      can_mark: z.boolean(),
+      can_clear: z.boolean(),
+    }),
+  ),
+});
+type SqlRoster = z.infer<typeof sqlRosterSchema>;
+
+interface SqlRosterArgs {
+  propertyId: string;
+  date: string;
+  blockId: string | null;
+  floorId: string | null;
+  roomId: string | null;
+  status: TodayStatus | null;
+  q: string;
+  limit: number;
+  offset: number;
+}
+
+const EMPTY_COUNTS = (): Record<TodayStatus, number> =>
+  Object.fromEntries(DAY_STATUSES.map((s) => [s, 0])) as Record<TodayStatus, number>;
+
+/**
+ * The day roster paged, filtered and counted in SQL by fn_attendance_day_roster (9-argument version,
+ * migration 20261208093100): same population, precedence, block visibility and per-row write rights as
+ * dayStatuses below, without reading the whole property on every page, filter or search change.
+ * null = that version is not deployed yet (callers fall back to dayStatuses). A caller who may not view
+ * attendance anywhere in the property gets an empty roster, as dayStatuses gives them.
+ */
+async function readSqlRoster(supabase: Db, a: SqlRosterArgs): Promise<SqlRoster | null> {
+  const { data, error } = await untypedRpc(supabase).rpc("fn_attendance_day_roster", {
+    p_property_id: a.propertyId,
+    p_date: a.date,
+    p_block_id: a.blockId,
+    p_search: a.q.trim() || null,
+    p_status: a.status,
+    p_limit: a.limit,
+    p_offset: a.offset,
+    p_floor_id: a.floorId,
+    p_room_id: a.roomId,
+  });
+  if (error) {
+    if (isRpcMissing(error)) return null;
+    if (error.hint === "ATTENDANCE_FORBIDDEN")
+      return { total: 0, counts: EMPTY_COUNTS(), rows: [] };
+    throw loadError();
+  }
+  const parsed = sqlRosterSchema.safeParse(data);
+  if (!parsed.success) throw loadError();
+  return parsed.data;
+}
+
 /* ---------------------------------------------------------------- summary */
 
 export interface AttendanceDaySummary {
@@ -269,11 +399,23 @@ export const getAttendanceDaySummary = createServerFn({ method: "GET" })
   .handler(async ({ data, context }): Promise<AttendanceDaySummary> => {
     const { supabase, userId } = context;
     const { tz, today } = await loadPropertyDay(supabase, data.property_id);
+    const sql = await readSqlRoster(supabase, {
+      propertyId: data.property_id,
+      date: data.date,
+      blockId: null,
+      floorId: null,
+      roomId: null,
+      status: null,
+      q: "",
+      limit: 1,
+      offset: 0,
+    });
+    // Unfiltered: total = every visible student, counts = their day statuses.
+    if (sql) {
+      return { date: data.date, today, timeZone: tz, students: sql.total, counts: sql.counts };
+    }
     const rows = await dayStatuses(supabase, userId, data.property_id, data.date);
-    const counts = Object.fromEntries(DAY_STATUSES.map((s) => [s, 0])) as Record<
-      TodayStatus,
-      number
-    >;
+    const counts = EMPTY_COUNTS();
     for (const r of rows) counts[r.status] += 1;
     return { date: data.date, today, timeZone: tz, students: rows.length, counts };
   });
@@ -329,6 +471,49 @@ export const getAttendanceDayRoster = createServerFn({ method: "GET" })
   .handler(async ({ data, context }): Promise<AttendanceDayRoster> => {
     const { supabase, userId } = context;
     const { tz, today } = await loadPropertyDay(supabase, data.property_id);
+    const sql = await readSqlRoster(supabase, {
+      propertyId: data.property_id,
+      date: data.date,
+      blockId: data.block_id,
+      floorId: data.floor_id,
+      roomId: data.room_id,
+      status: data.status,
+      q: data.q,
+      limit: data.page_size,
+      offset: data.page * data.page_size,
+    });
+    if (sql) {
+      return {
+        date: data.date,
+        today,
+        timeZone: tz,
+        total: sql.total,
+        rows: sql.rows.map((r) => ({
+          id: r.student_id,
+          full_name: r.full_name,
+          admission_number: r.admission_number,
+          photo_path: r.photo_path,
+          room: r.room_number,
+          bed: r.bed_code,
+          block: r.block_name,
+          floor: r.floor_name,
+          status: r.status,
+          onApprovedLeave: r.on_leave,
+          mark: r.mark
+            ? {
+                id: r.mark.id,
+                status: r.mark.status,
+                notes: r.mark.notes,
+                marked_at: r.mark.marked_at,
+              }
+            : null,
+          writeBlockId: r.write_block_id,
+          canMark: r.can_mark,
+          canClear: r.can_clear,
+        })),
+      };
+    }
+
     const rows = await dayStatuses(supabase, userId, data.property_id, data.date);
     const q = data.q.trim().toLowerCase();
 
@@ -404,8 +589,11 @@ export const getAttendanceWindow = createServerFn({ method: "GET" })
     if (data.from > to) return { from: data.from, to, points: [] };
     const dates: string[] = [];
     for (let d = data.from; d <= to; d = addDays(d, 1)) dates.push(d);
-    const marks = await readMarks(supabase, data.property_id, data.from, to);
-    return { from: data.from, to, points: dayPoints(onePerStudentDay(marks), dates) };
+    return {
+      from: data.from,
+      to,
+      points: await attendancePoints(supabase, data.property_id, dates),
+    };
   });
 
 /* ---------------------------------------------------------------- average */
@@ -435,6 +623,23 @@ function pooledPct(marks: MarkRow[]) {
   return base > 0 ? Math.round((attended / base) * 100) : null;
 }
 
+/** pooledPct over SQL per-day tallies for the days in [fromDate, toDate]. */
+function pooledTallyPct(
+  tallies: Map<string, { attended: number; absent: number }>,
+  fromDate: string,
+  toDate: string,
+) {
+  let attended = 0;
+  let absent = 0;
+  for (const [date, t] of tallies) {
+    if (date < fromDate || date > toDate) continue;
+    attended += t.attended;
+    absent += t.absent;
+  }
+  const base = attended + absent;
+  return base > 0 ? Math.round((attended / base) * 100) : null;
+}
+
 export const getAttendanceAverage = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .validator((d) => z.object({ property_id: propertyIdField }).parse(d))
@@ -445,12 +650,21 @@ export const getAttendanceAverage = createServerFn({ method: "GET" })
     const from = addDays(today, -(AVERAGE_DAYS - 1));
     const prevTo = addDays(from, -1);
     const prevFrom = addDays(prevTo, -(AVERAGE_DAYS - 1));
-    const [current, previous] = await Promise.all([
-      readMarks(supabase, pid, from, today),
-      readMarks(supabase, pid, prevFrom, prevTo),
-    ]);
-    const pct = pooledPct(current);
-    const previousPct = pooledPct(previous);
+    // Both windows from one SQL call (per-day tallies), else from the marks as before.
+    const tallies = await readDailyTallies(supabase, pid, prevFrom, today);
+    let pct: number | null;
+    let previousPct: number | null;
+    if (tallies) {
+      pct = pooledTallyPct(tallies, from, today);
+      previousPct = pooledTallyPct(tallies, prevFrom, prevTo);
+    } else {
+      const [current, previous] = await Promise.all([
+        readMarks(supabase, pid, from, today),
+        readMarks(supabase, pid, prevFrom, prevTo),
+      ]);
+      pct = pooledPct(current);
+      previousPct = pooledPct(previous);
+    }
     return {
       from,
       to: today,

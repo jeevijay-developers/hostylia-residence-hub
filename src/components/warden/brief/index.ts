@@ -7,5 +7,4 @@ export * from "./BriefStatTile";
 export * from "./MessMenuLinkCard";
 export * from "./PendingComplaintsPanel";
 export * from "./PendingGatePassesPanel";
-export * from "./useWardenPropertyRow";
 export * from "./WardenBriefScreen";

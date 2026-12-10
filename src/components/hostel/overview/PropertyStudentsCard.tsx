@@ -44,10 +44,13 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { supabase } from "@/integrations/supabase/client";
+import { STUDENT_BED_ACTION_LABEL, studentBedAction } from "@/lib/allocation-eligibility";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 8;
 const LIVE_STAY = ["ACTIVE", "NOTICE_GIVEN", "MOVE_OUT_INSPECTION"];
+// The statuses of uidx_allocations_active_student: a bed held, or one pending agreement / payment.
+const OPEN_ALLOCATION = ["PENDING_AGREEMENT", "PENDING_PAYMENT", ...LIVE_STAY];
 
 const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "ALL", label: "All statuses" },
@@ -74,6 +77,8 @@ interface StudentRow {
   phone: string | null;
   status: string;
   stay: { room: string; bed: string; block: string | null } | null;
+  /** Holds any open allocation (incl. one still pending), which decides the bed action. */
+  hasOpenAllocation: boolean;
 }
 
 function toRow(r: {
@@ -85,7 +90,8 @@ function toRow(r: {
   status: string;
   allocations: StayEmbed[] | null;
 }): StudentRow {
-  const live = (r.allocations ?? []).find((a) => !a.deleted_at && LIVE_STAY.includes(a.status));
+  const allocations = (r.allocations ?? []).filter((a) => !a.deleted_at);
+  const live = allocations.find((a) => LIVE_STAY.includes(a.status));
   return {
     id: r.id,
     full_name: r.full_name,
@@ -100,6 +106,7 @@ function toRow(r: {
           block: live.blocks?.name ?? null,
         }
       : null,
+    hasOpenAllocation: allocations.some((a) => OPEN_ALLOCATION.includes(a.status)),
   };
 }
 
@@ -130,7 +137,8 @@ function StudentAvatar({ name }: { name: string }) {
 }
 
 function RowActions({ student }: { student: StudentRow }) {
-  const canAllocate = ["ACTIVE", "VERIFIED", "NOTICE_GIVEN"].includes(student.status);
+  // The same Assign / Re-allocate / Change bed choice as the Students directory and profile.
+  const bedAction = studentBedAction(student.status, student.hasOpenAllocation);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -145,11 +153,11 @@ function RowActions({ student }: { student: StudentRow }) {
             <UserRound className="mr-2 h-4 w-4" /> View profile
           </Link>
         </DropdownMenuItem>
-        {canAllocate ? (
+        {bedAction ? (
           <DropdownMenuItem asChild>
             <Link to="/admin/allocations" search={{ student: student.id }}>
               <ArrowRightLeft className="mr-2 h-4 w-4" />
-              {student.stay ? "Change room" : "Allocate a bed"}
+              {STUDENT_BED_ACTION_LABEL[bedAction]}
             </Link>
           </DropdownMenuItem>
         ) : null}

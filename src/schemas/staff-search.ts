@@ -17,5 +17,11 @@ export const complaintsSearchSchema = z.object({
   complaintId: z.string().uuid().optional(),
 });
 
-/** Lets the Daily Brief's Visitors Today card open the visitors tab scoped to today. */
-export const gateSearchSchema = z.object({ view: z.literal("visitors-today").optional() });
+/**
+ * `view` lets the Daily Brief's Visitors Today card open the visitors tab scoped to today;
+ * `passId` lets a gate notification (request, fallback, escalation) open that pass's approval.
+ */
+export const gateSearchSchema = z.object({
+  view: z.literal("visitors-today").optional(),
+  passId: z.string().uuid().optional(),
+});

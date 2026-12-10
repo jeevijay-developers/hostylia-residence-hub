@@ -75,7 +75,13 @@ export const ADMIN_STUDENT_DETAIL_PERMISSIONS: StudentDetailPermissions = {
 /**
  * A Warden's profile permissions from `useWardenPermissions().can` (which
  * mirrors the SQL checkers — see warden-permissions.ts). Same keys as the
- * Students workspace (students-access.ts wardenStudentsPermissions).
+ * Students workspace (students-access.ts wardenStudentsPermissions). Under the
+ * staff permission catalog (PRM1) a Warden's only finance keys are the optional
+ * Cash collection pair (owner decision 2026-12-09, both off by default): "View
+ * dues" (invoices_view) shows the dues and invoices, "Collect" (payments_create,
+ * which requires View dues) adds Record payment. Payment history / deposit
+ * ledger (payments_view), fee plans and one-off charges (invoices_create) are
+ * never Warden keys, so those stay off — RLS hides that data from a Warden anyway.
  */
 export function wardenStudentDetailPermissions(
   can: (key: string) => boolean,
@@ -87,12 +93,12 @@ export function wardenStudentDetailPermissions(
     canMoveOut: can("allocations_edit"),
     canAllocate: canViewAllocationsPage && can("allocations_create"),
     canChangeBed: canViewAllocationsPage && can("allocations_edit"),
-    canAssignBedOnAdmit: can("allocations_create") && can("fee_plans_view"),
+    canAssignBedOnAdmit: false,
     canRecordPayment: can("payments_create") && can("invoices_view"),
-    canAddCharge: can("invoices_create"),
+    canAddCharge: false,
     canViewDues: can("invoices_view"),
-    canViewPayments: can("payments_view"),
-    canViewFeePlans: can("fee_plans_view"),
+    canViewPayments: false,
+    canViewFeePlans: false,
     canViewKyc: true,
     // Not permission keys: any Warden assigned to the property (warden_can_write_scope).
     canReviewKyc: true,
@@ -106,17 +112,21 @@ export function wardenStudentDetailPermissions(
 
 /**
  * An Accountant's profile permissions from `useAccountantPermissions().can`
- * (finance keys default true, everything else default false — see
- * staff-scope.ts). The Accountant app has no allocation board or move-out
- * route, and KYC review / guardian phone / account linking are Admin-or-Warden
- * server checks, so those stay off.
+ * (staff permission catalog, PRM1: finance keys and Reports only, an explicit
+ * value wins, an absent key is the Accountant default — see staff-scope.ts).
+ * An Accountant can never hold a students_* or other operational key, so
+ * editing the record, attendance and complaints stay off. The Accountant app
+ * has no allocation board or move-out route, and KYC review / guardian phone /
+ * account linking are Admin-or-Warden server checks, so those stay off too.
+ * (The /accountant/students/$id page that uses this is not reachable under
+ * PRM1 — see students-access.ts accountantCanOpenStudentProfile.)
  */
 export function accountantStudentDetailPermissions(
   can: (key: string) => boolean,
 ): StudentDetailPermissions {
   return {
-    canEdit: can("students_edit"),
-    canChangeStatus: can("students_edit"),
+    canEdit: false,
+    canChangeStatus: false,
     canMoveOut: false,
     canAllocate: false,
     canChangeBed: false,
@@ -131,8 +141,8 @@ export function accountantStudentDetailPermissions(
     canReviewKyc: false,
     canLinkAccount: false,
     canEditGuardian: false,
-    canViewAttendance: can("attendance_view"),
-    canViewComplaints: can("complaints"),
+    canViewAttendance: false,
+    canViewComplaints: false,
   };
 }
 

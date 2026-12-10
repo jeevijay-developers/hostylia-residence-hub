@@ -6,7 +6,7 @@
 **Based on:** PRD v2.1, Architecture v2.0
 **Last updated:** July 15, 2026
 **Stack:** React + TypeScript + Tailwind CSS + shadcn/ui (Radix primitives)
-**Scope:** One design system for a responsive-web-only SaaS spanning 6 roles, two device postures (mobile-first: Warden/Student/Parent; desktop-dense: Hostel Admin/Accountant/Super Admin), light + dark mode, and two shipped languages (English + Hindi).
+**Scope:** One design system for a responsive-web-only SaaS spanning 6 roles, two device postures (mobile-first: Warden/Student/Parent; desktop-dense: Hostel Admin/Accountant/Super Admin), light + dark mode, and English only (owner decision D-EN, 2026-12-08, supersedes the earlier English + Hindi scope; Hindi notes below are historical).
 
 > **Enforcement:** The colour, spacing, and component rules here are enforced by `Rules.md` Sec. 9.10 (Styling and Tailwind). Components consume **semantic tokens** only — never raw hex, never one-off bracket values like `bg-[#00696F]`.
 

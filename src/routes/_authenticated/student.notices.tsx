@@ -48,8 +48,11 @@ function StudentNoticesPage() {
     content = (
       <div className={NOTICES_PAGE_CLASSES} aria-busy="true">
         <h1 className="sr-only">Notices</h1>
-        <Skeleton className="h-12 w-full rounded-2xl" />
-        <Skeleton className="h-12 w-full rounded-2xl" />
+        {/* Search + priority tabs: stacked on phones, one row on desktop (as loaded). */}
+        <div className="space-y-3 lg:grid lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] lg:gap-4 lg:space-y-0">
+          <Skeleton className="h-12 w-full rounded-2xl" />
+          <Skeleton className="h-12 w-full rounded-2xl" />
+        </div>
         <NoticeListSkeleton />
       </div>
     );

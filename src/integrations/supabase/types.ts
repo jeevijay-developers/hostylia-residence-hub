@@ -24,7 +24,7 @@ export type Database = {
           id: string
           property_id: string
           sent_at: string | null
-          signature_evidence: Json
+          signature_evidence: NonNullable<Json>
           signature_method: string | null
           signed_at: string | null
           signed_by_user_id: string | null
@@ -36,6 +36,7 @@ export type Database = {
           void_reason: string | null
           voided_at: string | null
         }
+        ComputedFields: never
         Insert: {
           allocation_id?: string | null
           created_at?: string
@@ -45,7 +46,7 @@ export type Database = {
           id?: string
           property_id: string
           sent_at?: string | null
-          signature_evidence?: Json
+          signature_evidence?: NonNullable<Json>
           signature_method?: string | null
           signed_at?: string | null
           signed_by_user_id?: string | null
@@ -66,7 +67,7 @@ export type Database = {
           id?: string
           property_id?: string
           sent_at?: string | null
-          signature_evidence?: Json
+          signature_evidence?: NonNullable<Json>
           signature_method?: string | null
           signed_at?: string | null
           signed_by_user_id?: string | null
@@ -124,6 +125,7 @@ export type Database = {
           bed_id: string
           billing_cycle_day: number | null
           block_id: string | null
+          client_request_id: string | null
           closed_at: string | null
           created_at: string
           created_by: string | null
@@ -150,6 +152,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           activated_at?: string | null
           actual_end_date?: string | null
@@ -157,6 +160,7 @@ export type Database = {
           bed_id: string
           billing_cycle_day?: number | null
           block_id?: string | null
+          client_request_id?: string | null
           closed_at?: string | null
           created_at?: string
           created_by?: string | null
@@ -190,6 +194,7 @@ export type Database = {
           bed_id?: string
           billing_cycle_day?: number | null
           block_id?: string | null
+          client_request_id?: string | null
           closed_at?: string | null
           created_at?: string
           created_by?: string | null
@@ -292,6 +297,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           attendance_date: string
           block_id?: string | null
@@ -374,13 +380,14 @@ export type Database = {
           entity_type: string
           id: string
           ip_address: unknown
-          metadata: Json
+          metadata: NonNullable<Json>
           property_id: string | null
           request_id: string | null
           support_session_id: string | null
           tenant_id: string | null
           user_agent: string | null
         }
+        ComputedFields: never
         Insert: {
           action: string
           actor_user_id?: string | null
@@ -392,7 +399,7 @@ export type Database = {
           entity_type: string
           id?: string
           ip_address?: unknown
-          metadata?: Json
+          metadata?: NonNullable<Json>
           property_id?: string | null
           request_id?: string | null
           support_session_id?: string | null
@@ -410,7 +417,7 @@ export type Database = {
           entity_type?: string
           id?: string
           ip_address?: unknown
-          metadata?: Json
+          metadata?: NonNullable<Json>
           property_id?: string | null
           request_id?: string | null
           support_session_id?: string | null
@@ -418,6 +425,98 @@ export type Database = {
           user_agent?: string | null
         }
         Relationships: []
+      }
+      backend_capabilities: {
+        Row: {
+          contract_version: number
+          deployed_at: string
+          key: string
+        }
+        ComputedFields: never
+        Insert: {
+          contract_version?: number
+          deployed_at?: string
+          key: string
+        }
+        Update: {
+          contract_version?: number
+          deployed_at?: string
+          key?: string
+        }
+        Relationships: []
+      }
+      background_jobs: {
+        Row: {
+          attempt_count: number
+          completed_at: string | null
+          created_at: string
+          id: string
+          idempotency_key: string
+          job_type: string
+          last_error: string | null
+          locked_at: string | null
+          locked_by: string | null
+          max_attempts: number
+          payload: NonNullable<Json>
+          priority: number
+          property_id: string | null
+          run_after: string
+          status: string
+          tenant_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          attempt_count?: number
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          idempotency_key: string
+          job_type: string
+          last_error?: string | null
+          locked_at?: string | null
+          locked_by?: string | null
+          max_attempts?: number
+          payload?: NonNullable<Json>
+          priority?: number
+          property_id?: string | null
+          run_after?: string
+          status?: string
+          tenant_id?: string | null
+        }
+        Update: {
+          attempt_count?: number
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          idempotency_key?: string
+          job_type?: string
+          last_error?: string | null
+          locked_at?: string | null
+          locked_by?: string | null
+          max_attempts?: number
+          payload?: NonNullable<Json>
+          priority?: number
+          property_id?: string | null
+          run_after?: string
+          status?: string
+          tenant_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "background_jobs_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "background_jobs_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       beds: {
         Row: {
@@ -437,6 +536,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           block_id?: string | null
           code: string
@@ -523,6 +623,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           code?: string | null
           created_at?: string
@@ -583,6 +684,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -643,6 +745,7 @@ export type Database = {
           property_id: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           author_role?: string | null
           author_user_id: string
@@ -728,6 +831,7 @@ export type Database = {
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           assigned_at?: string | null
           assigned_to?: string | null
@@ -857,6 +961,7 @@ export type Database = {
           tenant_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           conversation_id: string
           id?: string
@@ -907,6 +1012,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           conversation_type: string
           created_at?: string
@@ -971,6 +1077,7 @@ export type Database = {
           student_id: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           allocation_id: string
           amount_paise: number
@@ -1032,6 +1139,60 @@ export type Database = {
           },
         ]
       }
+      device_push_tokens: {
+        Row: {
+          app_version: string | null
+          created_at: string
+          device_id: string | null
+          expo_push_token: string
+          failure_count: number
+          id: string
+          last_seen_at: string
+          locale: string | null
+          platform: string
+          tenant_id: string | null
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          app_version?: string | null
+          created_at?: string
+          device_id?: string | null
+          expo_push_token: string
+          failure_count?: number
+          id?: string
+          last_seen_at?: string
+          locale?: string | null
+          platform: string
+          tenant_id?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          app_version?: string | null
+          created_at?: string
+          device_id?: string | null
+          expo_push_token?: string
+          failure_count?: number
+          id?: string
+          last_seen_at?: string
+          locale?: string | null
+          platform?: string
+          tenant_id?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "device_push_tokens_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       document_reviews: {
         Row: {
           action: string
@@ -1042,6 +1203,7 @@ export type Database = {
           reviewer_id: string
           reviewer_role: string
         }
+        ComputedFields: never
         Insert: {
           action: string
           decided_at?: string
@@ -1094,6 +1256,7 @@ export type Database = {
           verified_at: string | null
           verified_by: string | null
         }
+        ComputedFields: never
         Insert: {
           checksum?: string | null
           created_at?: string
@@ -1175,6 +1338,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           allow_zero_amount?: boolean
           amount_paise: number
@@ -1255,6 +1419,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           billing_frequency: string
           code: string
@@ -1316,7 +1481,7 @@ export type Database = {
       }
       feedback_responses: {
         Row: {
-          answers: Json
+          answers: NonNullable<Json>
           id: string
           property_id: string
           respondent_user_id: string
@@ -1325,8 +1490,9 @@ export type Database = {
           survey_id: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
-          answers: Json
+          answers: NonNullable<Json>
           id?: string
           property_id: string
           respondent_user_id: string
@@ -1336,7 +1502,7 @@ export type Database = {
           tenant_id: string
         }
         Update: {
-          answers?: Json
+          answers?: NonNullable<Json>
           id?: string
           property_id?: string
           respondent_user_id?: string
@@ -1385,13 +1551,14 @@ export type Database = {
           ends_at: string | null
           id: string
           property_id: string
-          questions: Json
+          questions: NonNullable<Json>
           starts_at: string | null
           status: string
           tenant_id: string
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           category: string
           created_at?: string
@@ -1400,7 +1567,7 @@ export type Database = {
           ends_at?: string | null
           id?: string
           property_id: string
-          questions: Json
+          questions: NonNullable<Json>
           starts_at?: string | null
           status?: string
           tenant_id: string
@@ -1415,7 +1582,7 @@ export type Database = {
           ends_at?: string | null
           id?: string
           property_id?: string
-          questions?: Json
+          questions?: NonNullable<Json>
           starts_at?: string | null
           status?: string
           tenant_id?: string
@@ -1447,12 +1614,13 @@ export type Database = {
           display_order: number
           floor_number: number | null
           id: string
-          layout_metadata: Json
+          layout_metadata: NonNullable<Json>
           name: string
           property_id: string
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           block_id?: string | null
           created_at?: string
@@ -1460,7 +1628,7 @@ export type Database = {
           display_order?: number
           floor_number?: number | null
           id?: string
-          layout_metadata?: Json
+          layout_metadata?: NonNullable<Json>
           name: string
           property_id: string
           tenant_id: string
@@ -1473,7 +1641,7 @@ export type Database = {
           display_order?: number
           floor_number?: number | null
           id?: string
-          layout_metadata?: Json
+          layout_metadata?: NonNullable<Json>
           name?: string
           property_id?: string
           tenant_id?: string
@@ -1522,6 +1690,7 @@ export type Database = {
           tenant_id: string
           visitor_id: string | null
         }
+        ComputedFields: never
         Insert: {
           block_id?: string | null
           created_at?: string
@@ -1615,6 +1784,7 @@ export type Database = {
           reason: string | null
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           approver_type: string
           approver_user_id: string
@@ -1661,6 +1831,65 @@ export type Database = {
           },
         ]
       }
+      gate_pass_escalations: {
+        Row: {
+          escalated_at: string
+          gate_pass_id: string
+          property_id: string
+          recipient_count: number
+          resolved_at: string | null
+          resolved_status: string | null
+          tenant_id: string
+          threshold_minutes: number
+          waited_minutes: number
+        }
+        ComputedFields: never
+        Insert: {
+          escalated_at?: string
+          gate_pass_id: string
+          property_id: string
+          recipient_count?: number
+          resolved_at?: string | null
+          resolved_status?: string | null
+          tenant_id: string
+          threshold_minutes: number
+          waited_minutes: number
+        }
+        Update: {
+          escalated_at?: string
+          gate_pass_id?: string
+          property_id?: string
+          recipient_count?: number
+          resolved_at?: string | null
+          resolved_status?: string | null
+          tenant_id?: string
+          threshold_minutes?: number
+          waited_minutes?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "gate_pass_escalations_gate_pass_id_fkey"
+            columns: ["gate_pass_id"]
+            isOneToOne: true
+            referencedRelation: "gate_passes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "gate_pass_escalations_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "gate_pass_escalations_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       gate_passes: {
         Row: {
           actual_in_at: string | null
@@ -1673,6 +1902,7 @@ export type Database = {
           destination: string | null
           expected_in_at: string
           id: string
+          manual_code_hash: string | null
           out_at: string
           parent_approved_at: string | null
           parent_approved_by: string | null
@@ -1689,6 +1919,7 @@ export type Database = {
           warden_approved_at: string | null
           warden_approved_by: string | null
         }
+        ComputedFields: never
         Insert: {
           actual_in_at?: string | null
           actual_out_at?: string | null
@@ -1700,6 +1931,7 @@ export type Database = {
           destination?: string | null
           expected_in_at: string
           id?: string
+          manual_code_hash?: string | null
           out_at: string
           parent_approved_at?: string | null
           parent_approved_by?: string | null
@@ -1727,6 +1959,7 @@ export type Database = {
           destination?: string | null
           expected_in_at?: string
           id?: string
+          manual_code_hash?: string | null
           out_at?: string
           parent_approved_at?: string | null
           parent_approved_by?: string | null
@@ -1774,6 +2007,70 @@ export type Database = {
           },
         ]
       }
+      guardian_link_reviews: {
+        Row: {
+          attempts: number
+          claimant_phone: string
+          claimant_user_id: string
+          created_at: string
+          guardian_id: string
+          id: string
+          last_seen_at: string
+          linked_profile_id: string
+          resolution_note: string | null
+          resolved_at: string | null
+          resolved_by: string | null
+          status: string
+          tenant_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempts?: number
+          claimant_phone: string
+          claimant_user_id: string
+          created_at?: string
+          guardian_id: string
+          id?: string
+          last_seen_at?: string
+          linked_profile_id: string
+          resolution_note?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          tenant_id: string
+        }
+        Update: {
+          attempts?: number
+          claimant_phone?: string
+          claimant_user_id?: string
+          created_at?: string
+          guardian_id?: string
+          id?: string
+          last_seen_at?: string
+          linked_profile_id?: string
+          resolution_note?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "guardian_link_reviews_guardian_id_fkey"
+            columns: ["guardian_id"]
+            isOneToOne: false
+            referencedRelation: "guardians"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "guardian_link_reviews_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       guardians: {
         Row: {
           address: Json | null
@@ -1790,6 +2087,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           address?: Json | null
           created_at?: string
@@ -1844,6 +2142,7 @@ export type Database = {
           billing_period_end: string | null
           billing_period_start: string | null
           buyer_gstin_snapshot: string | null
+          client_request_id: string | null
           created_at: string
           created_by: string | null
           currency: string
@@ -1875,12 +2174,14 @@ export type Database = {
           voided_at: string | null
           voided_by: string | null
         }
+        ComputedFields: never
         Insert: {
           allocation_id?: string | null
           balance_paise: number
           billing_period_end?: string | null
           billing_period_start?: string | null
           buyer_gstin_snapshot?: string | null
+          client_request_id?: string | null
           created_at?: string
           created_by?: string | null
           currency?: string
@@ -1918,6 +2219,7 @@ export type Database = {
           billing_period_end?: string | null
           billing_period_start?: string | null
           buyer_gstin_snapshot?: string | null
+          client_request_id?: string | null
           created_at?: string
           created_by?: string | null
           currency?: string
@@ -2006,6 +2308,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           allocation_id: string
           block_id?: string | null
@@ -2091,6 +2394,7 @@ export type Database = {
           student_id: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           comment?: string | null
           created_at?: string
@@ -2155,6 +2459,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           actual_count?: number | null
           created_at?: string
@@ -2216,6 +2521,7 @@ export type Database = {
           property_id: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           allergen_notes?: string | null
           created_at?: string
@@ -2281,6 +2587,7 @@ export type Database = {
           title: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -2344,6 +2651,7 @@ export type Database = {
           sent_at: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           body?: string | null
           conversation_id: string
@@ -2409,6 +2717,7 @@ export type Database = {
           student_id: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           notice_id: string
@@ -2460,6 +2769,7 @@ export type Database = {
           body: string
           category: string
           channels: string[]
+          client_request_id: string | null
           created_at: string
           created_by: string | null
           deleted_at: string | null
@@ -2475,11 +2785,13 @@ export type Database = {
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           audience_type?: string
           body: string
           category?: string
           channels?: string[]
+          client_request_id?: string | null
           created_at?: string
           created_by?: string | null
           deleted_at?: string | null
@@ -2500,6 +2812,7 @@ export type Database = {
           body?: string
           category?: string
           channels?: string[]
+          client_request_id?: string | null
           created_at?: string
           created_by?: string | null
           deleted_at?: string | null
@@ -2546,6 +2859,7 @@ export type Database = {
           response_code: string | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           attempt_number: number
           attempted_at?: string
@@ -2582,6 +2896,48 @@ export type Database = {
           },
         ]
       }
+      notification_preferences: {
+        Row: {
+          created_at: string
+          gate_pass_requests_all: boolean
+          id: string
+          late_returns_all: boolean
+          push_muted_categories: string[]
+          tenant_id: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          gate_pass_requests_all?: boolean
+          id?: string
+          late_returns_all?: boolean
+          push_muted_categories?: string[]
+          tenant_id: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          gate_pass_requests_all?: boolean
+          id?: string
+          late_returns_all?: boolean
+          push_muted_categories?: string[]
+          tenant_id?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_preferences_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notifications: {
         Row: {
           channel: string
@@ -2591,7 +2947,7 @@ export type Database = {
           id: string
           idempotency_key: string
           locale: string
-          payload: Json
+          payload: NonNullable<Json>
           property_id: string | null
           read_at: string | null
           recipient_email: string | null
@@ -2604,6 +2960,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           channel: string
           created_at?: string
@@ -2612,7 +2969,7 @@ export type Database = {
           id?: string
           idempotency_key: string
           locale?: string
-          payload?: Json
+          payload?: NonNullable<Json>
           property_id?: string | null
           read_at?: string | null
           recipient_email?: string | null
@@ -2633,7 +2990,7 @@ export type Database = {
           id?: string
           idempotency_key?: string
           locale?: string
-          payload?: Json
+          payload?: NonNullable<Json>
           property_id?: string | null
           read_at?: string | null
           recipient_email?: string | null
@@ -2679,6 +3036,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           billing_email?: string | null
           billing_phone?: string | null
@@ -2737,6 +3095,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           amount_paise: number
           created_at?: string
@@ -2813,11 +3172,12 @@ export type Database = {
         Row: {
           amount_paise: number
           cheque_date: string | null
+          client_request_id: string | null
           created_at: string
           currency: string
           id: string
           invoice_id: string | null
-          metadata: Json
+          metadata: NonNullable<Json>
           mode: string
           notes: string | null
           offline_reference: string | null
@@ -2834,14 +3194,16 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           amount_paise: number
           cheque_date?: string | null
+          client_request_id?: string | null
           created_at?: string
           currency?: string
           id?: string
           invoice_id?: string | null
-          metadata?: Json
+          metadata?: NonNullable<Json>
           mode: string
           notes?: string | null
           offline_reference?: string | null
@@ -2861,11 +3223,12 @@ export type Database = {
         Update: {
           amount_paise?: number
           cheque_date?: string | null
+          client_request_id?: string | null
           created_at?: string
           currency?: string
           id?: string
           invoice_id?: string | null
-          metadata?: Json
+          metadata?: NonNullable<Json>
           mode?: string
           notes?: string | null
           offline_reference?: string | null
@@ -2929,7 +3292,7 @@ export type Database = {
       }
       plan_features: {
         Row: {
-          configuration: Json
+          configuration: NonNullable<Json>
           created_at: string
           enabled: boolean
           feature_key: string
@@ -2938,8 +3301,9 @@ export type Database = {
           plan_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
-          configuration?: Json
+          configuration?: NonNullable<Json>
           created_at?: string
           enabled?: boolean
           feature_key: string
@@ -2949,7 +3313,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          configuration?: Json
+          configuration?: NonNullable<Json>
           created_at?: string
           enabled?: boolean
           feature_key?: string
@@ -2984,6 +3348,7 @@ export type Database = {
           trial_days: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           billing_interval?: string
           code: string
@@ -3027,6 +3392,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           granted_at?: string
           granted_by?: string | null
@@ -3070,6 +3436,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           address?: Json | null
           alternate_phone?: string | null
@@ -3123,6 +3490,7 @@ export type Database = {
           created_at: string
           deleted_at: string | null
           email: string | null
+          gate_pass_escalation_minutes: number | null
           gender_policy: string
           id: string
           landmark: string | null
@@ -3134,7 +3502,7 @@ export type Database = {
           phone: string | null
           postal_code: string
           property_type: string
-          settings: Json
+          settings: NonNullable<Json>
           slug: string
           state: string
           status: string
@@ -3142,6 +3510,7 @@ export type Database = {
           timezone: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           address_line_1: string
           address_line_2?: string | null
@@ -3152,6 +3521,7 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           email?: string | null
+          gate_pass_escalation_minutes?: number | null
           gender_policy?: string
           id?: string
           landmark?: string | null
@@ -3163,7 +3533,7 @@ export type Database = {
           phone?: string | null
           postal_code: string
           property_type?: string
-          settings?: Json
+          settings?: NonNullable<Json>
           slug: string
           state: string
           status?: string
@@ -3181,6 +3551,7 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           email?: string | null
+          gate_pass_escalation_minutes?: number | null
           gender_policy?: string
           id?: string
           landmark?: string | null
@@ -3192,7 +3563,7 @@ export type Database = {
           phone?: string | null
           postal_code?: string
           property_type?: string
-          settings?: Json
+          settings?: NonNullable<Json>
           slug?: string
           state?: string
           status?: string
@@ -3241,6 +3612,7 @@ export type Database = {
           user_id: string | null
           work_area: string | null
         }
+        ComputedFields: never
         Insert: {
           block_id?: string | null
           created_at?: string
@@ -3323,6 +3695,7 @@ export type Database = {
           status: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           attendance_date: string
           id?: string
@@ -3379,6 +3752,7 @@ export type Database = {
           updated_at: string
           window_start: string
         }
+        ComputedFields: never
         Insert: {
           bucket_key: string
           counter?: number
@@ -3406,6 +3780,7 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           attempt_count: number
+          client_request_id: string | null
           completed_at: string | null
           created_at: string
           currency: string
@@ -3437,12 +3812,14 @@ export type Database = {
           verified_at: string | null
           verified_by: string | null
         }
+        ComputedFields: never
         Insert: {
           allocation_id?: string | null
           amount_paise: number
           approved_at?: string | null
           approved_by?: string | null
           attempt_count?: number
+          client_request_id?: string | null
           completed_at?: string | null
           created_at?: string
           currency?: string
@@ -3480,6 +3857,7 @@ export type Database = {
           approved_at?: string | null
           approved_by?: string | null
           attempt_count?: number
+          client_request_id?: string | null
           completed_at?: string | null
           created_at?: string
           currency?: string
@@ -3579,7 +3957,7 @@ export type Database = {
           id: string
           is_active: boolean
           notes: string | null
-          permissions: Json
+          permissions: NonNullable<Json>
           property_id: string | null
           revoked_at: string | null
           revoked_by: string | null
@@ -3587,6 +3965,7 @@ export type Database = {
           tenant_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           block_id?: string | null
           employee_id?: string | null
@@ -3595,7 +3974,7 @@ export type Database = {
           id?: string
           is_active?: boolean
           notes?: string | null
-          permissions?: Json
+          permissions?: NonNullable<Json>
           property_id?: string | null
           revoked_at?: string | null
           revoked_by?: string | null
@@ -3611,7 +3990,7 @@ export type Database = {
           id?: string
           is_active?: boolean
           notes?: string | null
-          permissions?: Json
+          permissions?: NonNullable<Json>
           property_id?: string | null
           revoked_at?: string | null
           revoked_by?: string | null
@@ -3638,7 +4017,7 @@ export type Database = {
       }
       rooms: {
         Row: {
-          amenities: Json
+          amenities: NonNullable<Json>
           base_rent_paise: number | null
           block_id: string | null
           capacity: number
@@ -3655,8 +4034,9 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
-          amenities?: Json
+          amenities?: NonNullable<Json>
           base_rent_paise?: number | null
           block_id?: string | null
           capacity: number
@@ -3674,7 +4054,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          amenities?: Json
+          amenities?: NonNullable<Json>
           base_rent_paise?: number | null
           block_id?: string | null
           capacity?: number
@@ -3748,6 +4128,7 @@ export type Database = {
           tenant_id: string
           unlinked_at: string | null
         }
+        ComputedFields: never
         Insert: {
           can_approve_gate_pass?: boolean
           can_create_complaints?: boolean
@@ -3839,7 +4220,7 @@ export type Database = {
           id: string
           is_minor: boolean
           joined_at: string | null
-          metadata: Json
+          metadata: NonNullable<Json>
           moved_out_at: string | null
           phone: string | null
           photo_path: string | null
@@ -3850,6 +4231,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           academic_institute?: string | null
           academic_year?: string | null
@@ -3866,7 +4248,7 @@ export type Database = {
           id?: string
           is_minor?: boolean
           joined_at?: string | null
-          metadata?: Json
+          metadata?: NonNullable<Json>
           moved_out_at?: string | null
           phone?: string | null
           photo_path?: string | null
@@ -3893,7 +4275,7 @@ export type Database = {
           id?: string
           is_minor?: boolean
           joined_at?: string | null
-          metadata?: Json
+          metadata?: NonNullable<Json>
           moved_out_at?: string | null
           phone?: string | null
           photo_path?: string | null
@@ -3941,6 +4323,7 @@ export type Database = {
           subscription_id: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           additional_feedback?: string | null
           cancellation_reason: string
@@ -4008,6 +4391,7 @@ export type Database = {
           trial_ends_at: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           cancel_at_period_end?: boolean
           cancelled_at?: string | null
@@ -4077,6 +4461,7 @@ export type Database = {
           target_user_id: string
           tenant_id: string
         }
+        ComputedFields: never
         Insert: {
           access_mode: string
           consent_recorded?: boolean
@@ -4127,6 +4512,7 @@ export type Database = {
           tenant_id: string
           ticket_id: string
         }
+        ComputedFields: never
         Insert: {
           author_id: string
           created_at?: string
@@ -4188,6 +4574,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           assigned_to?: string | null
           category: string
@@ -4264,7 +4651,7 @@ export type Database = {
       }
       tenant_feature_overrides: {
         Row: {
-          configuration: Json
+          configuration: NonNullable<Json>
           created_at: string
           created_by: string
           enabled: boolean
@@ -4276,8 +4663,9 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
-          configuration?: Json
+          configuration?: NonNullable<Json>
           created_at?: string
           created_by: string
           enabled: boolean
@@ -4290,7 +4678,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          configuration?: Json
+          configuration?: NonNullable<Json>
           created_at?: string
           created_by?: string
           enabled?: boolean
@@ -4325,6 +4713,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -4375,6 +4764,7 @@ export type Database = {
           timezone: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           cancelled_at?: string | null
           created_at?: string
@@ -4429,6 +4819,7 @@ export type Database = {
           tenant_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           approved_at?: string | null
           approved_by?: string | null
@@ -4515,18 +4906,19 @@ export type Database = {
           event_id: string
           event_type: string | null
           id: string
-          payload: Json
+          payload: NonNullable<Json>
           processed_at: string | null
           provider: string
           received_at: string
           status: string
         }
+        ComputedFields: never
         Insert: {
           error?: string | null
           event_id: string
           event_type?: string | null
           id?: string
-          payload?: Json
+          payload?: NonNullable<Json>
           processed_at?: string | null
           provider: string
           received_at?: string
@@ -4537,7 +4929,7 @@ export type Database = {
           event_id?: string
           event_type?: string | null
           id?: string
-          payload?: Json
+          payload?: NonNullable<Json>
           processed_at?: string | null
           provider?: string
           received_at?: string
@@ -4562,6 +4954,7 @@ export type Database = {
           student_id: string | null
           tenant_id: string | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "attendance_block_id_fkey"
@@ -4606,6 +4999,7 @@ export type Database = {
           property_id: string | null
           tenant_id: string | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "complaint_comments_complaint_id_fkey"
@@ -4649,6 +5043,7 @@ export type Database = {
           tenant_id: string | null
           total_complaints: number | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "complaints_category_id_fkey"
@@ -4710,6 +5105,7 @@ export type Database = {
           title: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "complaints_bed_id_fkey"
@@ -4778,6 +5174,7 @@ export type Database = {
           tenant_id: string | null
           total_paise: number | null
         }
+        ComputedFields: never
         Insert: {
           aging_bucket?: never
           balance_paise?: number | null
@@ -4844,6 +5241,7 @@ export type Database = {
           total_beds: number | null
           vacant_beds: number | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "beds_block_id_fkey"
@@ -4967,6 +5365,10 @@ export type Database = {
         Args: { _property_id: string; _tenant_id: string; _user_id: string }
         Returns: boolean
       }
+      can_delete_own_recent_complaint_media: {
+        Args: { _object_name: string; _user_id: string }
+        Returns: boolean
+      }
       can_delete_payments: {
         Args: { _property_id: string; _tenant_id: string; _user_id: string }
         Returns: boolean
@@ -5039,6 +5441,19 @@ export type Database = {
         Args: { _property_id: string; _tenant_id: string; _user_id: string }
         Returns: boolean
       }
+      can_guardian_attach_complaint_document: {
+        Args: {
+          _complaint_id: string
+          _property_id: string
+          _tenant_id: string
+          _user_id: string
+        }
+        Returns: boolean
+      }
+      can_guardian_attach_complaint_media: {
+        Args: { _object_name: string; _user_id: string }
+        Returns: boolean
+      }
       can_guardian_create_complaints: {
         Args: { _student_id: string; _user_id: string }
         Returns: boolean
@@ -5049,6 +5464,14 @@ export type Database = {
       }
       can_guardian_view_child_profile: {
         Args: { _student_id: string; _user_id: string }
+        Returns: boolean
+      }
+      can_guardian_view_complaint_document: {
+        Args: { _complaint_id: string; _tenant_id: string; _user_id: string }
+        Returns: boolean
+      }
+      can_guardian_view_complaint_media: {
+        Args: { _object_name: string; _user_id: string }
         Returns: boolean
       }
       can_guardian_view_documents: {
@@ -5225,9 +5648,104 @@ export type Database = {
         Returns: string
       }
       find_profile_id_by_phone: { Args: { p_phone: string }; Returns: string }
+      fn_accountant_has_explicit_key: {
+        Args: { _keys: string[]; _property_id: string; _tenant_id: string }
+        Returns: boolean
+      }
+      fn_accountant_reads_guardian: {
+        Args: { _guardian_id: string }
+        Returns: boolean
+      }
+      fn_accountant_reads_student_link: {
+        Args: { _student_id: string }
+        Returns: boolean
+      }
+      fn_accountant_reads_student_rows: {
+        Args: { _property_id: string; _tenant_id: string }
+        Returns: boolean
+      }
+      fn_activate_my_invites: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      fn_add_student_charge: {
+        Args: {
+          p_amount_paise: number
+          p_cheque_date?: string
+          p_due_date: string
+          p_note: string
+          p_payment_amount_paise?: number
+          p_payment_mode?: string
+          p_payment_reference?: string
+          p_request_id?: string
+          p_student_id: string
+        }
+        Returns: Json
+      }
+      fn_add_support_ticket_reply: {
+        Args: { p_message: string; p_ticket_id: string }
+        Returns: {
+          author_id: string
+          created_at: string
+          id: string
+          is_internal_note: boolean
+          message: string
+          tenant_id: string
+          ticket_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "support_ticket_messages"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_admin_answers_for_guardian: {
+        Args: { p_guardian_id: string; p_tenant_id: string; p_user_id: string }
+        Returns: boolean
+      }
       fn_admin_reopen_complaint: {
         Args: { p_complaint_id: string; p_reason: string }
         Returns: undefined
+      }
+      fn_admin_update_complaint: {
+        Args: { p_complaint_id: string; p_patch: Json }
+        Returns: Json
+      }
+      fn_admit_student: {
+        Args: {
+          p_academic_institute?: string
+          p_academic_year?: string
+          p_admission_number: string
+          p_bed_id?: string
+          p_cheque_date?: string
+          p_course_name?: string
+          p_date_of_birth?: string
+          p_deposit_paise?: number
+          p_dues_due_date?: string
+          p_dues_note?: string
+          p_email?: string
+          p_fee_plan_id?: string
+          p_full_name: string
+          p_gender?: string
+          p_guardian_email?: string
+          p_guardian_name?: string
+          p_guardian_phone?: string
+          p_guardian_relationship?: string
+          p_initial_status?: string
+          p_is_minor?: boolean
+          p_opening_dues_paise?: number
+          p_payment_amount_paise?: number
+          p_payment_mode?: string
+          p_payment_reference?: string
+          p_phone?: string
+          p_property_id: string
+          p_rent_paise?: number
+          p_request_id?: string
+          p_start_date?: string
+          p_tenant_id: string
+        }
+        Returns: Json
       }
       fn_aging_buckets: {
         Args: { p_property_id: string }
@@ -5251,6 +5769,22 @@ export type Database = {
           total_count: number
         }[]
       }
+      fn_allocate_student_bed: {
+        Args: {
+          p_bed_id: string
+          p_billing_cycle_day?: number
+          p_deposit_snapshot_paise?: number
+          p_expected_end_date?: string
+          p_fee_plan_id: string
+          p_lock_in_until?: string
+          p_notice_period_days?: number
+          p_rent_snapshot_paise: number
+          p_request_id?: string
+          p_start_date: string
+          p_student_id: string
+        }
+        Returns: Json
+      }
       fn_apply_leave_to_attendance: {
         Args: { p_actor: string; p_request_id: string }
         Returns: number
@@ -5263,6 +5797,7 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           attempt_count: number
+          client_request_id: string | null
           completed_at: string | null
           created_at: string
           currency: string
@@ -5310,6 +5845,29 @@ export type Database = {
         }
         Returns: Json
       }
+      fn_attendance_daily_counts: {
+        Args: { p_from: string; p_property_id: string; p_to: string }
+        Returns: {
+          absent: number
+          att_date: string
+          attended: number
+          on_leave: number
+        }[]
+      }
+      fn_attendance_day_roster: {
+        Args: {
+          p_block_id?: string
+          p_date: string
+          p_floor_id?: string
+          p_limit?: number
+          p_offset?: number
+          p_property_id: string
+          p_room_id?: string
+          p_search?: string
+          p_status?: string
+        }
+        Returns: Json
+      }
       fn_attendance_monthly_report: {
         Args: { p_month: string; p_property_id: string }
         Returns: {
@@ -5327,8 +5885,16 @@ export type Database = {
           tenant_id: string
         }[]
       }
+      fn_background_job_lease: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       fn_can_manage_bed_status: {
         Args: { _block_id: string; _property_id: string; _tenant_id: string }
+        Returns: boolean
+      }
+      fn_can_opt_in_gate_alerts: {
+        Args: { p_tenant_id: string; p_user_id: string }
         Returns: boolean
       }
       fn_cancel_own_subscription: {
@@ -5341,15 +5907,53 @@ export type Database = {
         }
         Returns: Json
       }
+      fn_claim_background_jobs: {
+        Args: { p_job_type: string; p_limit: number; p_worker: string }
+        Returns: {
+          attempt_count: number
+          completed_at: string | null
+          created_at: string
+          id: string
+          idempotency_key: string
+          job_type: string
+          last_error: string | null
+          locked_at: string | null
+          locked_by: string | null
+          max_attempts: number
+          payload: NonNullable<Json>
+          priority: number
+          property_id: string | null
+          run_after: string
+          status: string
+          tenant_id: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "background_jobs"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       fn_claim_refund_gateway_attempt: {
         Args: { p_refund_id: string; p_window_seconds?: number }
         Returns: boolean
+      }
+      fn_cleanup_background_jobs: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_cleanup_rate_limits: {
+        Args: Record<PropertyKey, never>
+        Returns: number
       }
       fn_close_own_support_ticket: {
         Args: { p_ticket_id: string }
         Returns: Json
       }
-      fn_close_resolved_complaints: { Args: never; Returns: number }
+      fn_close_resolved_complaints: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       fn_collection_report: {
         Args: { p_from?: string; p_property_id: string; p_to?: string }
         Returns: {
@@ -5381,11 +5985,36 @@ export type Database = {
           refunded_paise: number
         }[]
       }
+      fn_collection_totals: {
+        Args: {
+          p_month_start: string
+          p_property_id: string
+          p_today_start: string
+          p_week_start: string
+        }
+        Returns: {
+          month_paise: number
+          today_paise: number
+          week_paise: number
+        }[]
+      }
+      fn_complaint_classify_priority: {
+        Args: {
+          _category_default?: string
+          _description: string
+          _title: string
+        }
+        Returns: string
+      }
       fn_complaint_comment_author_role: {
         Args: { p_complaint_id: string; p_user_id: string }
         Returns: string
       }
       fn_complaint_reopen_override_active: {
+        Args: { _complaint_id: string }
+        Returns: boolean
+      }
+      fn_complaint_resolved_by_support: {
         Args: { _complaint_id: string }
         Returns: boolean
       }
@@ -5427,6 +6056,7 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           attempt_count: number
+          client_request_id: string | null
           completed_at: string | null
           created_at: string
           currency: string
@@ -5475,6 +6105,43 @@ export type Database = {
         }
         Returns: Json
       }
+      fn_decide_gate_pass: {
+        Args: { p_decision: string; p_pass_id: string; p_reason?: string }
+        Returns: {
+          actual_in_at: string | null
+          actual_out_at: string | null
+          block_id: string | null
+          created_at: string
+          created_by: string | null
+          decision_reason: string | null
+          deleted_at: string | null
+          destination: string | null
+          expected_in_at: string
+          id: string
+          manual_code_hash: string | null
+          out_at: string
+          parent_approved_at: string | null
+          parent_approved_by: string | null
+          pass_number: string
+          property_id: string
+          qr_expires_at: string | null
+          qr_token_hash: string | null
+          reason: string
+          requires_parent_approval: boolean
+          status: string
+          student_id: string
+          tenant_id: string
+          updated_at: string
+          warden_approved_at: string | null
+          warden_approved_by: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "gate_passes"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       fn_decide_kyc_document: {
         Args: {
           p_decision: string
@@ -5510,6 +6177,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      fn_discard_own_failed_complaint: {
+        Args: { p_complaint_id: string }
+        Returns: Json
       }
       fn_dispatch_notification: {
         Args: {
@@ -5573,10 +6244,29 @@ export type Database = {
         }
         Returns: Json
       }
-      fn_expire_notices: { Args: never; Returns: number }
+      fn_expire_notices: { Args: Record<PropertyKey, never>; Returns: number }
+      fn_fanout_notice: { Args: { p_notice_id: string }; Returns: Json }
       fn_finalize_completed_refund: {
         Args: { p_refund_id: string }
         Returns: undefined
+      }
+      fn_finish_background_job: {
+        Args: {
+          p_error: string
+          p_job_id: string
+          p_retry_after_seconds?: number
+          p_status: string
+        }
+        Returns: undefined
+      }
+      fn_finish_background_jobs: { Args: { p_results: Json }; Returns: number }
+      fn_format_property_time: {
+        Args: { p_property_id: string; p_ts: string }
+        Returns: string
+      }
+      fn_gate_admin_ids: {
+        Args: { p_property_id: string; p_tenant_id: string }
+        Returns: string[]
       }
       fn_gate_pass_legs: {
         Args: { p_property_id?: string }
@@ -5593,8 +6283,35 @@ export type Database = {
           tz: string
         }[]
       }
-      fn_generate_invoices: { Args: never; Returns: number }
-      fn_get_platform_metrics: { Args: never; Returns: Json }
+      fn_gate_warden_actor_exists: {
+        Args: {
+          p_block_id: string
+          p_permission: string
+          p_property_id: string
+          p_tenant_id: string
+        }
+        Returns: boolean
+      }
+      fn_generate_invoices: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_get_notification_preferences: {
+        Args: { p_tenant_id?: string }
+        Returns: Json
+      }
+      fn_get_platform_metrics: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      fn_has_non_accountant_tenant_role: {
+        Args: { _tenant_id: string }
+        Returns: boolean
+      }
+      fn_i_answer_for_guardian: {
+        Args: { p_guardian_id: string; p_tenant_id: string }
+        Returns: boolean
+      }
       fn_import_structure_row: {
         Args: {
           p_base_rent_paise: number
@@ -5609,16 +6326,76 @@ export type Database = {
         }
         Returns: Json
       }
+      fn_invoke_notify_dispatch: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      fn_invoke_push_dispatch: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       fn_is_acting_as_student_only: {
         Args: { _tenant: string }
         Returns: boolean
       }
-      fn_is_service_role: { Args: never; Returns: boolean }
+      fn_is_critical_notification: {
+        Args: { p_event_type: string }
+        Returns: boolean
+      }
+      fn_is_service_role: { Args: Record<PropertyKey, never>; Returns: boolean }
+      fn_is_tenant_staff: { Args: { _tenant_id: string }; Returns: boolean }
+      fn_issue_gate_pass_codes: {
+        Args: { p_pass_id: string; p_qr_token_hash: string }
+        Returns: Json
+      }
       fn_link_public_applicant: { Args: { p_user_id: string }; Returns: Json }
-      fn_mark_overdue_invoices: { Args: never; Returns: number }
+      fn_mark_overdue_invoices: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_match_verified_account: {
+        Args: { p_email: string; p_phone: string }
+        Returns: Json
+      }
       fn_mess_menu_has_feedback: {
         Args: { p_mess_menu_id: string }
         Returns: boolean
+      }
+      fn_my_attendance_scope: { Args: { p_property_id: string }; Returns: Json }
+      fn_my_conversations: {
+        Args: { p_conversation_type?: string; p_limit?: number }
+        Returns: {
+          conversation_id: string
+          last_activity_at: string
+          last_message_at: string
+          last_message_body: string
+          last_read_at: string
+          student_full_name: string
+          student_id: string
+          unread_count: number
+          updated_at: string
+        }[]
+      }
+      fn_normalize_e164_phone: { Args: { p_phone: string }; Returns: string }
+      fn_notification_opt_in: {
+        Args: { p_kind: string; p_tenant_id: string; p_user_id: string }
+        Returns: boolean
+      }
+      fn_notification_preferences_json: {
+        Args: { p_tenant_id: string; p_user_id: string }
+        Returns: Json
+      }
+      fn_notification_preferences_tenant: {
+        Args: { p_tenant_id: string; p_user_id: string }
+        Returns: string
+      }
+      fn_notification_push_categories: {
+        Args: Record<PropertyKey, never>
+        Returns: string[]
+      }
+      fn_notification_push_category: {
+        Args: { p_event_type: string }
+        Returns: string
       }
       fn_notify_leave_event: {
         Args: {
@@ -5652,6 +6429,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      fn_open_guardian_link_review: {
+        Args: { p_claimant: string; p_guardian_id: string; p_phone: string }
+        Returns: boolean
+      }
       fn_overdue_out_passes: {
         Args: { p_property_id: string }
         Returns: {
@@ -5668,9 +6449,51 @@ export type Database = {
           tz: string
         }[]
       }
+      fn_parent_hostel_contacts: {
+        Args: { p_student_id: string }
+        Returns: Json
+      }
+      fn_parent_linked_children: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          guardian_id: string
+          link_id: string
+          property_id: string
+          property_name: string
+          student_id: string
+          student_name: string
+          tenant_id: string
+        }[]
+      }
+      fn_payment_capture_health: {
+        Args: { p_days?: number }
+        Returns: {
+          detail: string
+          kind: string
+          ref: string
+          seen_at: string
+          status: string
+          tenant_id: string
+        }[]
+      }
+      fn_pending_role_hint: { Args: { p_user_id: string }; Returns: string }
       fn_permanently_delete_student: {
         Args: { p_student_id: string }
         Returns: Json
+      }
+      fn_post_login_link: { Args: { p_user_id: string }; Returns: Json }
+      fn_profile_is_reachable: { Args: { p_user_id: string }; Returns: boolean }
+      fn_property_staff_directory: {
+        Args: { p_property_id: string; p_user_ids?: string[] }
+        Returns: {
+          block_id: string
+          employee_id: string
+          full_name: string
+          handles_complaints: boolean
+          is_current: boolean
+          role: string
+          user_id: string
+        }[]
       }
       fn_provision_tenant: {
         Args: { p_hostel_name: string }
@@ -5679,10 +6502,57 @@ export type Database = {
           tenant_id: string
         }[]
       }
-      fn_publish_scheduled_notices: { Args: never; Returns: number }
+      fn_publish_notice_now: { Args: { p_notice_id: string }; Returns: Json }
+      fn_publish_scheduled_notices: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_push_dispatch_payloads: {
+        Args: { p_notification_ids: string[] }
+        Returns: {
+          event_type: string
+          is_read: boolean
+          is_readable: boolean
+          notification_id: string
+          payload: Json
+          property_id: string
+          recipient_user_id: string
+          template_key: string
+          tenant_id: string
+          tokens: string[]
+          unread_count: number
+        }[]
+      }
       fn_recompute_invoice: {
         Args: { p_invoice_id: string }
         Returns: undefined
+      }
+      fn_record_cash_payment: {
+        Args: {
+          p_amount_paise: number
+          p_cheque_date?: string
+          p_invoice_id: string
+          p_mode: string
+          p_notes?: string
+          p_offline_reference?: string
+          p_request_id: string
+        }
+        Returns: Json
+      }
+      fn_record_gateway_payment: {
+        Args: {
+          p_amount_paise: number
+          p_mode: string
+          p_order_ref: string
+          p_payload: Json
+          p_payment_ref: string
+          p_provider: string
+        }
+        Returns: Json
+      }
+      fn_record_push_token_failures: {
+        Args: { p_prune_after?: number; p_tokens: string[] }
+        Returns: number
       }
       fn_record_refund_gateway_result: {
         Args: {
@@ -5698,6 +6568,7 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           attempt_count: number
+          client_request_id: string | null
           completed_at: string | null
           created_at: string
           currency: string
@@ -5736,6 +6607,28 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_register_kyc_document: {
+        Args: {
+          p_document_type: string
+          p_mime_type: string
+          p_original_filename: string
+          p_size_bytes: number
+          p_storage_path: string
+          p_student_id: string
+        }
+        Returns: Json
+      }
+      fn_register_push_token: {
+        Args: {
+          p_app_version?: string
+          p_device_id?: string
+          p_expo_push_token: string
+          p_locale?: string
+          p_platform: string
+          p_tenant_id?: string
+        }
+        Returns: string
+      }
       fn_register_student: {
         Args: {
           p_academic_institute: string
@@ -5746,6 +6639,7 @@ export type Database = {
           p_email: string
           p_full_name: string
           p_gender: string
+          p_guardian_email?: string
           p_guardian_is_emergency: boolean
           p_guardian_name: string
           p_guardian_phone: string
@@ -5758,18 +6652,62 @@ export type Database = {
         }
         Returns: Json
       }
-      fn_retry_failed_notifications: { Args: never; Returns: number }
+      fn_resolve_guardian_link_review: {
+        Args: { p_decision: string; p_reason: string; p_review_id: string }
+        Returns: Json
+      }
+      fn_retry_failed_notifications: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       fn_retry_notification: {
         Args: { p_notification_id: string }
         Returns: undefined
       }
-      fn_scan_complaint_sla_breaches: { Args: never; Returns: number }
-      fn_scan_overdue_gate_passes: { Args: never; Returns: Json }
+      fn_scan_complaint_sla_breaches: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_scan_gate_pass: {
+        Args: {
+          p_device_id?: string
+          p_direction: string
+          p_idempotency_key: string
+          p_pass_id: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      fn_scan_gate_pass_by_code: {
+        Args: {
+          p_code: string
+          p_device_id?: string
+          p_direction: string
+          p_idempotency_key: string
+          p_pass_number: string
+        }
+        Returns: Json
+      }
+      fn_scan_gate_pass_escalations: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      fn_scan_overdue_gate_passes: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      fn_scan_subscription_expiry: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       fn_seed_default_complaint_categories: {
         Args: { p_property_id: string }
         Returns: undefined
       }
-      fn_send_fee_reminders: { Args: never; Returns: number }
+      fn_send_fee_reminders: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       fn_set_bed_status: {
         Args: {
           p_bed_id: string
@@ -5779,6 +6717,67 @@ export type Database = {
         }
         Returns: Json
       }
+      fn_set_student_review_status: {
+        Args: { p_reason?: string; p_status: string; p_student_id: string }
+        Returns: undefined
+      }
+      fn_staff_give_notice: {
+        Args: {
+          p_allocation_id: string
+          p_reason: string
+          p_remarks?: string
+          p_requested_move_out_date: string
+        }
+        Returns: {
+          activated_at: string | null
+          actual_end_date: string | null
+          agreement_id: string | null
+          bed_id: string
+          billing_cycle_day: number | null
+          block_id: string | null
+          client_request_id: string | null
+          closed_at: string | null
+          created_at: string
+          created_by: string | null
+          currency: string
+          deleted_at: string | null
+          deleted_by: string | null
+          deposit_snapshot_paise: number
+          expected_end_date: string | null
+          fee_plan_id: string | null
+          floor_id: string
+          id: string
+          lock_in_until: string | null
+          notice_given_at: string | null
+          notice_period_days: number
+          notice_reason: string | null
+          notice_remarks: string | null
+          property_id: string
+          rent_snapshot_paise: number
+          requested_move_out_date: string | null
+          room_id: string
+          start_date: string
+          status: string
+          student_id: string
+          tenant_id: string
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "allocations"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_staff_upsert_guardian: {
+        Args: {
+          _email?: string
+          _full_name: string
+          _phone: string
+          _student_id: string
+        }
+        Returns: string
+      }
       fn_start_refund_processing: {
         Args: { p_refund_id: string }
         Returns: {
@@ -5787,6 +6786,7 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           attempt_count: number
+          client_request_id: string | null
           completed_at: string | null
           created_at: string
           currency: string
@@ -5825,14 +6825,99 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_student_can_read_notice: {
+        Args: {
+          _audience_type: string
+          _notice_id: string
+          _property_id: string
+          _tenant_id: string
+        }
+        Returns: boolean
+      }
+      fn_student_charge_replay: {
+        Args: { p_request_id: string; p_tenant_id: string }
+        Returns: Json
+      }
       fn_student_delete_check: { Args: { p_student_id: string }; Returns: Json }
       fn_student_dependency_report: {
         Args: { p_student_id: string }
         Returns: Json
       }
+      fn_student_finance_access: {
+        Args: { _property_id: string; _tenant_id: string; _user_id: string }
+        Returns: boolean
+      }
+      fn_student_finance_counts: {
+        Args: { p_property_id: string }
+        Returns: Json
+      }
+      fn_student_finance_directory: {
+        Args: {
+          p_filter?: string
+          p_limit?: number
+          p_offset?: number
+          p_property_id: string
+          p_search?: string
+          p_sort?: string
+        }
+        Returns: {
+          admission_number: string
+          allocation_id: string
+          allocation_status: string
+          archived_at: string
+          bed_code: string
+          deposit_snapshot_paise: number
+          end_date: string
+          fee_plan_id: string
+          full_name: string
+          has_open_allocation: boolean
+          has_portal_account: boolean
+          is_archived: boolean
+          property_id: string
+          rent_snapshot_paise: number
+          room_number: string
+          start_date: string
+          status: string
+          student_id: string
+          tenant_id: string
+          total_count: number
+        }[]
+      }
+      fn_student_finance_labels: {
+        Args: { p_student_ids: string[] }
+        Returns: {
+          admission_number: string
+          allocation_id: string
+          allocation_status: string
+          archived_at: string
+          bed_code: string
+          deposit_snapshot_paise: number
+          end_date: string
+          fee_plan_id: string
+          full_name: string
+          has_open_allocation: boolean
+          has_portal_account: boolean
+          is_archived: boolean
+          property_id: string
+          rent_snapshot_paise: number
+          room_number: string
+          start_date: string
+          status: string
+          student_id: string
+          tenant_id: string
+        }[]
+      }
+      fn_student_finance_name: {
+        Args: { p_student_id: string }
+        Returns: string
+      }
       fn_student_identity_taken: {
         Args: { p_email: string; p_phone: string; p_tenant_id: string }
         Returns: Json
+      }
+      fn_student_open_allocation_id: {
+        Args: { p_student_id: string }
+        Returns: string
       }
       fn_students_on_out_pass: {
         Args: { p_date: string; p_property_id: string }
@@ -5846,6 +6931,63 @@ export type Database = {
           tz: string
         }[]
       }
+      fn_support_ticket_thread: {
+        Args: { p_ticket_id: string }
+        Returns: {
+          author_kind: string
+          author_name: string
+          created_at: string
+          id: string
+          is_mine: boolean
+          message: string
+          ticket_id: string
+        }[]
+      }
+      fn_sweep_stuck_notifications: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_unregister_push_token: {
+        Args: { p_expo_push_token: string }
+        Returns: undefined
+      }
+      fn_update_guardian_details: {
+        Args: {
+          p_address: Json
+          p_email: string
+          p_full_name: string
+          p_guardian_id: string
+          p_occupation: string
+          p_phone: string
+          p_relationship?: string
+          p_student_id: string
+        }
+        Returns: Json
+      }
+      fn_update_notification_preferences: {
+        Args: {
+          p_gate_pass_requests_all?: boolean
+          p_late_returns_all?: boolean
+          p_push_muted_categories?: string[]
+          p_tenant_id?: string
+        }
+        Returns: Json
+      }
+      fn_update_student_details: {
+        Args: {
+          p_academic_institute: string
+          p_academic_year: string
+          p_admission_number?: string
+          p_course_name: string
+          p_date_of_birth: string
+          p_email: string
+          p_full_name: string
+          p_gender: string
+          p_phone: string
+          p_student_id: string
+        }
+        Returns: Json
+      }
       fn_user_can_override_reopen: {
         Args: { _property_id: string; _tenant_id: string; _user_id: string }
         Returns: boolean
@@ -5858,6 +7000,7 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           attempt_count: number
+          client_request_id: string | null
           completed_at: string | null
           created_at: string
           currency: string
@@ -5895,6 +7038,14 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      fn_warden_guardian_access: {
+        Args: { _guardian_id: string; _permission: string }
+        Returns: boolean
+      }
+      fn_warden_student_access: {
+        Args: { _permission: string; _student_id: string }
+        Returns: boolean
       }
       get_user_role: {
         Args: { p_tenant_id: string; p_user_id: string }
@@ -5914,6 +7065,7 @@ export type Database = {
           bed_id: string
           billing_cycle_day: number | null
           block_id: string | null
+          client_request_id: string | null
           closed_at: string | null
           created_at: string
           created_by: string | null
@@ -6059,11 +7211,12 @@ export type Database = {
         Returns: {
           amount_paise: number
           cheque_date: string | null
+          client_request_id: string | null
           created_at: string
           currency: string
           id: string
           invoice_id: string | null
-          metadata: Json
+          metadata: NonNullable<Json>
           mode: string
           notes: string | null
           offline_reference: string | null

@@ -133,7 +133,7 @@ const faqs: Faq[] = [
   },
   {
     q: "Which languages are supported?",
-    a: "English, with Hindi available for sign-in and the parent portal. More screens are being translated.",
+    a: "Hostylia is in English across the web app, the mobile app and every notification.",
   },
 ];
 

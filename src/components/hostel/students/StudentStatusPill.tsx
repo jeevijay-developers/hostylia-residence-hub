@@ -108,7 +108,7 @@ export function StudentStatusPill({ status, className }: { status: string; class
 }
 
 const AVATAR_TONES = [
-  "bg-chart-cat-1/15 text-chart-cat-1",
+  "bg-chart-cat-1/15 text-chart-cat-1 dark:text-info",
   "bg-chart-cat-2/15 text-chart-cat-2",
   "bg-chart-cat-3/15 text-chart-cat-3",
   "bg-primary/10 text-primary",

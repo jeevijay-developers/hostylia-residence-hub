@@ -1,33 +1,22 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import en from "./en.json";
-import hi from "./hi.json";
 
-export type AppLocale = "en" | "hi";
-
-const COOKIE_NAME = "hostylia_locale";
-
-function readCookieLocale(): AppLocale | null {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie.match(new RegExp(`(?:^|; )${COOKIE_NAME}=([^;]+)`));
-  const v = match?.[1];
-  return v === "en" || v === "hi" ? v : null;
-}
-
-export function writeCookieLocale(locale: AppLocale) {
-  if (typeof document === "undefined") return;
-  // 1-year cookie; SameSite=Lax so it survives redirects
-  document.cookie = `${COOKIE_NAME}=${locale}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
-}
+/**
+ * English only (owner decision D-EN, 2026-12-08): there is no second locale,
+ * no language switcher and no locale cookie. The i18next plumbing stays so
+ * every screen keeps using t() keys from en.json.
+ */
+export type AppLocale = "en";
 
 if (!i18n.isInitialized) {
   void i18n.use(initReactI18next).init({
     resources: {
       en: { translation: en },
-      hi: { translation: hi },
     },
-    lng: readCookieLocale() ?? "en",
+    lng: "en",
     fallbackLng: "en",
+    supportedLngs: ["en"],
     interpolation: { escapeValue: false },
     returnNull: false,
   });

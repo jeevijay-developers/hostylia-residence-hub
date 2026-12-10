@@ -680,7 +680,8 @@ Do not:
 v1 must support:
 
 - English
-- Hindi
+- ~~Hindi~~ — superseded by owner decision D-EN (2026-12-08): both apps and all notifications are
+  English only. Keep translation keys (12.2) for consistency, but ship no second locale.
 
 ### 12.2 Translation keys
 

@@ -291,7 +291,7 @@ Legend: **[S] v1 Ship** · **[F] Fast-follow (Stage 2)** · **[R] Roadmap (Stage
 | 6.6.4 | Complaint tracker (their child)                   | S      |
 | 6.6.5 | Direct messaging with warden                      | S      |
 | 6.6.6 | Parent SSO via phone OTP                          | S      |
-| 6.6.7 | Multilingual support (English + Hindi at minimum) | S      |
+| 6.6.7 | ~~Multilingual support (English + Hindi at minimum)~~ English only (D-EN, 2026-12-08) | S      |
 | 6.6.8 | Additional Indian languages                       | R      |
 
 ### 6.7 Student Experience
@@ -484,7 +484,7 @@ Per Appendix A (AI is consistently marketed but positioned as a differentiator, 
 | Security        | Encryption in transit (TLS 1.2+), at rest; RBAC + audit; secrets in vault              |
 | Privacy         | India data residency; per-student data export & deletion on request                    |
 | Accessibility   | WCAG 2.1 AA on public + parent + student surfaces                                      |
-| Localization    | English + Hindi shipped; framework for more Indian languages                           |
+| Localization    | English only (owner decision D-EN, 2026-12-08); i18n keys kept as the framework        |
 | Browser support | Latest 2 versions of Chrome, Safari, Edge, Firefox; iOS 15+ Safari; Android 10+ Chrome |
 | Responsive      | Fully usable from 360px width upward                                                   |
 | Backups         | Daily automated + 30-day retention + point-in-time recovery                            |

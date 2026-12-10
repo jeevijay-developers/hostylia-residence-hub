@@ -9,6 +9,10 @@ const openInput = z.object({ student_id: z.string().uuid() });
  * - Caller must be a guardian of that student (via student_guardians -> guardians.profile_id).
  * - Adds caller as PARENT participant and every active WARDEN with a matching
  *   property/block scope from role_assignments.
+ *
+ * Mobile v2 port: supabase/functions/open-parent-chat (B8). That port checks the guardian link with the
+ * service role instead of reading the student through RLS (no can_view_child_profile dependency) and
+ * skips revoked warden assignments. Keep both in step.
  */
 export const openParentWardenConversation = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
+import { fillStudentEmbeds, nameEmbed } from "@/lib/student-finance-directory";
 import { formatInr, sumReceivedPaise } from "@/lib/finance";
 import { fullDate, humanize } from "@/lib/property-finance";
 import { InvoiceStatusPill, PaymentStatusPill } from "@/components/finance/FinanceStatusPills";
@@ -46,12 +47,14 @@ export function InvoiceDetailDialog({
       const { data, error } = await supabase
         .from("invoices")
         .select(
-          "id, invoice_number, issue_date, due_date, billing_period_start, billing_period_end, status, subtotal_paise, discount_paise, tax_paise, late_fee_paise, total_paise, paid_paise, refunded_paise, balance_paise, gst_invoice, seller_gstin_snapshot, buyer_gstin_snapshot, notes, void_reason, students(full_name), fee_plans(name)",
+          "id, invoice_number, issue_date, due_date, billing_period_start, billing_period_end, status, subtotal_paise, discount_paise, tax_paise, late_fee_paise, total_paise, paid_paise, refunded_paise, balance_paise, gst_invoice, seller_gstin_snapshot, buyer_gstin_snapshot, notes, void_reason, student_id, students(full_name), fee_plans(name)",
         )
         .eq("id", invoiceId)
         .single();
       if (error) throw new Error(error.message);
-      return data;
+      // A finance-only Accountant reads no students rows (S3 / B25): the name comes from the labels RPC.
+      const [filled] = await fillStudentEmbeds(supabase, [data], (r) => r.students, nameEmbed);
+      return filled;
     },
   });
 

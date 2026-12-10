@@ -2,7 +2,12 @@ import { FileText } from "lucide-react";
 
 import { AccountantErrorState } from "@/components/accountant/ui";
 import { InvoiceStatusPill } from "@/components/finance/FinanceStatusPills";
-import { BriefAllClear, BriefPanel, BriefRowsSkeleton } from "@/components/warden/brief/BriefPanel";
+import {
+  BriefAllClear,
+  BriefPanel,
+  BriefRowsSkeleton,
+  type BriefPanelVariant,
+} from "@/components/warden/brief/BriefPanel";
 import { formatInr } from "@/lib/finance";
 import { avatarTone, fullDate, initials } from "@/lib/property-finance";
 import { cn } from "@/lib/utils";
@@ -16,6 +21,8 @@ export interface RecentInvoicesPanelProps {
   onRetry: () => void;
   canOpenInvoices: boolean;
   as?: "h2" | "h3";
+  /** "soft" = phone/tablet card (default); "card" = desktop shadcn Card. */
+  variant?: BriefPanelVariant;
 }
 
 /**
@@ -31,13 +38,17 @@ export function RecentInvoicesPanel({
   onRetry,
   canOpenInvoices,
   as,
+  variant = "soft",
 }: RecentInvoicesPanelProps) {
   return (
     <BriefPanel
       icon={FileText}
       tone="info"
       title="Recent invoices"
+      description="The latest invoices issued"
       as={as}
+      variant={variant}
+      className={variant === "card" ? "h-full" : undefined}
       seeAll={canOpenInvoices ? { to: "/accountant/invoices" } : undefined}
       seeAllLabel="invoices"
     >

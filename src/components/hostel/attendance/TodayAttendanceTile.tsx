@@ -93,7 +93,7 @@ export function TodayAttendanceTile({
               aria-valuemax={100}
               aria-valuenow={pct ?? undefined}
               aria-valuetext={pct == null ? "Nobody marked yet" : `${pct}%`}
-              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted"
+              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted dark:bg-border"
             >
               <div
                 className="h-full rounded-full bg-success transition-[width] duration-500"

@@ -23,6 +23,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { MANUAL_CODE_PATTERN, normalizeManualCode } from "@/schemas/gate-pass";
 import {
   avatarToneAt,
   formatGateClock,
@@ -44,8 +45,19 @@ export interface GateScanTabProps {
   onPassIdChange: (value: string) => void;
   token: string;
   onTokenChange: (value: string) => void;
-  /** Manual Check OUT / Check IN with the typed Pass ID + token. */
+  /** Manual Check OUT / Check IN with the typed Pass ID + token (fallback until GPM1 is live). */
   onManualScan: (direction: "IN" | "OUT") => void;
+  /**
+   * GPM1 live: manual entry asks for the pass number + manual code the student's pass page shows,
+   * instead of the Pass ID + QR token (which the student can't see).
+   */
+  isManualCodeEnabled: boolean;
+  passNumber: string;
+  onPassNumberChange: (value: string) => void;
+  manualCode: string;
+  onManualCodeChange: (value: string) => void;
+  /** Manual Check OUT / Check IN with the typed pass number + manual code. */
+  onManualCodeScan: (direction: "IN" | "OUT") => void;
   isScanning: boolean;
   /** Passes with status ACTIVE (students out right now). */
   outList: PassWithStudent[];
@@ -56,8 +68,9 @@ export interface GateScanTabProps {
 }
 
 /**
- * Scan tab: camera QR scanner with a manual Pass ID + token fallback, and the
- * students currently out. Two columns from lg (scanner left, list right).
+ * Scan tab: camera QR scanner with a manual fallback (pass number + manual code once GPM1 is live,
+ * otherwise Pass ID + token), and the students currently out. Two columns from lg (scanner left,
+ * list right).
  */
 export function GateScanTab({
   direction,
@@ -68,6 +81,12 @@ export function GateScanTab({
   token,
   onTokenChange,
   onManualScan,
+  isManualCodeEnabled,
+  passNumber,
+  onPassNumberChange,
+  manualCode,
+  onManualCodeChange,
+  onManualCodeScan,
   isScanning,
   outList,
   isOutLoading,
@@ -75,7 +94,16 @@ export function GateScanTab({
   isOutRefetching,
   onOutRetry,
 }: GateScanTabProps) {
-  const canSubmit = !!passId && !!token && !isScanning;
+  const normalizedCode = normalizeManualCode(manualCode);
+  const isCodeComplete = MANUAL_CODE_PATTERN.test(normalizedCode);
+  // Flag a code only once it has enough characters to be judged (a full-length entry that still
+  // isn't valid, e.g. it contains a U or a symbol).
+  const isCodeWrongShape = normalizedCode.length >= 8 && !isCodeComplete;
+  const canSubmit = isManualCodeEnabled
+    ? !!passNumber.trim() && isCodeComplete && !isScanning
+    : !!passId && !!token && !isScanning;
+  const submitManual = (direction: "IN" | "OUT") =>
+    isManualCodeEnabled ? onManualCodeScan(direction) : onManualScan(direction);
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:items-start">
@@ -114,43 +142,101 @@ export function GateScanTab({
             <KeyRound className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
             Enter manually
           </p>
-          <p className="text-xs text-muted-foreground">
-            Paste the Pass ID and QR token shown on the student&apos;s app.
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="gate-pass-id" className="text-xs">
-                Pass ID
-              </Label>
-              <Input
-                id="gate-pass-id"
-                placeholder="Pass ID (UUID)"
-                className="h-10 rounded-xl bg-background font-mono text-sm"
-                autoComplete="off"
-                spellCheck={false}
-                value={passId}
-                onChange={(e) => onPassIdChange(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="gate-pass-token" className="text-xs">
-                QR token
-              </Label>
-              <Input
-                id="gate-pass-token"
-                placeholder="QR token"
-                className="h-10 rounded-xl bg-background font-mono text-sm"
-                autoComplete="off"
-                spellCheck={false}
-                value={token}
-                onChange={(e) => onTokenChange(e.target.value)}
-              />
-            </div>
-          </div>
+          {isManualCodeEnabled ? (
+            <>
+              <p className="text-xs text-muted-foreground">
+                If the QR can&apos;t be scanned, ask the student to open the pass and read out the
+                pass number and manual code under &quot;Manual verification&quot;.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="gate-pass-number" className="text-xs">
+                    Pass number
+                  </Label>
+                  <Input
+                    id="gate-pass-number"
+                    placeholder="GP-YYMM-NNNNN"
+                    className="h-10 rounded-xl bg-background font-mono text-sm uppercase"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    maxLength={40}
+                    value={passNumber}
+                    onChange={(e) => onPassNumberChange(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="gate-pass-code" className="text-xs">
+                    Manual code
+                  </Label>
+                  <Input
+                    id="gate-pass-code"
+                    placeholder="XXXX-XXXX"
+                    className="h-10 rounded-xl bg-background font-mono text-sm uppercase tracking-wider"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    maxLength={12}
+                    aria-invalid={isCodeWrongShape || undefined}
+                    aria-describedby="gate-pass-code-hint"
+                    value={manualCode}
+                    onChange={(e) => onManualCodeChange(e.target.value)}
+                  />
+                  <p
+                    id="gate-pass-code-hint"
+                    className={cn(
+                      "text-xs",
+                      isCodeWrongShape ? "text-destructive" : "text-muted-foreground",
+                    )}
+                  >
+                    {isCodeWrongShape
+                      ? "That doesn't look like a manual code. It has 8 characters, like 7K3M-Q9TX."
+                      : "8 characters. The dash is optional."}
+                  </p>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground">
+                Paste the Pass ID and QR token shown on the student&apos;s app.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="gate-pass-id" className="text-xs">
+                    Pass ID
+                  </Label>
+                  <Input
+                    id="gate-pass-id"
+                    placeholder="Pass ID (UUID)"
+                    className="h-10 rounded-xl bg-background font-mono text-sm"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={passId}
+                    onChange={(e) => onPassIdChange(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="gate-pass-token" className="text-xs">
+                    QR token
+                  </Label>
+                  <Input
+                    id="gate-pass-token"
+                    placeholder="QR token"
+                    className="h-10 rounded-xl bg-background font-mono text-sm"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={token}
+                    onChange={(e) => onTokenChange(e.target.value)}
+                  />
+                </div>
+              </div>
+            </>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <Button
               className="h-11 rounded-xl"
-              onClick={() => onManualScan("OUT")}
+              onClick={() => submitManual("OUT")}
               disabled={!canSubmit}
             >
               {isScanning ? (
@@ -163,7 +249,7 @@ export function GateScanTab({
             <Button
               className="h-11 rounded-xl"
               variant="outline"
-              onClick={() => onManualScan("IN")}
+              onClick={() => submitManual("IN")}
               disabled={!canSubmit}
             >
               <LogIn className="h-4 w-4" aria-hidden="true" />

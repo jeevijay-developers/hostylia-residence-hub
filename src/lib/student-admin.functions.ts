@@ -135,7 +135,7 @@ async function savePrimaryGuardian(
   link: PrimaryGuardianLink | null,
   next: GuardianValues & { relationship: string },
 ): Promise<void> {
-  const { classifyStudentDbError, GUARDIAN_WRITE_DENIED_MESSAGE } =
+  const { classifyStudentDbError, GUARDIAN_WRITE_DENIED_MESSAGE, upsertGuardianForStudent } =
     await import("@/lib/student-admit.server");
   const fail = (e: { message: string; code?: string }) => {
     throw new Error(classifyStudentDbError(e).message);
@@ -171,44 +171,15 @@ async function savePrimaryGuardian(
     return;
   }
 
-  const { data: found, error: findErr } = await supabase
-    .from("guardians")
-    .select("id, email")
-    .eq("tenant_id", tenantId)
-    .eq("phone", next.phone)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-  if (findErr) fail(findErr);
-
-  let guardianId: string;
-  if (found) {
-    guardianId = found.id;
-    // A shared guardian is never overwritten; only a missing email is filled in.
-    if (!found.email && next.email) {
-      requireRows(
-        await supabase
-          .from("guardians")
-          .update({ email: next.email })
-          .eq("id", found.id)
-          .select("id"),
-      );
-    }
-  } else {
-    const { data: created, error } = await supabase
-      .from("guardians")
-      .insert({
-        tenant_id: tenantId,
-        full_name: next.full_name,
-        phone: next.phone,
-        email: next.email,
-      })
-      .select("id")
-      .single();
-    if (error || !created) return fail(error ?? { message: "Could not add the guardian" });
-    guardianId = created.id;
-  }
+  // Re-use the tenant's guardian with the same phone (a shared guardian is never overwritten; only a
+  // missing email is filled in) or create one. In SQL because a warden cannot read a sibling's
+  // guardian at another property (20261208092600).
+  const guardianId = await upsertGuardianForStudent(supabase, {
+    studentId,
+    fullName: next.full_name,
+    phone: next.phone,
+    email: next.email,
+  });
 
   // (student_id, guardian_id) is unique, so an old unlinked / secondary link is promoted instead.
   const { data: existingLink, error: linkErr } = await supabase

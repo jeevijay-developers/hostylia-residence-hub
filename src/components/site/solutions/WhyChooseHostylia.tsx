@@ -12,7 +12,7 @@ import { FeatureGrid, type FeatureItem } from "@/components/site/marketing/Featu
 const reasons: FeatureItem[] = [
   {
     title: "Built for Indian residences",
-    desc: "INR billing, GST-ready invoices, online fee payments and English + Hindi support.",
+    desc: "INR billing, GST-ready invoices, online fee payments and Indian phone OTP sign-in.",
     icon: IndianRupee,
   },
   {

@@ -168,7 +168,7 @@ export function ParentLinkedChildCard({
               <p className="mb-2 text-xs text-muted-foreground">
                 {t("parent.profileScreen.accessHint")}
               </p>
-              <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-1">
                 {PARENT_ACCESS_ITEMS.map(({ flag, key, icon: Icon }) => {
                   const isOn = linked[flag];
                   return (

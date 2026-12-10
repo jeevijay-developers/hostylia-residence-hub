@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import {
   invalidateStudentsTab,
   useStudentCounts,
+  type StudentDataSource,
   type StudentFilter,
 } from "@/lib/property-students";
 import { useStudentsRealtime } from "@/lib/student-realtime";
@@ -72,7 +73,11 @@ export function StudentsWorkspace({
   const { hideTitle } = usePageChrome();
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const countsQ = useStudentCounts(propertyId);
+  // S3 / B25: an Accountant without a student key reads the finance directory (no contact details,
+  // no guardians); everyone else, including an Accountant granted a student key, reads the table.
+  const source: StudentDataSource =
+    area === "accountant" && !permissions.canOpenDetail ? "finance" : "table";
+  const countsQ = useStudentCounts(propertyId, source);
   useStudentsRealtime(propertyId);
 
   const counts = countsQ.data;
@@ -205,6 +210,7 @@ export function StudentsWorkspace({
           permissions={permissions}
           counts={counts}
           initialFilter={initialFilter}
+          source={source}
         />
         <div
           className={cn(
@@ -235,7 +241,7 @@ export function StudentsWorkspace({
         </div>
       </div>
 
-      <RecentActivityStrip propertyId={propertyId} />
+      <RecentActivityStrip propertyId={propertyId} source={source} />
 
       {permissions.canCreate ? (
         <StudentFormDialog

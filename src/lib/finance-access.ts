@@ -45,7 +45,10 @@ export interface FinancePermissions {
   canRequestRefund: boolean;
   /** Fee plans page. fee_plans RLS: can_view_fee_plans (fee_plans_view). */
   canViewFeePlans: boolean;
-  /** Revenue & collections / aging summary. /warden/revenue is guarded on invoices_view. */
+  /**
+   * Revenue & collections / aging summary — a finance report. /warden/revenue is guarded on
+   * payments_view, which is never a Warden key, so it is always false for a Warden.
+   */
   canViewRevenue: boolean;
   /** Open a resident's profile from a row. students_view (always true for Admin). */
   canOpenStudents: boolean;
@@ -67,21 +70,20 @@ export const ADMIN_FINANCE_PERMISSIONS: FinancePermissions = {
 };
 
 /**
- * Finance keys behind the Warden "Finance" sidebar item (warden.tsx FINANCE_ANY_KEYS).
- * Finance is default-deny for a Warden: each is false unless the Admin granted it.
+ * Finance keys a Warden can hold (PRM1 + owner decision 2026-12-09): only the optional Cash
+ * collection pair — "View dues" (invoices_view) and "Collect" (payments_create, which requires
+ * invoices_view). Both are off by default. Fee plans, payment history / deposit ledger, invoice
+ * writes, refunds and finance reports are never Warden keys (the database rejects storing them).
  */
-export const WARDEN_FINANCE_KEYS = [
-  "fee_plans_view",
-  "invoices_view",
-  "payments_view",
-  "refunds",
-] as const;
+export const WARDEN_FINANCE_KEYS = ["invoices_view", "payments_create"] as const;
 
 /**
  * A Warden's Finance permissions from their effective permission keys
  * (`useWardenPermissions().can`, which mirrors has_finance_permission /
- * has_role_permission — see warden-permissions.ts). Refund approval stays
- * Hostel-Admin-only (maker-checker) and is not offered here at all.
+ * has_role_permission — see warden-permissions.ts). With Cash collection on, a Warden sees dues and
+ * records payments, nothing else: payments_view / fee_plans_view / refunds are not Warden keys, so
+ * those flags are always false, and revenue / collection reports are finance reports a Warden never
+ * gets. Refund approval stays Hostel-Admin-only (maker-checker) and is not offered here at all.
  */
 export function wardenFinancePermissions(can: (key: string) => boolean): FinancePermissions {
   const payments = can("payments_view");
@@ -90,22 +92,22 @@ export function wardenFinancePermissions(can: (key: string) => boolean): Finance
   const refunds = can("refunds");
   return {
     canViewCollections: payments,
-    canViewCollectionBreakdown: payments && invoices && feePlans,
+    canViewCollectionBreakdown: false,
     canViewDues: invoices,
     canViewPayments: payments,
     canViewRefunds: refunds,
-    // /warden/payments needs payments_view too; recording also needs open invoices.
-    canRecordPayment: payments && can("payments_create") && invoices,
+    // Cash collection: "Collect" + "View dues" (the form lists the open invoices). No payments_view.
+    canRecordPayment: can("payments_create") && invoices,
     // No Warden route hosts the Create invoice form (financeCreateInvoiceLink is null).
     canCreateInvoice: false,
     canRequestRefund: refunds && payments,
     canViewFeePlans: feePlans,
-    canViewRevenue: invoices,
+    canViewRevenue: false,
     canOpenStudents: can("students_view"),
   };
 }
 
-/** True when a Warden has at least one Finance key (same test as the sidebar item). */
+/** True when a Warden has any Finance key, i.e. "View dues" (Collect requires it). */
 export function wardenHasAnyFinance(can: (key: string) => boolean): boolean {
   return WARDEN_FINANCE_KEYS.some((k) => can(k));
 }
@@ -202,8 +204,8 @@ const WARDEN_SECTIONS: readonly (FinanceSection & { requires: string })[] = [
   {
     key: "invoices",
     to: "/warden/invoices",
-    label: "Invoices",
-    description: "All invoices for this property",
+    label: "Collect payments",
+    description: "Unpaid invoices for this property",
     icon: FileText,
     requires: "invoices_view",
   },
@@ -221,7 +223,8 @@ const WARDEN_SECTIONS: readonly (FinanceSection & { requires: string })[] = [
     label: "Revenue & collections",
     description: "Collections and aging summary",
     icon: BarChart3,
-    requires: "invoices_view",
+    // A finance report: never a Warden page (payments_view is not a Warden key).
+    requires: "payments_view",
   },
   {
     key: "refunds",

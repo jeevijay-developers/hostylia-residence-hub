@@ -13,11 +13,13 @@ import {
   Loader,
   Lock,
   Minus,
+  PlayCircle,
   RotateCcw,
   ShieldAlert,
   Sparkles,
   Tag,
   UserCheck,
+  UserPlus,
   UtensilsCrossed,
   Wifi,
   XCircle,
@@ -44,7 +46,7 @@ export const STATUS_META: Record<string, { label: string; icon: LucideIcon; clas
   IN_PROGRESS: {
     label: "In progress",
     icon: Loader,
-    className: "bg-chart-cat-1/10 text-chart-cat-1",
+    className: "bg-chart-cat-1/10 text-chart-cat-1 dark:text-info",
   },
   RESOLVED: { label: "Resolved", icon: CheckCircle2, className: "bg-success/10 text-success" },
   CLOSED: { label: "Closed", icon: Lock, className: "bg-muted text-muted-foreground" },
@@ -116,9 +118,10 @@ export type StatusTarget = "ASSIGNED" | "IN_PROGRESS" | "RESOLVED" | "REOPENED";
 
 /**
  * Status moves the signed-in staff member can make from a complaint's current status — the
- * workflow's transitions (CLOSED is the system's job) they are allowed to make (Assign needs
- * canAssign; Start working / Resolve need canChangeStatus within their block), plus the reopen
- * override when the Admin holds that permission.
+ * workflow's transitions (CLOSED is the system's job) they are allowed to make (Start working /
+ * Resolve need canChangeStatus within their block), plus the reopen override when the Admin holds
+ * that permission. Assigning a warden is not listed here: it has its own action
+ * (canAssignComplaintWarden), which also covers reassigning an Assigned / In progress complaint.
  */
 export function useStatusTargets(
   complaint: PropertyComplaint,
@@ -126,23 +129,35 @@ export function useStatusTargets(
 ): StatusTarget[] {
   const canOverrideQ = useCanOverrideReopen(complaint, permissions.canReopenOverride);
   const canMove = canChangeComplaintStatus(permissions, complaint);
-  const { canAssign, canReopenOverride } = permissions;
+  const { canReopenOverride } = permissions;
   return useMemo(() => {
     const next = (COMPLAINT_STATUS_TRANSITIONS[complaint.status as ComplaintStatus] ?? []).filter(
-      (s): s is StatusTarget =>
-        (s === "ASSIGNED" && canAssign) || ((s === "IN_PROGRESS" || s === "RESOLVED") && canMove),
+      (s): s is StatusTarget => (s === "IN_PROGRESS" || s === "RESOLVED") && canMove,
     );
     const canReopen =
       canReopenOverride &&
       (complaint.status === "RESOLVED" || complaint.status === "CLOSED") &&
       canOverrideQ.data === true;
     return canReopen ? [...next, "REOPENED"] : next;
-  }, [complaint.status, canOverrideQ.data, canAssign, canMove, canReopenOverride]);
+  }, [complaint.status, canOverrideQ.data, canMove, canReopenOverride]);
 }
 
 export const TARGET_LABEL: Record<StatusTarget, string> = {
-  ASSIGNED: "Assign to a warden",
-  IN_PROGRESS: "Start working (In progress)",
+  ASSIGNED: "Assign warden",
+  IN_PROGRESS: "Start working",
   RESOLVED: "Resolve",
   REOPENED: "Reopen (override)",
 };
+
+/** Icon for each action (always shown with its label). */
+export const TARGET_ICON: Record<StatusTarget, LucideIcon> = {
+  ASSIGNED: UserPlus,
+  IN_PROGRESS: PlayCircle,
+  RESOLVED: CheckCircle2,
+  REOPENED: RotateCcw,
+};
+
+/** "Assign warden", or "Reassign warden" when someone already has it. */
+export function assignActionLabel(complaint: { assigned_to: string | null }): string {
+  return complaint.assigned_to ? "Reassign warden" : "Assign warden";
+}

@@ -90,7 +90,7 @@ export function AttendanceSummaryHero({
       </HeroBanner>
 
       <ul
-        className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2"
         aria-label={t("parent.attendance.countsLabel", { month: monthLabel })}
       >
         {COUNT_CELLS.map(({ status, pick }) => (

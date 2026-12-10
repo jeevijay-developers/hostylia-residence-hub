@@ -48,6 +48,7 @@ import {
   useStudentsDirectory,
   type DuesState,
   type StudentCounts,
+  type StudentDataSource,
   type StudentFilter,
 } from "@/lib/property-students";
 import { formatRupees } from "@/lib/student-placement";
@@ -167,6 +168,10 @@ function telHref(phone: string) {
  * chips with counts, 8 rows per page from the database, and each row's
  * guardian, room/bed, dues and lifecycle actions. The Dues column is left out
  * when the caller can't see invoices (it would otherwise read "Not billed").
+ *
+ * `source="finance"` (a finance-only Accountant, S3 / B25): rows come from the finance directory,
+ * which has no contact details or guardians, so the Phone and Guardian columns, the email line and the
+ * call button are left out and search covers name and admission ID only.
  */
 export function StudentsDirectoryCard({
   tenantId,
@@ -175,12 +180,15 @@ export function StudentsDirectoryCard({
   permissions,
   counts,
   initialFilter = "ALL",
+  source = "table",
 }: {
   tenantId: string;
   propertyId: string;
   area: StudentsArea;
   permissions: StudentsPermissions;
   counts?: StudentCounts;
+  /** Where rows come from (see StudentDataSource). */
+  source?: StudentDataSource;
   /** Chip selected on first render (deep links such as ?status=NOTICE_GIVEN). */
   initialFilter?: StudentFilter;
 }) {
@@ -196,7 +204,8 @@ export function StudentsDirectoryCard({
   const page = paging.key === pageKey ? paging.page : 0;
   const setPage = (n: number) => setPaging({ key: pageKey, page: n });
 
-  const dirQ = useStudentsDirectory(propertyId, { q, filter, page });
+  const dirQ = useStudentsDirectory(propertyId, { q, filter, page }, source);
+  const showContact = source === "table";
   const rows = dirQ.data?.rows ?? [];
   const total = dirQ.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / DIRECTORY_PAGE_SIZE));
@@ -230,8 +239,14 @@ export function StudentsDirectoryCard({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, ID, email or phone…"
-                aria-label="Search students by name, admission ID, email or phone"
+                placeholder={
+                  showContact ? "Search name, ID, email or phone…" : "Search name or admission ID…"
+                }
+                aria-label={
+                  showContact
+                    ? "Search students by name, admission ID, email or phone"
+                    : "Search students by name or admission ID"
+                }
                 className="h-10 rounded-xl pl-9 text-sm lg:h-9"
               />
             </div>
@@ -392,7 +407,7 @@ export function StudentsDirectoryCard({
                       </span>
                     </StudentProfileLink>
                     <div className="flex shrink-0 items-center">
-                      {r.phone ? (
+                      {showContact && r.phone ? (
                         <Button
                           asChild
                           variant="ghost"
@@ -418,14 +433,28 @@ export function StudentsDirectoryCard({
               })}
             </ul>
             <div className="hidden lg:block">
-              <Table className={showDues ? "min-w-[960px]" : "min-w-[860px]"}>
+              <Table
+                className={
+                  showContact
+                    ? showDues
+                      ? "min-w-[960px]"
+                      : "min-w-[860px]"
+                    : showDues
+                      ? "min-w-[720px]"
+                      : "min-w-[620px]"
+                }
+              >
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="w-10">#</TableHead>
                     <TableHead>Student</TableHead>
                     <TableHead>Admission ID</TableHead>
-                    <TableHead>Phone</TableHead>
-                    <TableHead>Guardian</TableHead>
+                    {showContact ? (
+                      <>
+                        <TableHead>Phone</TableHead>
+                        <TableHead>Guardian</TableHead>
+                      </>
+                    ) : null}
                     <TableHead>Room / Bed</TableHead>
                     <TableHead>Status</TableHead>
                     {showDues ? <TableHead>Dues</TableHead> : null}
@@ -452,39 +481,45 @@ export function StudentsDirectoryCard({
                             <span className="block max-w-[200px] truncate font-medium text-foreground group-hover:text-primary">
                               {r.full_name}
                             </span>
-                            <span className="block max-w-[200px] truncate text-xs text-muted-foreground">
-                              {r.email ?? "No email"}
-                            </span>
+                            {showContact ? (
+                              <span className="block max-w-[200px] truncate text-xs text-muted-foreground">
+                                {r.email ?? "No email"}
+                              </span>
+                            ) : null}
                           </span>
                         </StudentProfileLink>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground">
                         {r.admission_number}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {r.phone ? (
-                          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                            <Phone className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                            {formatPhone(r.phone)}
-                          </span>
-                        ) : (
-                          <Dash />
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {r.guardian ? (
-                          <span className="block max-w-[170px]">
-                            <span className="block truncate text-foreground">
-                              {r.guardian.name}
-                            </span>
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {r.guardian.relationship ?? "Guardian"}
-                            </span>
-                          </span>
-                        ) : (
-                          <Dash />
-                        )}
-                      </TableCell>
+                      {showContact ? (
+                        <>
+                          <TableCell className="whitespace-nowrap">
+                            {r.phone ? (
+                              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                                <Phone className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                {formatPhone(r.phone)}
+                              </span>
+                            ) : (
+                              <Dash />
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            {r.guardian ? (
+                              <span className="block max-w-[170px]">
+                                <span className="block truncate text-foreground">
+                                  {r.guardian.name}
+                                </span>
+                                <span className="block truncate text-xs text-muted-foreground">
+                                  {r.guardian.relationship ?? "Guardian"}
+                                </span>
+                              </span>
+                            ) : (
+                              <Dash />
+                            )}
+                          </TableCell>
+                        </>
+                      ) : null}
                       <TableCell className="whitespace-nowrap">
                         {r.stay ? (
                           <>

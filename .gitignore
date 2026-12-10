@@ -40,3 +40,6 @@ supabase/functions/.env
 
 # Claude Code (machine-specific)
 .claude/settings.local.json
+
+# Stray lockfile from a `deno check` run without --no-lock (Edge Functions deploy without one)
+/deno.lock

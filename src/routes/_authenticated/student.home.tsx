@@ -1,6 +1,15 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, type LinkProps } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { CircleAlert, RotateCw, UserX } from "lucide-react";
+import {
+  CircleAlert,
+  CreditCard,
+  MessageSquarePlus,
+  RotateCw,
+  Ticket,
+  UserX,
+  Utensils,
+  type LucideIcon,
+} from "lucide-react";
 
 import { AttendanceLeaveSummary } from "@/components/attendance/AttendanceLeaveSummary";
 import { HomeGreeting } from "@/components/student/home/HomeGreeting";
@@ -11,7 +20,14 @@ import {
   TodaysMessTile,
 } from "@/components/student/home/HomeStatTiles";
 import { NoticeBoardSection } from "@/components/student/home/NoticeBoardSection";
-import { IconTile, softCardClasses } from "@/components/student/ui";
+import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
+import {
+  IconTile,
+  QuickActionGrid,
+  QuickActionTile,
+  SectionTitle,
+  softCardClasses,
+} from "@/components/student/ui";
 import { GiveNoticeAction, MoveOutNoticeStatusCard } from "@/components/students/GiveNotice";
 import { KycGateNotice } from "@/components/students/KycGateNotice";
 import { Button } from "@/components/ui/button";
@@ -72,6 +88,7 @@ function StudentHomePage() {
   const showAttendance = kycComplete && can("attendance", "view");
   // Notice content is KYC-gated: no board (or preview) until verified.
   const showNotices = kycComplete;
+  const showComplaints = kycComplete && can("complaints", "view");
   const tileCount = 1 + Number(showFees) + Number(showGatePass) + Number(showMess);
 
   const bed = allocQ.data?.bed as
@@ -135,14 +152,24 @@ function StudentHomePage() {
           {allocationId && <MoveOutNoticeStatusCard allocationId={allocationId} />}
 
           {(showAttendance || showNotices) && (
-            <div
-              className={cn(
-                "grid gap-7 lg:gap-6",
-                showAttendance && showNotices && "lg:grid-cols-2",
+            // Desktop: notices fill the main column; attendance and the quick
+            // actions sit in the side column (the parent Home split). Phones
+            // keep the old order: attendance, then notices.
+            <div className={cn(parentSplitClasses, "gap-7 lg:gap-6")}>
+              <div className={parentColumnClasses.side}>
+                {showAttendance && <AttendanceLeaveSummary studentId={studentId} />}
+                <HomeQuickActions
+                  showFees={showFees}
+                  showGatePass={showGatePass}
+                  showMess={showMess}
+                  showComplaints={showComplaints}
+                />
+              </div>
+              {showNotices && (
+                <div className={parentColumnClasses.main}>
+                  <NoticeBoardSection tenantId={tenantId} propertyId={propertyId} />
+                </div>
               )}
-            >
-              {showAttendance && <AttendanceLeaveSummary studentId={studentId} />}
-              {showNotices && <NoticeBoardSection tenantId={tenantId} propertyId={propertyId} />}
             </div>
           )}
         </>
@@ -163,6 +190,64 @@ const TILE_GRID_CLASSES: Record<number, string> = {
   4: "grid-cols-2 lg:grid-cols-4",
 };
 
+interface HomeAction {
+  key: string;
+  icon: LucideIcon;
+  label: string;
+  to: LinkProps["to"];
+}
+
+/**
+ * Desktop-only shortcuts under the attendance card (phones already have the
+ * bottom nav for these). Each one follows the same module + KYC visibility as
+ * the stat tiles, and the grid is sized to the visible count.
+ */
+function HomeQuickActions({
+  showFees,
+  showGatePass,
+  showMess,
+  showComplaints,
+}: {
+  showFees: boolean;
+  showGatePass: boolean;
+  showMess: boolean;
+  showComplaints: boolean;
+}) {
+  const actions: HomeAction[] = [];
+  if (showGatePass) {
+    actions.push({ key: "gate", icon: Ticket, label: "Gate Pass", to: "/student/gate-pass" });
+  }
+  if (showComplaints) {
+    actions.push({
+      key: "complaint",
+      icon: MessageSquarePlus,
+      label: "Raise Complaint",
+      to: "/student/complaints",
+    });
+  }
+  if (showFees) {
+    actions.push({ key: "fees", icon: CreditCard, label: "Pay Fees", to: "/student/fees" });
+  }
+  if (showMess) {
+    actions.push({ key: "mess", icon: Utensils, label: "Mess Menu", to: "/student/mess" });
+  }
+  if (actions.length === 0) return null;
+
+  return (
+    <section aria-labelledby="home-quick-actions-heading" className="hidden space-y-3 lg:block">
+      <SectionTitle id="home-quick-actions-heading" title="Quick actions" />
+      <QuickActionGrid
+        label="Quick actions"
+        className={actions.length === 1 ? "grid-cols-1" : "grid-cols-2"}
+      >
+        {actions.map((a, i) => (
+          <QuickActionTile key={a.key} icon={a.icon} label={a.label} to={a.to} isActive={i === 0} />
+        ))}
+      </QuickActionGrid>
+    </section>
+  );
+}
+
 function HomeLoadingSkeleton() {
   return (
     <div className="space-y-7" role="status" aria-busy="true">
@@ -177,7 +262,18 @@ function HomeLoadingSkeleton() {
           </div>
         ))}
       </div>
-      <Skeleton className="h-48 w-full rounded-2xl" />
+      {/* Same split as the loaded page: attendance beside the notice board on desktop. */}
+      <div className={cn(parentSplitClasses, "gap-7 lg:gap-6")}>
+        <div className={parentColumnClasses.side}>
+          <Skeleton className="h-60 w-full rounded-2xl" />
+        </div>
+        <div className={parentColumnClasses.main}>
+          <Skeleton className="h-6 w-36" />
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-[76px] w-full rounded-2xl" />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

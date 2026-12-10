@@ -81,7 +81,7 @@ export function AttendanceDaySummaryBar({
         )}
       </div>
       <div
-        className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
+        className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted dark:bg-border"
         role="progressbar"
         aria-label="Students marked"
         aria-valuemin={0}

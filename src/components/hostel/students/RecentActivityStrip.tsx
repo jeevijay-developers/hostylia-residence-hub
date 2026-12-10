@@ -11,7 +11,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useStudentActivity, type StudentEventKind } from "@/lib/property-students";
+import {
+  useStudentActivity,
+  type StudentDataSource,
+  type StudentEventKind,
+} from "@/lib/property-students";
 import { cn } from "@/lib/utils";
 
 const STRIP_SIZE = 5;
@@ -37,8 +41,15 @@ const fmtWhen = (iso: string) =>
  * The five most recent student events at this property, as a horizontal
  * stepper on wide screens and a stacked timeline on small ones.
  */
-export function RecentActivityStrip({ propertyId }: { propertyId: string }) {
-  const activityQ = useStudentActivity(propertyId, STRIP_SIZE);
+export function RecentActivityStrip({
+  propertyId,
+  source = "table",
+}: {
+  propertyId: string;
+  /** Where student rows come from (see StudentDataSource). */
+  source?: StudentDataSource;
+}) {
+  const activityQ = useStudentActivity(propertyId, STRIP_SIZE, source);
   const events = activityQ.data ?? [];
 
   return (

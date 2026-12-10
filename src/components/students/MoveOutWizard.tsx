@@ -25,6 +25,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { formatInr } from "@/lib/finance";
 import { formatIstDate } from "@/lib/ist";
 import { initiateRefund } from "@/lib/finance.functions";
+import { useIntentKey } from "@/lib/idempotency";
 import { moveOutAllocation, previewMoveOut } from "@/lib/student.functions";
 
 // Statuses complete_move_out() accepts. Pending allocations never had a stay
@@ -415,6 +416,8 @@ function DepositRefundForm({
   onDone: () => void;
 }) {
   const initiateFn = useServerFn(initiateRefund);
+  // One key per intent (B24): a double click or a retry after a lost response returns the first refund.
+  const intent = useIntentKey();
   const usable = payments.filter((p) => p.remaining_paise >= 1);
   const [paymentId, setPaymentId] = useState<string>("");
   const [mode, setMode] = useState<"BANK_TRANSFER" | "CASH" | "ORIGINAL_METHOD" | "OTHER">(
@@ -427,18 +430,20 @@ function DepositRefundForm({
   const mut = useMutation({
     mutationFn: async () => {
       if (!selected) throw new Error("No payment available for this refund");
+      const body = {
+        payment_id: selected.id,
+        amount_paise: amount,
+        reason,
+        mode,
+        allocation_id: allocationId,
+        requires_deposit_clearance: true,
+      };
       return initiateFn({
-        data: {
-          payment_id: selected.id,
-          amount_paise: amount,
-          reason,
-          mode,
-          allocation_id: allocationId,
-          requires_deposit_clearance: true,
-        },
+        data: { ...body, client_request_id: intent.keyFor(JSON.stringify(body)) },
       });
     },
     onSuccess: (r) => {
+      intent.reset();
       toast.success(`Refund ${r.refund_number} submitted for clearance and approval`);
       onDone();
     },

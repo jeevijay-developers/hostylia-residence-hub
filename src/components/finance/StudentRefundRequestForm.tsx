@@ -17,6 +17,7 @@ import { IconFormField as FormField } from "@/components/ui/icon-field";
 import { supabase } from "@/integrations/supabase/client";
 import { initiateRefund } from "@/lib/finance.functions";
 import { formatInr } from "@/lib/finance";
+import { useIntentKey } from "@/lib/idempotency";
 
 /**
  * Student-facing refund request — Part 1 of the new refund workflow.
@@ -30,6 +31,8 @@ import { formatInr } from "@/lib/finance";
 export function StudentRefundRequestForm({ studentId }: { studentId: string }) {
   const qc = useQueryClient();
   const submit = useServerFn(initiateRefund);
+  // One key per intent (B24): a double click or a retry after a lost response returns the first refund.
+  const intent = useIntentKey();
   const [paymentId, setPaymentId] = useState("");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
@@ -51,16 +54,17 @@ export function StudentRefundRequestForm({ studentId }: { studentId: string }) {
   });
 
   const m = useMutation({
-    mutationFn: async () =>
-      submit({
-        data: {
-          payment_id: paymentId,
-          amount_paise: Math.round(parseFloat(amount) * 100),
-          reason,
-          mode: "ORIGINAL_METHOD",
-        },
-      }),
+    mutationFn: async () => {
+      const body = {
+        payment_id: paymentId,
+        amount_paise: Math.round(parseFloat(amount) * 100),
+        reason,
+        mode: "ORIGINAL_METHOD" as const,
+      };
+      return submit({ data: { ...body, client_request_id: intent.keyFor(JSON.stringify(body)) } });
+    },
     onSuccess: (out) => {
+      intent.reset();
       toast.success(`Refund request submitted: ${out.refund_number}`);
       qc.invalidateQueries({ queryKey: ["student-refunds", studentId] });
       qc.invalidateQueries({ queryKey: ["student-refundable-payments", studentId] });

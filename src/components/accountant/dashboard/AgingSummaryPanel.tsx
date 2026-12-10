@@ -8,7 +8,11 @@ import {
 
 import { AccountantErrorState } from "@/components/accountant/ui";
 import { IconTile, toneSolidClasses, type StudentTone } from "@/components/student/ui";
-import { BriefPanel, BriefRowsSkeleton } from "@/components/warden/brief/BriefPanel";
+import {
+  BriefPanel,
+  BriefRowsSkeleton,
+  type BriefPanelVariant,
+} from "@/components/warden/brief/BriefPanel";
 import { formatInr } from "@/lib/finance";
 import { sharePct } from "@/lib/property-finance";
 import { cn } from "@/lib/utils";
@@ -30,6 +34,8 @@ export interface AgingSummaryPanelProps {
   onRetry: () => void;
   /** "See all" → Reports (unpaid-invoice list by age), only when permitted. */
   canOpenReports: boolean;
+  /** "soft" = phone/tablet card (default); "card" = desktop shadcn Card. */
+  variant?: BriefPanelVariant;
 }
 
 /**
@@ -44,6 +50,7 @@ export function AgingSummaryPanel({
   isRetrying,
   onRetry,
   canOpenReports,
+  variant = "soft",
 }: AgingSummaryPanelProps) {
   const values = AGING_BUCKETS.map((b) => ({ ...b, paise: buckets?.[b.key] ?? 0 }));
   const total = values.reduce((sum, b) => sum + b.paise, 0);
@@ -53,6 +60,9 @@ export function AgingSummaryPanel({
       icon={CalendarClock}
       tone="warning"
       title="Dues by age"
+      description="Unpaid balances by days overdue"
+      variant={variant}
+      className={variant === "card" ? "h-full" : undefined}
       seeAll={canOpenReports ? { to: "/accountant/reports" } : undefined}
       seeAllLabel="aging report"
     >

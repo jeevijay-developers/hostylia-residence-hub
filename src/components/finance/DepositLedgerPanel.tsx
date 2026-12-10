@@ -38,6 +38,11 @@ import { FilterChoiceGroup, FinanceFilterSheet } from "@/components/finance/Fina
 import { PaginationBar } from "@/components/dashboard/PaginationBar";
 import { ExportButton } from "@/components/reports/ExportButton";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  fetchStudentFinanceDirectory,
+  StudentFinanceDirectoryUnavailableError,
+  type StudentFinanceLabel,
+} from "@/lib/student-finance-directory";
 import { previewMoveOut } from "@/lib/student.functions";
 import { formatInr } from "@/lib/finance";
 import { cn, type SemanticTone } from "@/lib/utils";
@@ -192,6 +197,67 @@ interface StudentOption {
   allocations: { id: string; status: string; rooms: { room_number: string } | null }[] | null;
 }
 
+const DIRECTORY_PAGE = 100;
+/** Bounded like the old direct read: a property's ACTIVE residents, never thousands of rows. */
+const DIRECTORY_MAX = 1000;
+
+function optionFromLabel(l: StudentFinanceLabel): StudentOption {
+  return {
+    id: l.student_id,
+    full_name: l.full_name,
+    admission_number: l.admission_number,
+    // Finance identity only (S3 / B25): no contact details.
+    email: null,
+    status: l.status,
+    allocations:
+      l.allocation_id && l.allocation_status
+        ? [
+            {
+              id: l.allocation_id,
+              status: l.allocation_status,
+              rooms: l.room_number ? { room_number: l.room_number } : null,
+            },
+          ]
+        : [],
+  };
+}
+
+/**
+ * The property's ACTIVE students for the picker. Since B25 an Accountant reads no students rows, so the
+ * list comes from the finance directory (name, admission number, current stay). Before B25 is deployed
+ * the RPC is missing and the old direct read (which then still works) is used.
+ */
+async function loadActiveStudents(propertyId: string): Promise<StudentOption[]> {
+  try {
+    const out: StudentOption[] = [];
+    for (let offset = 0; offset < DIRECTORY_MAX; offset += DIRECTORY_PAGE) {
+      const page = await fetchStudentFinanceDirectory(supabase, {
+        propertyId,
+        filter: "ACTIVE",
+        sort: "NAME",
+        offset,
+        limit: DIRECTORY_PAGE,
+      });
+      out.push(...page.rows.map(optionFromLabel));
+      if (page.rows.length < DIRECTORY_PAGE || out.length >= page.total) break;
+    }
+    return out;
+  } catch (e) {
+    if (!(e instanceof StudentFinanceDirectoryUnavailableError)) throw e;
+  }
+  const { data, error } = await supabase
+    .from("students")
+    .select(
+      "id, full_name, admission_number, email, status, allocations(id, status, rooms(room_number))",
+    )
+    .eq("property_id", propertyId)
+    .eq("status", "ACTIVE")
+    .is("deleted_at", null)
+    .order("full_name");
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+
 /**
  * Read-only finance view of a student's deposit ledger + provisional
  * move-out refund — reuses `previewMoveOut` (already used by the Admin
@@ -211,19 +277,7 @@ export function DepositLedgerPanel({ propertyId }: { propertyId: string }) {
 
   const students = useQuery({
     queryKey: ["finance-students", propertyId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("students")
-        .select(
-          "id, full_name, admission_number, email, status, allocations(id, status, rooms(room_number))",
-        )
-        .eq("property_id", propertyId)
-        .eq("status", "ACTIVE")
-        .is("deleted_at", null)
-        .order("full_name");
-      if (error) throw new Error(error.message);
-      return (data ?? []) as StudentOption[];
-    },
+    queryFn: () => loadActiveStudents(propertyId),
   });
 
   const selectedStudent = students.data?.find((s) => s.id === studentId) ?? null;

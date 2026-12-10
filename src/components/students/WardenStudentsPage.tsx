@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useRouterState, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, Info, ShieldOff } from "lucide-react";
+import { Building2, ShieldOff } from "lucide-react";
 
 import { AccountantScreen } from "@/components/accountant/ui/AccountantScreen";
 import { StudentsWorkspace } from "@/components/hostel/students/StudentsWorkspace";
@@ -153,7 +153,9 @@ function StaffStudentsWorkspace({ area }: { area: "warden" | "accountant" }) {
   }
 
   // A Warden reads students through can_view_students (students_view). An Accountant needs no
-  // key: "students accountant read" lets every Accountant of the tenant read its students.
+  // key: the workspace reads the finance directory for their own property (S3 / B25,
+  // fn_student_finance_directory). Under PRM1 an Accountant never holds a students_* key, so the
+  // Accountant view is always that read-only finance directory.
   if (area === "warden" && !can("students_view")) {
     return (
       <StaffFrame area={area} title="Students">
@@ -183,23 +185,6 @@ function StaffStudentsWorkspace({ area }: { area: "warden" | "accountant" }) {
     />
   );
 
-  // An Accountant granted students_create still can't add one student at a time (see
-  // accountantStudentsPermissions): say why instead of offering a form the server refuses.
-  // The workspace renders the screen's sr-only <h1>, so the frame takes no title.
-  if (area === "accountant" && can("students_create")) {
-    return (
-      <StaffFrame area={area}>
-        <p className="flex items-start gap-2.5 rounded-2xl border border-info/20 bg-info/5 p-3 text-xs leading-relaxed text-muted-foreground sm:text-sm">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden="true" />
-          <span>
-            Adding a single student also saves their guardian, which only Hostel Admins and Wardens
-            can do. Use Bulk import for rows without guardian details, or ask your Hostel Admin.
-          </span>
-        </p>
-        {workspace}
-      </StaffFrame>
-    );
-  }
   // The workspace renders its own sr-only <h1> under the Warden layout.
   return <StaffFrame area={area}>{workspace}</StaffFrame>;
 }

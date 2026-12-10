@@ -5,7 +5,6 @@ import {
   AlertCircle,
   EyeOff,
   FileText,
-  Flag,
   Info,
   Loader2,
   RotateCw,
@@ -19,7 +18,6 @@ import { KycGateNotice } from "@/components/students/KycGateNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -30,13 +28,9 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import {
-  complaintFormSchema,
-  complaintPriorityEnum,
-  type ComplaintPriority,
-} from "@/schemas/complaint";
+import { COMPLAINT_PRIORITY_AUTO_NOTE, complaintFormSchema } from "@/schemas/complaint";
 import { categoryVisual, formatSla } from "../complaint-category";
-import { COMPLAINT_PRIORITIES, complaintPriorityMeta } from "../complaint-priority";
+import { complaintPriorityMeta } from "../complaint-priority";
 import {
   MAX_COMPLAINT_PHOTOS,
   validateComplaintPhoto,
@@ -76,19 +70,6 @@ function validateFields(values: ComplaintFormValues): FieldErrors {
     if (isFieldKey(key) && !errors[key]) errors[key] = FIELD_MESSAGES[key];
   }
   return errors;
-}
-
-type PriorityChoice = "default" | ComplaintPriority;
-
-function toPriorityChoice(value: string): PriorityChoice {
-  if (value === "default") return "default";
-  const parsed = complaintPriorityEnum.safeParse(value);
-  return parsed.success ? parsed.data : "default";
-}
-
-/** "High: affecting daily life." (label only when the meta has no hint). */
-function priorityHintText(meta: { label: string; hint: string }): string {
-  return meta.hint ? `${meta.label}: ${meta.hint.toLowerCase()}.` : `${meta.label}.`;
 }
 
 export interface NewComplaintCardProps {
@@ -133,7 +114,6 @@ export function NewComplaintCard({
     descriptionCount: `${uid}-description-count`,
     descriptionError: `${uid}-description-error`,
     priority: `${uid}-priority`,
-    priorityHint: `${uid}-priority-hint`,
     photos: `${uid}-photos`,
     anonymous: `${uid}-anonymous`,
     anonymousHint: `${uid}-anonymous-hint`,
@@ -145,7 +125,6 @@ export function NewComplaintCard({
   const [categoryId, setCategoryId] = useState(initialCategoryId ?? "");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [priority, setPriority] = useState<PriorityChoice>("default");
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [photos, setPhotos] = useState<PickedPhoto[]>([]);
   const [hasTriedSubmit, setHasTriedSubmit] = useState(false);
@@ -185,17 +164,11 @@ export function NewComplaintCard({
   const categoryDefault = selectedCategory
     ? complaintPriorityMeta(selectedCategory.default_priority)
     : null;
-  // fn_complaint_set_sla_due treats MEDIUM like "not set" and swaps in the
-  // category default, so Medium can only be offered when it IS the default.
-  const isMediumUnavailable = !!selectedCategory && selectedCategory.default_priority !== "MEDIUM";
-  const effectivePriority: PriorityChoice =
-    isMediumUnavailable && priority === "MEDIUM" ? "default" : priority;
 
   const values: ComplaintFormValues = {
     category_id: effectiveCategoryId,
     title,
     description,
-    priority: effectivePriority === "default" ? undefined : effectivePriority,
     is_anonymous: isAnonymous,
   };
   const errors = hasTriedSubmit ? validateFields(values) : {};
@@ -263,7 +236,6 @@ export function NewComplaintCard({
     setCategoryId("");
     setTitle("");
     setDescription("");
-    setPriority("default");
     setIsAnonymous(false);
     setHasTriedSubmit(false);
   };
@@ -409,7 +381,7 @@ export function NewComplaintCard({
                       className={cn("h-3.5 w-3.5 shrink-0", toneTextClasses[categoryDefault.tone])}
                       aria-hidden="true"
                     />
-                    Default priority {categoryDefault.label}
+                    Typical priority {categoryDefault.label}
                   </span>
                   {selectedCategory.sla_minutes ? (
                     <> · Target time {formatSla(selectedCategory.sla_minutes)}</>
@@ -489,73 +461,17 @@ export function NewComplaintCard({
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            {/* Priority */}
+            {/* Priority: set by the database from the title + description (CMP1). */}
             <div className="min-w-0 space-y-1.5">
-              <div className="flex items-center gap-1">
-                <Label htmlFor={ids.priority}>Priority</Label>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label="How priority works"
-                      className="-my-2.5 grid h-10 w-10 place-items-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Info className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverContent align="start" className="w-72 space-y-2 text-sm">
-                    <p>
-                      Each category has a default priority. Choose a different one only if your
-                      issue is more or less serious than usual.
-                    </p>
-                    <p className="text-muted-foreground">
-                      The hostel team reviews every complaint and may change its priority.
-                    </p>
-                  </PopoverContent>
-                </Popover>
-              </div>
-              <Select
-                value={effectivePriority}
-                onValueChange={(v) => setPriority(toPriorityChoice(v))}
-              >
-                <SelectTrigger id={ids.priority} aria-describedby={ids.priorityHint}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="default" className="min-h-10">
-                    <span className="inline-flex items-center gap-2">
-                      <Flag className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      {categoryDefault
-                        ? `Use category default (${categoryDefault.label})`
-                        : "Use category default"}
-                    </span>
-                  </SelectItem>
-                  {COMPLAINT_PRIORITIES.map((p) => {
-                    const meta = complaintPriorityMeta(p);
-                    const isDisabled = p === "MEDIUM" && isMediumUnavailable;
-                    return (
-                      <SelectItem key={p} value={p} disabled={isDisabled} className="min-h-10">
-                        <span className="inline-flex items-center gap-2">
-                          <meta.icon
-                            className={cn("h-4 w-4 shrink-0", toneTextClasses[meta.tone])}
-                            aria-hidden="true"
-                          />
-                          {meta.label}
-                        </span>
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
-              <p id={ids.priorityHint} className="text-xs text-muted-foreground">
-                {effectivePriority === "default"
-                  ? categoryDefault
-                    ? `Category default — ${priorityHintText(categoryDefault)}`
-                    : "Set by the category you choose."
-                  : priorityHintText(complaintPriorityMeta(effectivePriority))}
-                {isMediumUnavailable && categoryDefault
-                  ? ` Medium isn't available for this category, which starts at ${categoryDefault.label}.`
-                  : null}
+              <p id={ids.priority} className="text-sm font-medium leading-none text-foreground">
+                Priority
+              </p>
+              <p className="flex items-start gap-2 rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground">
+                <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {COMPLAINT_PRIORITY_AUTO_NOTE} Safety, security and outage issues are handled
+                  first.
+                </span>
               </p>
             </div>
 

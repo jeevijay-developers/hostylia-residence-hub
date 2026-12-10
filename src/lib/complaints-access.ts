@@ -17,11 +17,11 @@ export interface ComplaintsPermissions {
    * createComplaintCategory: HOSTEL_ADMIN only (complaints has no staff INSERT policy).
    */
   canCreate: boolean;
-  /** Edit a complaint's fields. saveAdminComplaint (update): HOSTEL_ADMIN only. */
-  canEdit: boolean;
   /**
-   * Assign / reassign a warden (Assign quick action, "Assign to a warden" move). saveAdminComplaint
-   * plus listStaff for the warden list: both HOSTEL_ADMIN only.
+   * Assign / reassign a warden (Assign quick action, the row / details "Assign warden" action).
+   * saveAdminComplaint plus listStaff for the warden list: both HOSTEL_ADMIN only. There is no
+   * "edit complaint" permission: a raised complaint's content never changes (CMP1); only its status
+   * and its assigned warden do.
    */
   canAssign: boolean;
   /**
@@ -51,7 +51,6 @@ export interface ComplaintsPermissions {
 /** Hostel Admin: every Complaints action (each still re-checked server-side). */
 export const ADMIN_COMPLAINTS_PERMISSIONS: ComplaintsPermissions = {
   canCreate: true,
-  canEdit: true,
   canAssign: true,
   canChangeStatus: true,
   canReopenOverride: true,
@@ -65,7 +64,7 @@ export const ADMIN_COMPLAINTS_PERMISSIONS: ComplaintsPermissions = {
  * A Warden's Complaints permissions from their effective permission keys
  * (`useWardenPermissions().can`, which mirrors the SQL checkers — see warden-permissions.ts).
  * Complaints has one coarse key, `complaints`, behind both can_view_complaints (read +
- * conversation) and can_manage_complaints (update). Create / edit / assign / reopen override stay
+ * conversation) and can_manage_complaints (update). Create / assign / reopen override stay
  * Hostel-Admin-only.
  */
 export function wardenComplaintsPermissions(
@@ -75,7 +74,6 @@ export function wardenComplaintsPermissions(
   const canManage = can("complaints");
   return {
     canCreate: false,
-    canEdit: false,
     canAssign: false,
     canChangeStatus: canManage,
     canReopenOverride: false,
@@ -88,14 +86,13 @@ export function wardenComplaintsPermissions(
 
 /**
  * An Accountant's Complaints permissions from their effective permission keys
- * (`useAccountantPermissions().can`). Same SQL as a Warden's — the one coarse `complaints` key behind
- * can_view_complaints ("complaints warden read" + "complaint comments staff") and the block-scoped
- * can_manage_complaints ("complaints warden update", used by setStaffComplaintStatus) — but for an
- * Accountant it is off unless Admin granted it explicitly (has_operational_permission_*: explicit
- * `true` only). Create / edit / assign / reopen override stay Hostel-Admin-only. Student names link
- * to the profile only with a student key (accountantCanOpenStudentProfile), the same check the
- * /accountant/students/$id route makes. Anonymous complaints keep the strict identity view (no
- * room / block).
+ * (`useAccountantPermissions().can`). Under the staff permission catalog (PRM1,
+ * src/schemas/staff-permissions.ts) `complaints` is a Warden-only key: an Accountant can never hold
+ * it (the database rejects storing it and can_view_complaints / can_manage_complaints ignore it), so
+ * every flag below resolves to off and the Accountant has no Complaints page. Kept so the shared
+ * workspace keeps one permission shape per area. Student names never link
+ * (accountantCanOpenStudentProfile); anonymous complaints keep the strict identity view (no room /
+ * block).
  */
 export function accountantComplaintsPermissions(
   can: (key: string) => boolean,
@@ -104,7 +101,6 @@ export function accountantComplaintsPermissions(
   const canManage = can("complaints");
   return {
     canCreate: false,
-    canEdit: false,
     canAssign: false,
     canChangeStatus: canManage,
     canReopenOverride: false,
@@ -122,6 +118,26 @@ export function canChangeComplaintStatus(
 ): boolean {
   if (!permissions.canChangeStatus) return false;
   return !permissions.manageBlockId || permissions.manageBlockId === complaint.block_id;
+}
+
+/** Statuses whose complaint can still get (or change) its warden: the work is not done yet. */
+const ASSIGNABLE_COMPLAINT_STATUSES: readonly string[] = [
+  "OPEN",
+  "REOPENED",
+  "ASSIGNED",
+  "IN_PROGRESS",
+  "WAITING_FOR_STUDENT",
+];
+
+/**
+ * Whether the "Assign warden" / "Reassign warden" action may be offered on this complaint
+ * (Hostel Admin, complaint not yet resolved / closed / cancelled). saveAdminComplaint re-checks it.
+ */
+export function canAssignComplaintWarden(
+  permissions: ComplaintsPermissions,
+  complaint: { status: string },
+): boolean {
+  return permissions.canAssign && ASSIGNABLE_COMPLAINT_STATUSES.includes(complaint.status);
 }
 
 /** Room / block shown for a complaint, or nulls when this area hides an anonymous one's place. */

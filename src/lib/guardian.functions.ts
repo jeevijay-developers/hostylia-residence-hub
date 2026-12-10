@@ -50,7 +50,8 @@ export const updateGuardianPhone = createServerFn({ method: "POST" })
         _user_id: userId,
         _tenant_id: tenantId,
         _property_id: propertyId,
-        _block_id: null,
+        // Still sends NULL; generated RPC Args cannot be null (same cast as student.functions.ts).
+        _block_id: null as unknown as string,
       });
       if (wardenErr) throw wardenErr;
       if (!wardenOk)
@@ -131,11 +132,11 @@ export const updateGuardianDetails = createServerFn({ method: "POST" })
         _user_id: userId,
         _tenant_id: tenantId,
         _property_id: propertyId,
-        _block_id: null,
+        // Still sends NULL; generated RPC Args cannot be null (same cast as student.functions.ts).
+        _block_id: null as unknown as string,
       });
       if (wardenErr) throw wardenErr;
-      if (!wardenOk)
-        throw new Error("You don't have permission to edit this guardian's details");
+      if (!wardenOk) throw new Error("You don't have permission to edit this guardian's details");
     }
 
     const normalizedPhone = normalizeIndianPhone(data.phone);

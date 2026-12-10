@@ -1,30 +1,74 @@
 import { Moon, Sun } from "lucide-react";
-import { useTranslation } from "react-i18next";
 
+import { APPEARANCE_OPTION_META } from "@/components/settings/appearance-options";
 import { Button } from "@/components/ui/button";
-import { useThemeStore } from "@/stores/theme-store";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import { THEME_PREFERENCES, isThemePreference, useThemeStore } from "@/stores/theme-store";
 
 /**
- * Toggles the app between light and dark mode (Design.md Sec 4.4).
- * Persists via zustand (localStorage) and flips the `.dark` class read by
- * every semantic Tailwind token in styles.css.
+ * Compact Appearance control (Light / Dark / System) for a topbar — the same
+ * device-level preference as Settings → Appearance (AppearanceSettingsCard),
+ * shown as an icon button that opens a radio menu. The icon reflects the theme
+ * applied right now (sun in light, moon in dark).
  */
 export function ThemeToggle({ className }: { className?: string }) {
-  const { t } = useTranslation();
+  const preference = useThemeStore((s) => s.preference);
   const theme = useThemeStore((s) => s.theme);
-  const toggleTheme = useThemeStore((s) => s.toggleTheme);
-  const isDark = theme === "dark";
+  const setPreference = useThemeStore((s) => s.setPreference);
+  const TriggerIcon = theme === "dark" ? Moon : Sun;
 
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      className={className}
-      onClick={toggleTheme}
-      aria-label={isDark ? t("common.switchToLightMode") : t("common.switchToDarkMode")}
-    >
-      {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-    </Button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={className}
+          aria-label={`Appearance: ${APPEARANCE_OPTION_META[preference].label}`}
+          title="Appearance"
+        >
+          <TriggerIcon className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground">
+          Appearance
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup
+          value={preference}
+          onValueChange={(value) => {
+            if (isThemePreference(value)) setPreference(value);
+          }}
+        >
+          {THEME_PREFERENCES.map((option) => {
+            const meta = APPEARANCE_OPTION_META[option];
+            const Icon = meta.icon;
+            return (
+              <DropdownMenuRadioItem key={option} value={option} className="gap-2">
+                <Icon
+                  className={cn(
+                    "h-4 w-4",
+                    preference === option ? "text-primary" : "text-muted-foreground",
+                  )}
+                  aria-hidden="true"
+                />
+                {meta.label}
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

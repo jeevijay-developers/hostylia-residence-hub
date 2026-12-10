@@ -31,10 +31,18 @@ import { BED_HOLDING, useRoomStays, type BedStatusValue } from "@/lib/rooms-beds
 import { cn } from "@/lib/utils";
 
 const BED_META: Record<BedStatusValue, { label: string; icon: LucideIcon; className: string }> = {
-  OCCUPIED: { label: "Occupied", icon: CheckCircle2, className: "text-bed-occupied" },
+  OCCUPIED: {
+    label: "Occupied",
+    icon: CheckCircle2,
+    className: "text-bed-occupied dark:text-success",
+  },
   VACANT: { label: "Vacant", icon: Circle, className: "text-bed-vacant" },
-  MAINTENANCE: { label: "Maintenance", icon: Wrench, className: "text-bed-maintenance" },
-  BLOCKED: { label: "Blocked", icon: Ban, className: "text-bed-blocked" },
+  MAINTENANCE: {
+    label: "Maintenance",
+    icon: Wrench,
+    className: "text-bed-maintenance dark:text-warning",
+  },
+  BLOCKED: { label: "Blocked", icon: Ban, className: "text-bed-blocked dark:text-destructive" },
 };
 
 const STAY_LABEL: Record<string, string> = {

@@ -9,10 +9,16 @@ export interface BriefKpiTileProps {
   icon: LucideIcon;
   tone: StudentTone;
   label: string;
-  value: number;
+  /** A count (formatted en-IN here) or a pre-formatted figure such as formatInrCompact(paise). */
+  value: number | string;
+  /**
+   * Exact figure when `value` is abbreviated (e.g. formatInr(paise) for "₹12.48L"): shown as the
+   * value's tooltip and read by screen readers instead of the abbreviation.
+   */
+  exactValue?: string;
   caption: string;
-  /** Full link target, search params included. */
-  link: LinkProps;
+  /** Full link target, search params included. Omit for a non-interactive tile. */
+  link?: LinkProps;
   isLoading?: boolean;
   isError?: boolean;
   onRetry?: () => void;
@@ -31,13 +37,15 @@ export function BriefKpiTile({
   tone,
   label,
   value,
+  exactValue,
   caption,
   link,
   isLoading = false,
   isError = false,
   onRetry,
 }: BriefKpiTileProps) {
-  const isLinked = !isLoading && !isError;
+  const isLinked = !!link && !isLoading && !isError;
+  const display = typeof value === "number" ? value.toLocaleString("en-IN") : value;
 
   const heading = (
     <>
@@ -52,8 +60,17 @@ export function BriefKpiTile({
           <span className="sr-only">unavailable</span>
         </span>
       ) : (
-        <span className="mt-0.5 block font-display text-2xl font-semibold tracking-tight text-foreground tabular-nums sm:text-[28px]">
-          {value.toLocaleString("en-IN")}
+        <span className="mt-0.5 block truncate whitespace-nowrap font-display text-2xl font-semibold tracking-tight text-foreground tabular-nums sm:text-[28px]">
+          {exactValue && exactValue !== display ? (
+            <>
+              <span aria-hidden="true" title={exactValue}>
+                {display}
+              </span>
+              <span className="sr-only">{exactValue}</span>
+            </>
+          ) : (
+            display
+          )}
         </span>
       )}
     </>
@@ -78,7 +95,7 @@ export function BriefKpiTile({
         <Icon className="h-6 w-6" />
       </span>
       <div className="min-w-0 flex-1">
-        {isLinked ? (
+        {isLinked && link ? (
           <Link
             {...link}
             className="block focus-visible:outline-none after:absolute after:inset-0 after:rounded-2xl after:content-['']"

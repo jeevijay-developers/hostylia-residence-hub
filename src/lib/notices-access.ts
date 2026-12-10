@@ -77,8 +77,8 @@ export const ADMIN_NOTICES_PERMISSIONS: NoticesPermissions = {
  * which mirrors the SQL checkers — see warden-permissions.ts) and their assignment's block scope.
  *
  * - `notices` is the only permission key (can_manage_notices -> has_operational_permission_scope(...,
- *   block NULL, 'notices')). It is not on by default for a Warden: only with an explicit `true`, or with
- *   "Customize Permissions" ON and no explicit `false`.
+ *   block NULL, 'notices')). It is off by default for a Warden (staff permission catalog, PRM1): only
+ *   when the Hostel Admin customises the Warden's permissions and turns Notices on.
  * - That checker is called with block NULL, so a block-scoped Warden (role_assignments.block_id set)
  *   never passes it: they can read published notices but cannot create / schedule them.
  * - Edit / Archive / Restore / Delete: the notices UPDATE policy lets a Warden change only notices
@@ -109,9 +109,10 @@ const ACCOUNTANT_EXTERNAL_CHANNELS_REASON = "Only Hostel Admins and Wardens can 
 
 /**
  * An Accountant's Notices permissions from their effective permission keys
- * (`useAccountantPermissions().can`) and their assignment's block scope. The SQL is the same as for a
- * Warden, but `notices` is off by default for an Accountant (has_operational_permission_scope: only an
- * explicit `true` grants it to an Accountant):
+ * (`useAccountantPermissions().can`) and their assignment's block scope. Under the staff permission
+ * catalog (PRM1) `notices` is a Warden-only key: an Accountant can never hold it (the database
+ * rejects storing it and can_manage_notices ignores it), so `can("notices")` is always false and
+ * the rules below only describe what the shared SQL would do:
  *
  * - View / Create / Schedule: can_manage_notices (`notices`, checked with block NULL, so a block-scoped
  *   assignment never passes it) — the SELECT "notices author or admin manage" and the INSERT

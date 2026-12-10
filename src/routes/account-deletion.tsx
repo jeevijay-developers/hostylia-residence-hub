@@ -3,7 +3,7 @@ import { canonicalUrl, PUBLIC_EMAIL, PUBLIC_EMAIL_MAILTO } from "@/lib/site";
 import { PageHero, CTAStrip } from "@/components/site/PageHero";
 import { LegalCompanyCard, LegalSection, LegalTocNav } from "@/components/site/LegalLayout";
 
-const LAST_UPDATED = "11 September 2026";
+const LAST_UPDATED = "8 December 2026";
 
 const TOC = [
   { id: "how", label: "How to request deletion" },
@@ -59,8 +59,9 @@ function AccountDeletionPage() {
                 <p>You can request deletion of your Hostylia login in any of these ways:</p>
                 <ul className="list-inside list-disc space-y-2">
                   <li>
-                    In the Hostylia Android app: Profile (or Account &amp; Security) → Delete
-                    account, then follow the prompts.
+                    In the Hostylia app on Android or iPhone / iPad: open Profile &amp; Settings
+                    (your avatar), then Delete account. The app explains what is deleted and offers
+                    a pre-filled email to our team.
                   </li>
                   <li>
                     Email{" "}

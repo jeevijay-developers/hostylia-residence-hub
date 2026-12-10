@@ -1,5 +1,4 @@
 import { cn } from "@/lib/utils";
-import { useThemeStore } from "@/stores/theme-store";
 import darkLogoAsset from "@/assets/hostylia-logo.webp";
 import lightLogoAsset from "@/assets/hostylia-logo-light.webp";
 import markOnLightAsset from "@/assets/hostylia-mark-on-light.png";
@@ -135,6 +134,16 @@ function CroppedAsset({
   );
 }
 
+/** Mark + wordmark of one asset, side by side, filling the parent's height. */
+function LockupParts({ asset, className }: { asset: AssetSpec; className: string }) {
+  return (
+    <span className={cn("h-full items-center gap-2", className)}>
+      <CroppedAsset asset={asset} crop={asset.mark} className="h-full" />
+      <CroppedAsset asset={asset} crop={asset.wordmark} style={{ height: asset.wordmarkScale }} />
+    </span>
+  );
+}
+
 interface BrandLockupProps {
   variant?: "mark" | "lockup" | "full";
   /** Height utility, e.g. "h-8". Width follows from the crop's aspect ratio. */
@@ -148,27 +157,28 @@ export function BrandLockup({
   className = "h-8",
   isDecorative = false,
 }: BrandLockupProps) {
-  const theme = useThemeStore((s) => s.theme);
-  const asset = theme === "dark" ? DARK_ASSET : LIGHT_ASSET;
-
   const label = isDecorative ? undefined : "Hostylia";
   const a11y = isDecorative
     ? ({ "aria-hidden": true } as const)
     : ({ role: "img", "aria-label": label } as const);
 
+  // Every variant renders both theme assets and lets the `.dark` class on <html> pick one
+  // (`dark:hidden` / `hidden dark:*`). It must not branch on the theme store in render:
+  // marketing routes are server-rendered, the server cannot know the visitor's theme,
+  // and React does not patch a mismatched `src`/`style` during hydration — a store-driven
+  // pick would leave the dark asset stuck on a light page. CSS follows the theme that is
+  // actually applied (THEME_INIT_SCRIPT sets it before first paint), so no variant ever
+  // shows the wrong asset, on the server-rendered HTML or while the store catches up.
   if (variant === "lockup") {
     return (
-      <span className={cn("flex items-center gap-2", className)} {...a11y}>
-        <CroppedAsset asset={asset} crop={asset.mark} className="h-full" />
-        <CroppedAsset asset={asset} crop={asset.wordmark} style={{ height: asset.wordmarkScale }} />
+      <span className={cn("flex items-center", className)} {...a11y}>
+        <LockupParts asset={LIGHT_ASSET} className="flex dark:hidden" />
+        <LockupParts asset={DARK_ASSET} className="hidden dark:flex" />
       </span>
     );
   }
 
   if (variant === "mark") {
-    // Both exports render; the `.dark` class on <html> picks one. CSS follows the theme
-    // that is actually applied (THEME_INIT_SCRIPT sets it before first paint), so the
-    // mark never shows the wrong variant while the theme store catches up.
     return (
       <span className={cn("inline-flex shrink-0", className)} {...a11y}>
         <CroppedAsset
@@ -185,5 +195,14 @@ export function BrandLockup({
     );
   }
 
-  return <CroppedAsset asset={asset} crop={asset.full} className={className} {...a11y} />;
+  return (
+    <span className={cn("inline-flex shrink-0", className)} {...a11y}>
+      <CroppedAsset asset={LIGHT_ASSET} crop={LIGHT_ASSET.full} className="h-full dark:hidden" />
+      <CroppedAsset
+        asset={DARK_ASSET}
+        crop={DARK_ASSET.full}
+        className="hidden h-full dark:block"
+      />
+    </span>
+  );
 }

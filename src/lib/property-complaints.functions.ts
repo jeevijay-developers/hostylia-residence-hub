@@ -12,10 +12,14 @@ import {
   staffComplaintStatusSchema,
   type ComplaintStatus,
 } from "@/schemas/complaint";
+import { hasBackendCapability } from "@/lib/backend-capabilities";
 
 /**
- * Admin writes for a property's Complaints tab (New / Edit complaint, status changes, Assign
- * warden, inline New category).
+ * Admin writes for a property's Complaints tab (New complaint, status changes, Assign warden,
+ * inline New category). A raised complaint is never edited (owner decision, CMP1): after insert
+ * only its status (with the resolution summary) and its assigned warden change, and the database
+ * refuses any content change for every role (trg_complaints_immutable_content). Priority is set by
+ * the database from the title + description (trg_complaints_auto_priority).
  *
  * A Hostel Admin may write complaints directly under RLS ("complaints admin all"), but that policy
  * only checks the tenant: nothing stops a browser call from pointing a complaint at another
@@ -32,6 +36,8 @@ type ComplaintRow = Database["public"]["Tables"]["complaints"]["Row"];
 type ComplaintUpdate = Database["public"]["Tables"]["complaints"]["Update"];
 
 const OPEN_LIKE: readonly string[] = ["OPEN", "REOPENED"];
+/** No (re)assignment once the work is done: the status workflow ends here. */
+const CLOSED_LIKE: readonly string[] = ["RESOLVED", "CLOSED", "CANCELLED"];
 
 /** A friendly message for a failed write, never a raw JSON / constraint dump. */
 function friendly(e: unknown, fallback: string): Error {
@@ -194,7 +200,7 @@ async function writeAudit(row: {
   entity_id: string;
   before_data: Json | null;
   after_data: Json | null;
-  metadata?: Json;
+  metadata?: NonNullable<Json>;
   entity_type?: string;
 }) {
   try {
@@ -259,7 +265,6 @@ export const saveAdminComplaint = createServerFn({ method: "POST" })
           complaint_number: "",
           title: data.title,
           description: data.description,
-          priority: data.priority,
           status: data.assigned_to ? "ASSIGNED" : "OPEN",
           assigned_to: data.assigned_to,
           assigned_at: data.assigned_to ? nowIso : null,
@@ -268,15 +273,14 @@ export const saveAdminComplaint = createServerFn({ method: "POST" })
           // Replaced by the category SLA trigger; the chosen value is applied just below.
           sla_due_at: new Date(data.sla_due_at).toISOString(),
         })
-        .select("id, complaint_number, status, tenant_id, property_id")
+        .select("id, complaint_number, status, priority, tenant_id, property_id")
         .single();
       if (error || !created) throw friendly(error, "We couldn't create the complaint.");
 
-      // On insert the database applies the category's default priority (over MEDIUM) and SLA from
-      // "now"; apply the Admin's own priority and SLA due, then walk the status forward through
-      // the normal transition rules.
+      // On insert the database classifies the priority and sets the SLA from "now" and the
+      // category; apply the Admin's SLA due, then walk the status forward through the normal
+      // transition rules. Neither is complaint content, so the immutability trigger allows both.
       const patch: ComplaintUpdate = {
-        priority: data.priority,
         sla_due_at: new Date(data.sla_due_at).toISOString(),
       };
       if ((target === "IN_PROGRESS" || target === "RESOLVED") && created.status !== target) {
@@ -296,8 +300,8 @@ export const saveAdminComplaint = createServerFn({ method: "POST" })
         .single();
       if (updErr) {
         warning = `The complaint was created, but its ${
-          patch.status ? "status, " : ""
-        }priority and SLA due could not be applied: ${friendly(updErr, "unknown error").message}`;
+          patch.status ? "status and " : ""
+        }SLA due could not be applied: ${friendly(updErr, "unknown error").message}`;
       } else if (updated) {
         finalStatus = updated.status;
       }
@@ -320,7 +324,7 @@ export const saveAdminComplaint = createServerFn({ method: "POST" })
           room_id: place.room_id,
           bed_id: place.bed_id,
           category_id: data.category_id,
-          priority: data.priority,
+          priority: created.priority,
           status: finalStatus,
           assigned_to: data.assigned_to,
           created_at: data.created_at,
@@ -335,7 +339,7 @@ export const saveAdminComplaint = createServerFn({ method: "POST" })
       };
     }
 
-    // ---- update ----
+    // ---- update: status / assigned warden / resolution summary only (CMP1) ----
     const { data: existing, error: loadErr } = await db
       .from("complaints")
       .select("*")
@@ -356,49 +360,22 @@ export const saveAdminComplaint = createServerFn({ method: "POST" })
       before[key] = existing[key];
     };
 
-    if (data.student_id !== undefined && data.student_id !== existing.student_id) {
-      if (existing.is_anonymous) {
-        throw new Error("This complaint was raised anonymously, so its student can't be changed.");
-      }
-      await assertStudentInProperty(db, data.student_id, existing.property_id);
-      set("student_id", data.student_id);
-    }
-
-    let blockId = existing.block_id;
-    if (data.room_id !== undefined || data.bed_id !== undefined) {
-      const roomId = data.room_id !== undefined ? data.room_id : existing.room_id;
-      const bedId = data.bed_id !== undefined ? data.bed_id : existing.bed_id;
-      if (roomId !== existing.room_id || bedId !== existing.bed_id) {
-        const place = await resolvePlace(db, existing.property_id, roomId, bedId);
-        set("room_id", place.room_id);
-        set("bed_id", place.bed_id);
-        if (place.block_id !== existing.block_id) set("block_id", place.block_id);
-        blockId = place.block_id;
-      }
-    }
-
-    if (data.title !== undefined && data.title !== existing.title) set("title", data.title);
-    if (data.description !== undefined && data.description !== existing.description) {
-      set("description", data.description);
-    }
-    if (data.category_id !== undefined && data.category_id !== existing.category_id) {
-      await assertCategory(db, data.category_id, existing.property_id);
-      set("category_id", data.category_id);
-    }
-    if (data.priority !== undefined && data.priority !== existing.priority) {
-      set("priority", data.priority);
-    }
-
     const assignee = data.assigned_to !== undefined ? data.assigned_to : existing.assigned_to;
     if (data.assigned_to !== undefined && data.assigned_to !== existing.assigned_to) {
+      if (CLOSED_LIKE.includes(existing.status)) {
+        throw new Error("A resolved or closed complaint can't be reassigned.");
+      }
       if (data.assigned_to) {
-        await assertWarden(db, existing.tenant_id, existing.property_id, blockId, data.assigned_to);
+        await assertWarden(
+          db,
+          existing.tenant_id,
+          existing.property_id,
+          existing.block_id,
+          data.assigned_to,
+        );
       }
       set("assigned_to", data.assigned_to);
       set("assigned_at", data.assigned_to ? new Date().toISOString() : null);
-    } else if (assignee && blockId !== existing.block_id) {
-      // The room moved to another block: the current warden must still cover it.
-      await assertWarden(db, existing.tenant_id, existing.property_id, blockId, assignee);
     }
 
     let targetStatus = (data.status ?? existing.status) as ComplaintStatus;
@@ -427,26 +404,6 @@ export const saveAdminComplaint = createServerFn({ method: "POST" })
         set("resolution_summary", requireSummary(data.resolution_summary));
       }
       if (entering) set("resolved_by", userId);
-    }
-
-    const createdAt =
-      data.created_at !== undefined ? new Date(data.created_at).toISOString() : existing.created_at;
-    const slaDue =
-      data.sla_due_at !== undefined ? new Date(data.sla_due_at).toISOString() : existing.sla_due_at;
-    if (toMs(createdAt) !== toMs(existing.created_at)) {
-      if (toMs(createdAt) > Date.now() + 5 * 60_000) {
-        throw new Error("The raised time can't be in the future.");
-      }
-      set("created_at", createdAt);
-    }
-    if (toMs(slaDue) !== toMs(existing.sla_due_at)) {
-      set("sla_due_at", slaDue);
-      // A due time moved into the future is no longer breached; the SLA scan marks it again if
-      // the new time passes.
-      if (toMs(slaDue) > Date.now() && existing.sla_breached_at) set("sla_breached_at", null);
-    }
-    if (toMs(slaDue) <= toMs(createdAt)) {
-      throw new Error("The SLA due time must be after the raised time.");
     }
 
     if (Object.keys(patch).length === 0) {
@@ -581,6 +538,10 @@ export const setStaffComplaintStatus = createServerFn({ method: "POST" })
       );
     }
 
+    // Once B24 is live the database audits every status change itself (trg_complaints_audit_status,
+    // COMPLAINT_STATUS_CHANGED, actor = the caller), whichever app or path made it, so the mobile
+    // warden's direct update leaves the same trail. Until then this service-role row stays.
+    if (await hasBackendCapability(db, "B24")) return updated;
     await writeAudit({
       tenant_id: existing.tenant_id,
       property_id: existing.property_id,

@@ -17,6 +17,7 @@ import {
   Landmark,
   Loader2,
   MapPin,
+  Palette,
   PauseCircle,
   RotateCw,
   Save,
@@ -52,6 +53,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { SearchableSelect } from "@/components/hostel/PropertyLocationPickers";
+import { AppearanceSettingsCard } from "@/components/settings/AppearanceSettingsCard";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 import { updateOrganization, updatePropertySettings } from "@/lib/admin-staff.functions";
@@ -72,7 +74,7 @@ import {
 import { CANCELLATION_REASON_LABELS, cancellationReasonSchema } from "@/schemas/subscription";
 import type { CancellationReason } from "@/schemas/subscription";
 
-const SETTINGS_TABS = ["property", "organization", "billing"] as const;
+const SETTINGS_TABS = ["property", "organization", "billing", "appearance"] as const;
 
 export const Route = createFileRoute("/_authenticated/admin/settings")({
   // Optional deep link to a tab (e.g. the Dashboard's plan-expiry banner opens
@@ -89,6 +91,7 @@ const TAB_META: Record<(typeof SETTINGS_TABS)[number], { label: string; icon: Lu
   property: { label: "Property", icon: Building2 },
   organization: { label: "Organization", icon: Landmark },
   billing: { label: "Billing", icon: CreditCard },
+  appearance: { label: "Appearance", icon: Palette },
 };
 
 function AdminSettingsPage() {
@@ -102,7 +105,7 @@ function AdminSettingsPage() {
       <ModulePageHeader
         icon={Settings}
         title="Settings"
-        description="Property preferences, your organization's legal details and your Hostylia plan"
+        description="Property preferences, your organization's legal details, your Hostylia plan and how your dashboard looks"
       />
       <Tabs key={tab ?? "property"} defaultValue={tab ?? "property"} className="space-y-4">
         <div className="overflow-x-auto [scrollbar-width:none]">
@@ -139,6 +142,10 @@ function AdminSettingsPage() {
         </TabsContent>
         <TabsContent value="billing" className="mt-0 focus-visible:outline-none">
           {tenantId ? <BillingTab tenantId={tenantId} /> : <SettingsSkeleton />}
+        </TabsContent>
+        <TabsContent value="appearance" className="mt-0 focus-visible:outline-none">
+          {/* Device-level, so it needs no tenant/property and never loads. */}
+          <AppearanceSettingsCard className="max-w-2xl" />
         </TabsContent>
       </Tabs>
     </div>
@@ -349,7 +356,9 @@ function PropertyForm({ propertyId }: { propertyId: string }) {
             save.mutate();
           }}
         >
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          {/* Compact columns: a short time field, the time-zone picker, and the notice
+              hint filling the rest of the row on wide screens. */}
+          <div className="grid grid-cols-1 items-start gap-5 sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)] lg:grid-cols-[13rem_22rem_minmax(0,1fr)]">
             <SettingsField
               id="property-curfew"
               label="Curfew time"
@@ -359,10 +368,18 @@ function PropertyForm({ propertyId }: { propertyId: string }) {
               <Input
                 id="property-curfew"
                 type="time"
-                className={cn("h-10 rounded-xl", DATE_INPUT_CLASS)}
+                className={cn("h-10 cursor-pointer rounded-xl", DATE_INPUT_CLASS)}
                 value={curfewTime}
                 disabled={save.isPending}
                 onChange={(e) => setCurfewTime(e.target.value)}
+                // Open the clock from anywhere in the field, not only the icon.
+                onClick={(e) => {
+                  try {
+                    e.currentTarget.showPicker();
+                  } catch {
+                    // Browsers without showPicker keep native typing / icon behaviour.
+                  }
+                }}
               />
             </SettingsField>
             <SettingsField
@@ -384,30 +401,30 @@ function PropertyForm({ propertyId }: { propertyId: string }) {
                 }
               />
             </SettingsField>
-          </div>
 
-          <div className="flex items-start gap-3 rounded-xl border border-border/80 bg-muted/30 p-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-              <Bell className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-foreground">Notice channels</p>
-              <p className="text-sm text-muted-foreground">
-                Default notice channels are set in this property&apos;s{" "}
-                {slugQ.data ? (
-                  <Link
-                    to="/admin/properties/$slug/notices"
-                    params={{ slug: slugQ.data }}
-                    className="inline-flex items-center gap-1 rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    Notices tab
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
-                ) : (
-                  "Notices tab"
-                )}
-                .
-              </p>
+            <div className="flex items-start gap-3 rounded-xl border border-border/80 bg-muted/30 p-3 sm:col-span-2 lg:col-span-1 lg:mt-6">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <Bell className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">Notice channels</p>
+                <p className="text-sm text-muted-foreground">
+                  Default notice channels are set in this property&apos;s{" "}
+                  {slugQ.data ? (
+                    <Link
+                      to="/admin/properties/$slug/notices"
+                      params={{ slug: slugQ.data }}
+                      className="inline-flex items-center gap-1 rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Notices tab
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  ) : (
+                    "Notices tab"
+                  )}
+                  .
+                </p>
+              </div>
             </div>
           </div>
 

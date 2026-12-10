@@ -50,6 +50,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { STUDENT_BED_ACTION_LABEL, studentBedAction } from "@/lib/allocation-eligibility";
 import { invalidateStudentsTab, type StudentDirectoryRow } from "@/lib/property-students";
 import { setStudentReviewStatus } from "@/lib/student-admin.functions";
 import {
@@ -138,10 +139,12 @@ export function StudentRowActions({
   // null where the area has no move-out wizard / allocation board (the Accountant's).
   const moveOutLink = canMoveOut ? studentMoveOutLink(area, row.id) : null;
   const bedLink = studentAllocationsLink(area, row.id);
+  // Assign (applicant / verified), Re-allocate (moved out, or live without a bed) or Change bed.
+  const bedAction = isArchived ? null : studentBedAction(status, row.hasOpenAllocation);
   const hasBedLink =
-    isInLifecycle &&
+    bedAction !== null &&
     bedLink !== null &&
-    (row.hasOpenAllocation ? permissions.canChangeBed : isReviewable && permissions.canAllocate);
+    (bedAction === "change" ? permissions.canChangeBed : permissions.canAllocate);
   const hasKycLink = !isArchived && permissions.canReviewKyc && permissions.canOpenDetail;
 
   const reviewFn = useServerFn(setStudentReviewStatus);
@@ -263,15 +266,12 @@ export function StudentRowActions({
             {hasBedLink && bedLink ? (
               <DropdownMenuItem asChild>
                 <Link {...bedLink}>
-                  {row.hasOpenAllocation ? (
-                    <>
-                      <ArrowRightLeft className="h-4 w-4" aria-hidden="true" /> Change bed
-                    </>
+                  {bedAction === "change" ? (
+                    <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />
                   ) : (
-                    <>
-                      <BedDouble className="h-4 w-4" aria-hidden="true" /> Assign bed
-                    </>
+                    <BedDouble className="h-4 w-4" aria-hidden="true" />
                   )}
+                  {bedAction ? STUDENT_BED_ACTION_LABEL[bedAction] : null}
                 </Link>
               </DropdownMenuItem>
             ) : null}

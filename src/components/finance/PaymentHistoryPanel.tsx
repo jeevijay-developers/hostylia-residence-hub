@@ -45,6 +45,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  fillStudentEmbeds,
+  matchStudentIdsByName,
+  nameEmbed,
+} from "@/lib/student-finance-directory";
 import { formatInr } from "@/lib/finance";
 import { useReceiptDownload } from "@/lib/finance-downloads";
 import { fullDate, humanize } from "@/lib/property-finance";
@@ -165,16 +170,8 @@ export function PaymentHistoryPanel({
     ],
     placeholderData: (prev) => prev,
     queryFn: async () => {
-      let studentIds: string[] = [];
-      if (search) {
-        const { data: matches } = await supabase
-          .from("students")
-          .select("id")
-          .eq("property_id", propertyId)
-          .ilike("full_name", `%${search}%`)
-          .limit(200);
-        studentIds = (matches ?? []).map((m) => m.id);
-      }
+      // Base table for Admins / Wardens; the finance directory for a finance-only Accountant (B25).
+      const studentIds = search ? await matchStudentIdsByName(supabase, propertyId, search) : [];
       let query = supabase
         .from("payments")
         .select(
@@ -210,7 +207,12 @@ export function PaymentHistoryPanel({
       }
       const { data, error, count } = await query;
       if (error) throw new Error("We couldn't load payments. Please try again.");
-      const rows: PaymentRow[] = data ?? [];
+      const rows: PaymentRow[] = await fillStudentEmbeds(
+        supabase,
+        data ?? [],
+        (r) => r.students,
+        nameEmbed,
+      );
       return { rows, total: count ?? 0 };
     },
   });

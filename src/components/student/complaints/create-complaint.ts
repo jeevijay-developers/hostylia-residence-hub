@@ -70,7 +70,7 @@ function safeFileName(name: string): string {
 
 /**
  * Files a complaint for the signed-in student (RLS: own record only; triggers
- * fill complaint_number / sla_due_at), auto-tagging block/room/bed from the
+ * fill complaint_number / priority / sla_due_at), auto-tagging block/room/bed from the
  * active allocation, then uploads photos to `complaint-media` and registers a
  * `documents` row for each. If the FIRST photo fails, the brand-new complaint
  * is discarded (so a retry never leaves a photo-less duplicate) and the error
@@ -104,7 +104,6 @@ export async function submitStudentComplaint({
       category_id: parsed.category_id,
       title: parsed.title,
       description: parsed.description,
-      priority: parsed.priority ?? "MEDIUM",
       is_anonymous: parsed.is_anonymous,
       complaint_number: "", // trigger fills
       sla_due_at: new Date().toISOString(), // trigger overwrites
@@ -155,7 +154,6 @@ const ZOD_FIELD_MESSAGES: Record<string, string> = {
   category_id: "Choose a category.",
   title: "Enter a title between 3 and 160 characters.",
   description: "Describe the issue in at least 5 characters.",
-  priority: "Choose a valid priority.",
   rating: "Pick between 1 and 5 stars.",
   rating_comment: "Keep your feedback under 1000 characters.",
 };

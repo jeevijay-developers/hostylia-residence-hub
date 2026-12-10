@@ -24,8 +24,14 @@ const STUDENT_AUDIENCES: ReadonlyArray<NoticeRow["audience_type"]> = ["ALL", "ST
 
 const SEARCH_DEBOUNCE_MS = 200;
 
-/** Page wrapper shared with the route's loading / message states. */
-export const NOTICES_PAGE_CLASSES = "mx-auto w-full max-w-3xl space-y-4 sm:space-y-5";
+/**
+ * Page wrapper shared with the route's loading / message states: the same
+ * max-w-6xl frame as the other dashboards (notices flow into two columns from `lg`).
+ */
+export const NOTICES_PAGE_CLASSES = "mx-auto w-full max-w-6xl space-y-4 sm:space-y-5";
+
+/** Notice cards: one column on phones, two from `lg` (each card keeps its own height). */
+const NOTICE_GRID_CLASSES = "grid gap-3 lg:grid-cols-2 lg:items-start lg:gap-4";
 
 export interface StudentNoticesScreenProps {
   tenantId: string;
@@ -98,7 +104,8 @@ export function StudentNoticesScreen({ tenantId, propertyId }: StudentNoticesScr
       <h1 className="sr-only">Notices</h1>
 
       {showToolbar ? (
-        <div className="space-y-3">
+        // Desktop: search and the priority tabs share one row.
+        <div className="space-y-3 lg:grid lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] lg:items-center lg:gap-4 lg:space-y-0">
           <NoticeSearchField query={query} onQueryChange={setQuery} disabled={!hasData} />
           <SegmentedTabs
             value={tab}
@@ -231,7 +238,7 @@ export function StudentNoticesScreen({ tenantId, propertyId }: StudentNoticesScr
                     <span className="sr-only"> notice{group.notices.length === 1 ? "" : "s"}</span>
                   </span>
                 </h3>
-                <ul className="space-y-3">
+                <ul className={NOTICE_GRID_CLASSES}>
                   {group.notices.map((n) => (
                     <NoticeCard key={n.id} notice={n} now={now} />
                   ))}
@@ -249,20 +256,22 @@ export function NoticeListSkeleton() {
   return (
     <div className="space-y-3" aria-busy="true" aria-label="Loading notices">
       <Skeleton className="h-4 w-20" />
-      {Array.from({ length: 4 }).map((_, i) => (
-        <div key={i} className={cn(softCardClasses, "flex gap-3 p-4 pl-5")}>
-          <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex items-start justify-between gap-3">
-              <Skeleton className="h-4 w-2/5" />
-              <Skeleton className="h-5 w-16 rounded-full" />
+      <div className={NOTICE_GRID_CLASSES}>
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className={cn(softCardClasses, "flex gap-3 p-4 pl-5")}>
+            <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <Skeleton className="h-4 w-2/5" />
+                <Skeleton className="h-5 w-16 rounded-full" />
+              </div>
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3 w-4/5" />
+              <Skeleton className="h-3 w-1/2" />
             </div>
-            <Skeleton className="h-3 w-full" />
-            <Skeleton className="h-3 w-4/5" />
-            <Skeleton className="h-3 w-1/2" />
           </div>
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }

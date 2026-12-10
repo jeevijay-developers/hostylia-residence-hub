@@ -292,6 +292,8 @@ export function NoticeFormDialog({
           );
         } else if (when === "SCHEDULE") {
           toast.success(`Notice scheduled for ${formatIstDateTime(publishIso)}`);
+        } else if (r.queued_for_next_run) {
+          toast.success("Notice saved — it goes out on the next scheduler run (within 5 minutes)");
         } else {
           toast.success(
             `Notice published${r.dispatched ? ` — ${r.dispatched} notification(s) dispatched` : ""}`,

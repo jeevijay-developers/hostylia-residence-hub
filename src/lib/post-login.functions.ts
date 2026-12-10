@@ -1,6 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { normalizeIndianPhone, phoneNumbersMatch } from "@/schemas/auth";
+import { activateOwnInvites } from "@/lib/activate-invites";
+import { readBackendCapabilityState } from "@/lib/backend-capability-state";
+import { phoneSuffixPattern, runPostLoginLink } from "@/lib/post-login-link";
 
 export type PostLoginDestination =
   | "/super-admin/dashboard"
@@ -34,34 +38,19 @@ function destinationForRole(role: string | null | undefined): PostLoginDestinati
   }
 }
 
-async function activateInvitesForUser(
-  supabase: import("@supabase/supabase-js").SupabaseClient,
-  userId: string,
-) {
-  const nowIso = new Date().toISOString();
-  await supabase
-    .from("tenant_memberships")
-    .update({ status: "ACTIVE", joined_at: nowIso })
-    .eq("user_id", userId)
-    .eq("status", "INVITED");
-  await supabase
-    .from("role_assignments")
-    .update({ is_active: true })
-    .eq("user_id", userId)
-    .eq("is_active", false)
-    .is("revoked_at", null);
-}
-
 async function linkGuardianProfiles(
   supabaseAdmin: import("@supabase/supabase-js").SupabaseClient,
   userId: string,
   authPhone: string,
 ) {
+  const pattern = phoneSuffixPattern(authPhone);
+  if (!pattern) return 0;
   const { data: candidates, error: listErr } = await supabaseAdmin
     .from("guardians")
     .select("id, phone")
     .is("profile_id", null)
-    .is("deleted_at", null);
+    .is("deleted_at", null)
+    .like("phone", pattern);
   if (listErr) throw new Error(listErr.message);
 
   const matches = (candidates ?? []).filter((row) => phoneNumbersMatch(authPhone, row.phone ?? ""));
@@ -110,11 +99,14 @@ async function linkStudentProfiles(
   userId: string,
   authPhone: string,
 ) {
+  const pattern = phoneSuffixPattern(authPhone);
+  if (!pattern) return 0;
   const { data: candidates, error: listErr } = await supabaseAdmin
     .from("students")
     .select("id, tenant_id, property_id, phone, profile_id")
     .is("profile_id", null)
     .is("deleted_at", null)
+    .like("phone", pattern)
     // Public-form applicants are linked only by fn_link_public_applicant (unique
     // match required); don't let the loose phone sweep claim them.
     .or("status.neq.APPLICANT,metadata->>origin.is.null,metadata->>origin.neq.apply_form");
@@ -170,6 +162,12 @@ async function linkStudentProfiles(
  * Idempotent post-login pipeline: link guardian/student rows by phone, activate
  * staff invites, then resolve the dashboard route. Uses service role for phone
  * matching because guardians are not readable by phone until profile_id is set.
+ *
+ * Mobile counterpart of the linking half: the `post-login-link` Edge Function
+ * (supabase/functions/post-login-link, action "self") → SQL fn_post_login_link.
+ * It is deliberately stricter (verified phone only; a student is linked only on
+ * a single unambiguous match; never into a SUSPENDED/REVOKED membership). Keep
+ * the two in step when changing the linking rules here.
  */
 export const resolvePostLoginDestination = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -182,26 +180,39 @@ export const resolvePostLoginDestination = createServerFn({ method: "POST" })
     const user = userRes.user;
     const authPhone = user.phone ? normalizeIndianPhone(user.phone) : null;
 
-    // Public-form applicants: link by VERIFIED email/phone when exactly one
-    // unambiguous record matches (all checks run inside the DB function). Must never
-    // break sign-in, so failures are logged and swallowed.
-    try {
-      // Not in the generated DB types until they are regenerated after the migration.
-      const untyped = supabaseAdmin as unknown as {
-        rpc: (
-          fn: string,
-          args: Record<string, unknown>,
-        ) => PromiseLike<{ error: { message: string } | null }>;
-      };
-      const { error: autoLinkErr } = await untyped.rpc("fn_link_public_applicant", {
-        p_user_id: userId,
-      });
-      if (autoLinkErr) console.warn("fn_link_public_applicant failed", autoLinkErr.message);
-    } catch (e) {
-      console.warn("fn_link_public_applicant threw", e);
+    // B5 live: one SQL function links applicants, guardians and students for both apps (and, with
+    // B24, opens a staff review instead of re-linking a guardian that belongs to another login).
+    // Three states: when the capability read itself fails ("error") the SQL link is still tried (a
+    // missing function only logs and returns null), but the looser JS phone linkers below never run.
+    const b5 = await readBackendCapabilityState(supabase, "B5");
+    const linkedInSql = b5 !== "absent" && (await runPostLoginLink(supabaseAdmin, userId)) !== null;
+
+    // Legacy path (before B5, or if the SQL call failed). Public-form applicants: link by VERIFIED
+    // email/phone when exactly one unambiguous record matches (all checks run inside the DB
+    // function). Must never break sign-in, so failures are logged and swallowed.
+    if (!linkedInSql) {
+      try {
+        // Not in the generated DB types until they are regenerated after the migration.
+        const untyped = supabaseAdmin as unknown as {
+          rpc: (
+            fn: string,
+            args: Record<string, unknown>,
+          ) => PromiseLike<{ error: { message: string } | null }>;
+        };
+        const { error: autoLinkErr } = await untyped.rpc("fn_link_public_applicant", {
+          p_user_id: userId,
+        });
+        if (autoLinkErr) console.warn("fn_link_public_applicant failed", autoLinkErr.message);
+      } catch (e) {
+        console.warn("fn_link_public_applicant threw", e);
+      }
     }
 
-    if (authPhone) {
+    // The JS phone linkers only run when B5 is confirmed NOT deployed. Once it is (or when the capability
+    // read failed and that is unknown), a failed fn_post_login_link call (logged by runPostLoginLink) is
+    // not retried with the looser JS rules: they match the unverified auth phone and skip the D-TAKEOVER
+    // review. The next sign-in (or /post-login) links again.
+    if (authPhone && b5 === "absent") {
       await linkGuardianProfiles(supabaseAdmin, userId, authPhone);
       // A number that belongs to a guardian is that guardian's login, not the
       // login of a student row that merely lists the same number (data-entry
@@ -211,7 +222,7 @@ export const resolvePostLoginDestination = createServerFn({ method: "POST" })
       }
     }
 
-    await activateInvitesForUser(supabase, userId);
+    await activateOwnInvites(supabase, userId);
 
     const { data: isSuperAdmin } = await supabase.rpc("is_super_admin", { _user_id: userId });
     if (isSuperAdmin) return { kind: "destination", destination: "/super-admin/dashboard" };
@@ -272,21 +283,65 @@ export const resolvePostLoginDestination = createServerFn({ method: "POST" })
     // legacy duplicate account, used to be told "not linked to a student
     // profile / guardian" because this fell back to "parent".) No link is
     // created or reassigned here.
-    return { kind: "pending", as: await inferPendingRole(supabaseAdmin, authPhone, user) };
+    return { kind: "pending", as: await inferPendingRole(supabaseAdmin, userId, authPhone, user) };
   });
 
+type AdminRpc = {
+  rpc: (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>;
+};
+
+const pendingRoleHintSchema = z.enum(["student", "parent"]).nullable();
+
+/**
+ * Which "pending" explanation fits this login's phone: a student row carries it, else a guardian row.
+ * Answered in SQL by fn_pending_role_hint (migration 20261208093100; indexed normalize_phone lookups,
+ * service_role only). Until that is deployed (PGRST202 / 42883) the same rule runs here, with the rows
+ * pre-filtered in the database by the phone's last digits instead of reading every student and guardian
+ * phone of every tenant (which PostgREST also cut off at 1000 rows).
+ */
 async function inferPendingRole(
   supabaseAdmin: import("@supabase/supabase-js").SupabaseClient,
+  userId: string,
   authPhone: string | null,
   user: import("@supabase/supabase-js").User,
 ): Promise<"student" | "parent" | undefined> {
   if (authPhone) {
-    const [{ data: students }, { data: guardians }] = await Promise.all([
-      supabaseAdmin.from("students").select("phone").is("deleted_at", null),
-      supabaseAdmin.from("guardians").select("phone").is("deleted_at", null),
-    ]);
-    if ((students ?? []).some((r) => phoneNumbersMatch(authPhone, r.phone ?? ""))) return "student";
-    if ((guardians ?? []).some((r) => phoneNumbersMatch(authPhone, r.phone ?? ""))) return "parent";
+    const { data, error } = await (supabaseAdmin as unknown as AdminRpc).rpc(
+      "fn_pending_role_hint",
+      { p_user_id: userId },
+    );
+    const hint = error ? null : pendingRoleHintSchema.safeParse(data);
+    if (hint?.success) {
+      if (hint.data) return hint.data;
+    } else {
+      if (error && error.code !== "PGRST202" && error.code !== "42883") {
+        console.warn("[post-login] fn_pending_role_hint failed", error.code, error.message);
+      }
+      const pattern = phoneSuffixPattern(authPhone);
+      if (pattern) {
+        const [{ data: students }, { data: guardians }] = await Promise.all([
+          supabaseAdmin
+            .from("students")
+            .select("phone")
+            .is("deleted_at", null)
+            .like("phone", pattern)
+            .limit(1000),
+          supabaseAdmin
+            .from("guardians")
+            .select("phone")
+            .is("deleted_at", null)
+            .like("phone", pattern)
+            .limit(1000),
+        ]);
+        if ((students ?? []).some((r) => phoneNumbersMatch(authPhone, r.phone ?? "")))
+          return "student";
+        if ((guardians ?? []).some((r) => phoneNumbersMatch(authPhone, r.phone ?? "")))
+          return "parent";
+      }
+    }
   }
   return user.user_metadata?.signup_role === "STUDENT" ? "student" : undefined;
 }

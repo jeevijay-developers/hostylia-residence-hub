@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { NotificationPreferencesCard } from "@/components/notifications/NotificationPreferencesCard";
+import { AppearanceSettingsCard } from "@/components/settings/AppearanceSettingsCard";
 import { SignOutCard } from "@/components/student/profile/security/SignOutCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WardenErrorState, WardenScreen } from "@/components/warden/ui";
@@ -63,6 +65,8 @@ export function WardenProfileScreen() {
         <ProfileGroup label="Account & security">
           <WardenAccountCard model={model} />
           <WardenPasswordCard model={model} />
+          <NotificationPreferencesCard />
+          <AppearanceSettingsCard />
           <SignOutCard />
         </ProfileGroup>
       </div>

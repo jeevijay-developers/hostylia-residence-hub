@@ -4,7 +4,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
+import { hasBackendCapability } from "@/lib/backend-capabilities";
 import { isNoticeActive, useNowTick } from "@/lib/notice-time";
+import { createInvalidationBatcher } from "@/lib/realtime-coalesce";
+import {
+  NOTIFICATION_BROADCAST_EVENT,
+  notificationBroadcastSchema,
+  notificationBroadcastTopic,
+} from "@/schemas/notification-broadcast";
 
 export type NoticeRow = Database["public"]["Tables"]["notices"]["Row"];
 export type NotificationRow = Database["public"]["Tables"]["notifications"]["Row"];
@@ -42,7 +49,18 @@ export function useMyNotifications() {
     },
   });
 
+  // Whether the RT1 broadcast inbox (migration 20261208093000) is live. hasBackendCapability never
+  // throws (false on any error), so this always settles; the channel waits for it so it is opened once.
+  const rt1 = useQuery({
+    queryKey: ["backend-capability", "RT1"],
+    staleTime: Infinity,
+    queryFn: () => hasBackendCapability(supabase, "RT1"),
+  });
+  const isBroadcast = rt1.data === true;
+  const capabilityKnown = rt1.isSuccess;
+
   useEffect(() => {
+    if (!capabilityKnown) return;
     // The channel is created inside an async callback, so the effect can be torn
     // down before `sub` is assigned. Without the `cancelled` guard the channel
     // leaks, and because supabase.channel() returns the existing channel for a
@@ -50,55 +68,99 @@ export function useMyNotifications() {
     // "cannot add postgres_changes callbacks ... after subscribe()".
     let cancelled = false;
     let sub: ReturnType<typeof supabase.channel> | null = null;
+    // A burst (a notice fan-out, "mark all read" on another tab) refetches the bell once.
+    const batcher = createInvalidationBatcher(qc);
 
-    supabase.auth.getSession().then(({ data }) => {
+    const showComplaintResolved = (info: ComplaintResolvedPayload) => {
+      toast.success("Complaint Resolved", {
+        description: `Your complaint has been resolved by ${info.resolved_by_label ?? "the team"}.`,
+        duration: COMPLAINT_RESOLVED_TOAST_MS,
+        action: info.complaint_id
+          ? {
+              label: "View complaint →",
+              onClick: () =>
+                navigate({
+                  to: "/admin/complaints",
+                  search: { complaintId: info.complaint_id },
+                }),
+            }
+          : undefined,
+      });
+    };
+
+    void (async () => {
+      const { data } = await supabase.auth.getSession();
       const uid = data.session?.user.id;
       if (!uid || cancelled) return;
-      const topic = `notif-${uid}`;
+      // RT1: private Broadcast topic 'user:<uid>' authorised once at join by the realtime.messages
+      // policy. Fallback (not deployed yet): the postgres_changes subscription.
+      const topic = isBroadcast ? notificationBroadcastTopic(uid) : `notif-${uid}`;
       // A channel for this topic may already be subscribed (e.g. another
       // mounted instance of this hook, or a leftover from a fast remount) —
       // `.channel()` returns that same joined instance, and calling `.on()`
       // on an already-subscribed channel throws. Reuse it instead.
       const alreadyJoined = supabase.getChannels().some((c) => c.topic === `realtime:${topic}`);
       if (alreadyJoined) return;
-      const channel = supabase
-        .channel(topic)
-        .on(
+
+      let channel: ReturnType<typeof supabase.channel>;
+      if (isBroadcast) {
+        // Private channels are authorised with the user's JWT: make sure Realtime has the current one.
+        try {
+          await supabase.realtime.setAuth();
+        } catch {
+          // The join still carries the token the client already holds; a refused join only
+          // means no live updates (the bell still refetches on focus and after local reads).
+        }
+        if (cancelled) return;
+        channel = supabase
+          .channel(topic, { config: { private: true } })
+          .on(
+            "broadcast",
+            { event: NOTIFICATION_BROADCAST_EVENT },
+            ({ payload }: { payload: unknown }) => {
+              // Ids-only hint; everything shown is re-read through RLS.
+              const msg = notificationBroadcastSchema.safeParse(payload);
+              batcher.schedule([["my-notifications"]]);
+              if (!msg.success || msg.data.op !== "INSERT") return;
+              if (msg.data.event_type !== "COMPLAINT_RESOLVED") return;
+              void supabase
+                .from("notifications")
+                .select("event_type, payload")
+                .eq("id", msg.data.id)
+                .eq("recipient_user_id", uid)
+                .maybeSingle()
+                .then(({ data: row }) => {
+                  if (cancelled || !row || row.event_type !== "COMPLAINT_RESOLVED") return;
+                  showComplaintResolved((row.payload ?? {}) as ComplaintResolvedPayload);
+                });
+            },
+          );
+      } else {
+        channel = supabase.channel(topic).on(
           "postgres_changes",
           {
-            event: "*",
+            // INSERT only: Realtime skips UPDATE/DELETE events (external-channel status updates,
+            // read marks) for this subscription before its per-subscriber filter loop. Reads on
+            // this tab invalidate locally; other tabs refetch on focus.
+            event: "INSERT",
             schema: "public",
             table: "notifications",
             filter: `recipient_user_id=eq.${uid}`,
           },
           (payload) => {
-            qc.invalidateQueries({ queryKey: ["my-notifications"] });
+            batcher.schedule([["my-notifications"]]);
 
             // Newly-arrived "your complaint got resolved" notification — surface
             // it as a toast right away instead of making the admin dig into the
             // bell to notice it. Every other notification keeps its existing
             // bell-only behaviour.
-            if (payload.eventType !== "INSERT") return;
             const row = payload.new as NotificationRow;
             if (row.event_type !== "COMPLAINT_RESOLVED") return;
-            const info = (row.payload ?? {}) as ComplaintResolvedPayload;
-            toast.success("Complaint Resolved", {
-              description: `Your complaint has been resolved by ${info.resolved_by_label ?? "the team"}.`,
-              duration: COMPLAINT_RESOLVED_TOAST_MS,
-              action: info.complaint_id
-                ? {
-                    label: "View complaint →",
-                    onClick: () =>
-                      navigate({
-                        to: "/admin/complaints",
-                        search: { complaintId: info.complaint_id },
-                      }),
-                  }
-                : undefined,
-            });
+            showComplaintResolved((row.payload ?? {}) as ComplaintResolvedPayload);
           },
-        )
-        .subscribe();
+        );
+      }
+      channel.subscribe();
 
       // Torn down while subscribing — drop it rather than orphaning the topic.
       if (cancelled) {
@@ -106,13 +168,14 @@ export function useMyNotifications() {
         return;
       }
       sub = channel;
-    });
+    })();
 
     return () => {
       cancelled = true;
+      batcher.cancel();
       if (sub) supabase.removeChannel(sub);
     };
-  }, [qc, navigate]);
+  }, [qc, navigate, capabilityKnown, isBroadcast]);
 
   return query;
 }
@@ -206,13 +269,15 @@ export function useTenantNotices(
     const alreadyJoined = supabase.getChannels().some((c) => c.topic === `realtime:${topic}`);
     if (alreadyJoined) return;
     const filter = tenantId ? `tenant_id=eq.${tenantId}` : `property_id=eq.${propertyId}`;
+    const batcher = createInvalidationBatcher(qc);
     const channel = supabase
       .channel(topic)
       .on("postgres_changes", { event: "*", schema: "public", table: "notices", filter }, () =>
-        qc.invalidateQueries({ queryKey: ["notices"] }),
+        batcher.schedule([["notices"]]),
       )
       .subscribe();
     return () => {
+      batcher.cancel();
       supabase.removeChannel(channel);
     };
   }, [key, tenantId, propertyId, qc]);
