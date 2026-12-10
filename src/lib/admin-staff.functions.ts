@@ -707,7 +707,7 @@ export const updateStaff = createServerFn({ method: "POST" })
 
     // Validate permissions against the row's own role before any write, so a rejected request
     // changes nothing (not even the name / phone).
-    let permissions: Json | undefined;
+    let permissions: NonNullable<Json> | undefined;
     const staffRole = isStaffRole(ra.role) ? ra.role : null;
     if (data.permissions !== undefined) {
       // Hostel Admin already has unconditional access to every feature — customizing wouldn't
@@ -972,8 +972,8 @@ export const updatePropertySettings = createServerFn({ method: "POST" })
     // nothing reads it — drop that stale copy so there is one source of truth.
     delete existing.timezone;
     if (data.curfew_time !== undefined) existing.curfew_time = data.curfew_time;
-    const settings: Json = existing;
-    const patch: { settings: Json; timezone?: string } = { settings };
+    const settings: NonNullable<Json> = existing;
+    const patch: { settings: NonNullable<Json>; timezone?: string } = { settings };
     if (data.timezone !== undefined) patch.timezone = data.timezone;
     const { error } = await supabase
       .from("properties")

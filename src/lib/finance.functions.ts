@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import type { Json } from "@/integrations/supabase/types";
 import { hasBackendCapability } from "@/lib/backend-capabilities";
 import { resolveInvoiceFilter } from "@/lib/finance";
 import { isRangeValid, isoDateSchema } from "@/lib/report-range";
@@ -33,8 +34,8 @@ type FinanceAuditRow = {
   action: string;
   entity_type: string;
   entity_id: string;
-  before_data?: Record<string, unknown> | null;
-  after_data?: Record<string, unknown> | null;
+  before_data?: Json | null;
+  after_data?: Json | null;
 };
 
 /** audit_logs has no client INSERT policy. Service role only, same as student.functions.ts. */
@@ -332,16 +333,15 @@ export const recordManualPayment = createServerFn({ method: "POST" })
       return { payment_id: parsed.data.payment_id, payment_number: parsed.data.payment_number };
     }
 
-    const { data: pay, error: pErr } = await supabase
-      .rpc("record_manual_payment", {
-        p_invoice_id: data.invoice_id,
-        p_mode: data.mode,
-        p_amount_paise: data.amount_paise,
-        p_offline_reference: data.offline_reference || null,
-        p_cheque_date: data.cheque_date || null,
-        p_notes: data.notes || null,
-      })
-      .single();
+    const { data: pay, error: pErr } = await supabase.rpc("record_manual_payment", {
+      p_invoice_id: data.invoice_id,
+      p_mode: data.mode,
+      p_amount_paise: data.amount_paise,
+      // Omitted = the SQL default (NULL), same as sending null.
+      p_offline_reference: data.offline_reference || undefined,
+      p_cheque_date: data.cheque_date || undefined,
+      p_notes: data.notes || undefined,
+    });
     if (pErr) throw new Error(pErr.message);
 
     // Fire-and-forget receipt generation (Edge Function will TODO delivery)
@@ -986,6 +986,8 @@ export const createManualInvoice = createServerFn({ method: "POST" })
     const { data: inv, error } = await supabase
       .from("invoices")
       .insert({
+        // Empty = trg_invoice_number assigns the next INV-YYMM-NNNNN (same as student.functions.ts).
+        invoice_number: "",
         tenant_id: alloc.tenant_id,
         property_id: alloc.property_id,
         student_id: alloc.student_id,
