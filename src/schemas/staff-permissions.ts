@@ -17,15 +17,17 @@ import { z } from "zod";
  *    catalog key of the role (explicit true / false); an absent key falls back to the role default.
  *  - Read-only student identity for finance work (name, admission number, stay, dues) is implicit for an
  *    Accountant (fn_student_finance_* RPCs), not a permission key.
- *  - Accountant = finance only. Warden = operations, plus optional Cash collection (owner decision
- *    2026-12-09, "keep wardens' cash collection as an optional toggle"): "View dues" (`invoices_view`)
- *    and "Collect" (`payments_create`), both off by default. Those are the only finance keys a Warden
- *    can hold, and "Collect" requires "View dues" (`requires` below; the database rejects a bag that
- *    breaks it with hint STAFF_PERMISSION_REQUIRES_KEY). Finance keys are checked per property, never
- *    per block, so Cash collection on a block-scoped Warden covers the whole property (the module
- *    description and the staff dialog say so). Nothing else in finance — invoice writes,
- *    refunds, fee plans, payment history / deposit ledger, payment edits, finance reports — is ever a
- *    Warden permission.
+ *  - Accountant = finance only. Warden = operations, plus an optional Finance section (owner request
+ *    2026-12-12, replacing the old two-key Cash collection toggle of 2026-12-09), every key off by
+ *    default: fee templates (`fee_plans_view/create/edit`), invoices (`invoices_view/create/edit`),
+ *    payments (`payments_view`, `payments_create` = record) and refund requests (`refunds`). A write
+ *    key requires its View key and `refunds` requires `payments_view` (`requires` below; the database
+ *    rejects a bag that breaks it with hint STAFF_PERMISSION_REQUIRES_KEY). Finance keys are checked per
+ *    property, never per block, so they cover the whole property for a block-scoped Warden (the module
+ *    descriptions and the staff dialog say so). Deletes and `payments_edit` joined the section on
+ *    2026-12-12 (owner request, same View-key dependency). Refund APPROVAL is never a Warden permission
+ *    (maker-checker: the person who raises a refund never approves it); the `refunds` toggle is
+ *    "Allowed" = raise a request.
  */
 
 export const STAFF_ROLES = ["WARDEN", "ACCOUNTANT"] as const;
@@ -272,24 +274,80 @@ export const STAFF_PERMISSION_CATALOG: Record<StaffRole, readonly StaffPermissio
       ],
     },
     {
-      id: "cash_collection",
-      label: "Cash collection",
+      id: "finance",
+      label: "Finance",
       modules: [
         {
-          id: "cash_collection",
-          label: "Cash collection",
+          id: "fee_plans",
+          label: "Fee templates",
           description:
-            "Off by default. Lets this Warden take cash, cheque, UPI or bank-transfer payments against a student's unpaid invoices; the receipt goes to the student and guardians automatically. It covers every student of the property, even for a Warden assigned to one block. Raising, editing or voiding invoices, refunds, payment history and finance reports stay with you and the Accountant.",
+            "Off by default. View opens the Fee templates page; Add / Edit / Delete change rent, mess and deposit templates.",
           permissions: [
-            perm("invoices_view", "view", "See dues & unpaid invoices", false, "View dues"),
+            perm("fee_plans_view", "view", "View fee templates", false),
+            perm(
+              "fee_plans_create",
+              "create",
+              "Add fee templates",
+              false,
+              undefined,
+              "fee_plans_view",
+            ),
+            perm(
+              "fee_plans_edit",
+              "edit",
+              "Edit fee templates",
+              false,
+              undefined,
+              "fee_plans_view",
+            ),
+            perm(
+              "fee_plans_delete",
+              "delete",
+              "Delete fee templates",
+              false,
+              undefined,
+              "fee_plans_view",
+            ),
+          ],
+        },
+        {
+          id: "invoices",
+          label: "Invoices",
+          description:
+            "Off by default. View shows dues and unpaid invoices for the whole property, even for a Warden assigned to one block; Raise / Edit create and change invoices; Delete also allows voiding one (it needs Edit in the app).",
+          permissions: [
+            perm("invoices_view", "view", "View dues & invoices", false),
+            perm("invoices_create", "create", "Raise invoices", false, "Raise", "invoices_view"),
+            perm("invoices_edit", "edit", "Edit invoices", false, undefined, "invoices_view"),
+            perm("invoices_delete", "delete", "Delete invoices", false, undefined, "invoices_view"),
+          ],
+        },
+        {
+          id: "payments",
+          label: "Payments",
+          description:
+            "Off by default. Record = take cash, cheque, UPI or bank-transfer payments against a student's unpaid invoices (needs View dues); the receipt goes to the student and guardians automatically. View opens payment history, the deposit ledger and Revenue & collections; Edit / Delete change or remove recorded payments (database permission; the app has no screen for it yet).",
+          permissions: [
+            perm("payments_view", "view", "View payments & collections", false),
             perm(
               "payments_create",
               "create",
-              "Collect cash, cheque & UPI payments",
+              "Record cash, cheque & UPI payments",
               false,
-              "Collect",
+              "Record",
               "invoices_view",
             ),
+            perm("payments_edit", "edit", "Edit payments", false, undefined, "payments_view"),
+            perm("payments_delete", "delete", "Delete payments", false, undefined, "payments_view"),
+          ],
+        },
+        {
+          id: "refunds",
+          label: "Refunds",
+          description:
+            "Off by default. Lets this Warden raise a refund request against a payment (needs View payments). Approval and payout stay with the Hostel Admin: the person who raises a refund never approves it.",
+          permissions: [
+            perm("refunds", "manage", "Raise refund requests", false, undefined, "payments_view"),
           ],
         },
       ],

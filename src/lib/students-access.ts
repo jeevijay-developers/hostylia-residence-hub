@@ -74,10 +74,9 @@ export const ADMIN_STUDENTS_PERMISSIONS: StudentsPermissions = {
  * warden-permissions.ts). Archive / permanent delete stay Hostel-Admin-only.
  *
  * Staff permission catalog (PRM1, src/schemas/staff-permissions.ts): a Warden holds operational
- * keys plus, optionally, Cash collection (owner decision 2026-12-09; both off by default): "View
- * dues" (invoices_view) drives the Dues column, and "Collect" (payments_create, which requires View
- * dues) adds Record payment. Every other finance key is refused by the database, so one-off charges
- * (invoices_create) and holding a bed on admit (fee_plans_view to pick the fee plan) stay off.
+ * keys plus, optionally, the Finance section (all off by default): "View dues" (invoices_view)
+ * drives the Dues column, "Record" (payments_create, which requires View dues) adds Record payment
+ * and "Raise" (invoices_create) adds one-off charges. Holding a bed on admit stays off.
  */
 export function wardenStudentsPermissions(can: (key: string) => boolean): StudentsPermissions {
   const canViewAllocationsPage = can("allocations_view");
@@ -93,7 +92,7 @@ export function wardenStudentsPermissions(can: (key: string) => boolean): Studen
     canMoveOut: can("allocations_edit"),
     // Cash collection: record_manual_payment re-checks can_create_payments on the property.
     canRecordPayment: can("payments_create") && can("invoices_view"),
-    canAddCharge: false,
+    canAddCharge: can("invoices_create"),
     canViewDues: can("invoices_view"),
     // Not a permission key: any Warden assigned to the property (warden_can_write_scope).
     canReviewKyc: true,

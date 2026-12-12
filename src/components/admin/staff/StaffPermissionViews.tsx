@@ -59,15 +59,15 @@ export function StaffRolePill({ role }: { role: string }) {
 
 /**
  * The Add / Edit staff permission editor, built only from the role's catalog section of
- * src/schemas/staff-permissions.ts (a Warden sees operations plus the optional Cash collection pair,
+ * src/schemas/staff-permissions.ts (a Warden sees operations plus the optional Finance section,
  * an Accountant sees finance): one row per module with only the actions that really exist as toggles,
  * a count of what is allowed among exactly those toggles, and one-click presets. Turning on Add / Edit / Delete also turns on View for that
  * module, and turning View off turns its other actions off — a grant without View is never usable, so
- * the editor never produces one. The same coupling covers a key's `requires` (Warden Cash collection:
- * turning "Collect" on also turns "View dues" on, turning "View dues" off turns "Collect" off), so the
+ * the editor never produces one. The same coupling covers a key's `requires` (Warden Finance:
+ * turning "Record" on also turns "View dues" on, turning "View dues" off turns "Record" off), so the
  * editor can never build a bag the database refuses (hint STAFF_PERMISSION_REQUIRES_KEY). The "View
- * only" preset skips a key another key requires (the Warden's "View dues"), so it never quietly opens
- * dues to a Warden; Full access / Allow all switch the whole pair on together, which is valid.
+ * only" preset skips a key another key requires (the Warden's finance View keys), so it never quietly
+ * opens finance data to a Warden; Full access / Allow all switch the keys on together, which is valid.
  */
 export function PermissionEditor({
   role,

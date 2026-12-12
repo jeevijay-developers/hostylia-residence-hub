@@ -1,11 +1,20 @@
-import { Navigate, createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { ShieldOff } from "lucide-react";
 
+import {
+  FinanceWorkspace,
+  FinanceWorkspaceHeader,
+} from "@/components/hostel/finance/FinanceWorkspace";
 import { IconTile, softCardClasses } from "@/components/student/ui";
 import { WardenDesktopStateCard } from "@/components/warden/finance/WardenDesktopStateCard";
+import { WardenFinanceFrame } from "@/components/warden/finance/WardenFinanceFrame";
+import { WardenFinanceSections } from "@/components/warden/finance/WardenFinanceSections";
 import { WardenScreen } from "@/components/warden/ui";
-import { Skeleton } from "@/components/ui/skeleton";
-import { wardenHasAnyFinance } from "@/lib/finance-access";
+import {
+  wardenFinancePermissions,
+  wardenFinanceSections,
+  wardenHasAnyFinance,
+} from "@/lib/finance-access";
 import { useWardenPermissions } from "@/lib/staff-scope";
 import { cn } from "@/lib/utils";
 
@@ -15,54 +24,62 @@ export const Route = createFileRoute("/_authenticated/warden/finance")({
 });
 
 /**
- * /warden/finance — kept so old links and bookmarks still land somewhere sensible. A Warden's only
- * finance access is the optional Cash collection toggle (PRM1 + owner decision 2026-12-09: "View
- * dues" invoices_view + "Collect" payments_create, both off by default), and its one page is
- * /warden/invoices ("Collect payments"), so a Warden with "View dues" is sent there. Without it the
- * Warden sees the no-access card. Fee plans, payment history, refunds and revenue / collection
- * reports are never Warden pages (their keys are not in the Warden catalog). No sidebar item points
- * here; the "Collect payments" item goes straight to /warden/invoices. UX only — RLS is the boundary.
+ * /warden/finance — the same Finance workspace as /admin/finance, for the Warden's assigned
+ * property. Every card, KPI, quick action and sub-page tile is filtered by the Warden's own
+ * permission keys (wardenFinancePermissions / wardenFinanceSections), so a Warden only sees what
+ * their role grants; with no finance key at all they get the no-access card. /warden/invoices,
+ * /warden/payments, /warden/fee-plans, /warden/refunds and /warden/revenue stay as the sub-pages
+ * and keep their own route guards. UX only — RLS and each server function re-check everything.
  */
 function WardenFinancePage() {
-  const { can, isLoading } = useWardenPermissions();
+  const { can, propertyId, isLoading } = useWardenPermissions();
 
-  if (isLoading) {
+  if (!isLoading && !wardenHasAnyFinance(can)) {
     return (
       <WardenScreen title="Finance" width="wide">
-        <div className="space-y-5" aria-busy="true" aria-label="Loading finance">
-          <Skeleton className="h-24 rounded-2xl" />
-          <Skeleton className="h-72 rounded-2xl" />
+        <div>
+          <div
+            className={cn(
+              softCardClasses,
+              "flex flex-col items-center gap-3 p-8 text-center lg:hidden",
+            )}
+            role="alert"
+          >
+            <IconTile icon={ShieldOff} tone="danger" shape="circle" />
+            <p className="max-w-md text-sm text-foreground">
+              You don&apos;t have access to Finance. Your Hostel Admin can turn on Finance for you
+              under Customize permissions.
+            </p>
+          </div>
+          <WardenDesktopStateCard
+            icon={ShieldOff}
+            tone="danger"
+            isAlert
+            title="No access to Finance"
+            description="You don't have access to Finance. Your Hostel Admin can turn on Finance for you under Customize permissions."
+          />
         </div>
       </WardenScreen>
     );
   }
 
-  if (wardenHasAnyFinance(can)) return <Navigate to="/warden/invoices" replace />;
-
   return (
-    <WardenScreen title="Finance" width="wide">
-      <div>
-        <div
-          className={cn(
-            softCardClasses,
-            "flex flex-col items-center gap-3 p-8 text-center lg:hidden",
-          )}
-          role="alert"
-        >
-          <IconTile icon={ShieldOff} tone="danger" shape="circle" />
-          <p className="max-w-md text-sm text-foreground">
-            You don&apos;t have access to Finance. Your Hostel Admin can turn on Cash collection for
-            you under Customize permissions.
-          </p>
-        </div>
-        <WardenDesktopStateCard
-          icon={ShieldOff}
-          tone="danger"
-          isAlert
-          title="No access to Finance"
-          description="You don't have access to Finance. Your Hostel Admin can turn on Cash collection for you under Customize permissions."
+    <WardenFinanceFrame title="Finance" isLoading={isLoading} propertyId={propertyId}>
+      {(id) => (
+        <FinanceWorkspace
+          // Remount per property so the trend range and open dialogs never leak across.
+          key={id}
+          propertyId={id}
+          area="warden"
+          permissions={wardenFinancePermissions(can)}
+          header={
+            <>
+              <FinanceWorkspaceHeader />
+              <WardenFinanceSections sections={wardenFinanceSections(can)} />
+            </>
+          }
         />
-      </div>
-    </WardenScreen>
+      )}
+    </WardenFinanceFrame>
   );
 }

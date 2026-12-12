@@ -6669,15 +6669,15 @@ ROLLBACK;
 -- students_view: false) keep working: absent keys are the Warden defaults, which those tests rely on.
 -- =============================================================================
 
--- 1) The catalog: 32 Warden keys, 14 Accountant keys, the documented defaults, no other roles.
+-- 1) The catalog: 43 Warden keys, 14 Accountant keys, the documented defaults, no other roles.
 BEGIN;
-SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'WARDEN'), 32, 'PRM1: Warden catalog has 32 keys');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'WARDEN'), 43, 'PRM1/WFP1: Warden catalog has 43 keys');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'ACCOUNTANT'), 14, 'PRM1: Accountant catalog has 14 keys');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role NOT IN ('WARDEN','ACCOUNTANT')), 0, 'PRM1: catalog holds staff roles only');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'WARDEN' AND c.default_allowed), 19, 'PRM1: 19 Warden defaults on (the 20261026100000 empty-bag list)');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'ACCOUNTANT' AND c.default_allowed), 9, 'PRM1: 9 Accountant defaults on');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'ACCOUNTANT' AND c.key LIKE 'students%'), 0, 'PRM1: no student keys for an Accountant');
-SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'WARDEN' AND (c.key LIKE 'invoices%' OR c.key LIKE 'payments%' OR c.key LIKE 'fee_plans%' OR c.key = 'refunds')), 2, 'PRM1: a Warden has exactly two finance keys');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'WARDEN' AND (c.key LIKE 'invoices%' OR c.key LIKE 'payments%' OR c.key LIKE 'fee_plans%' OR c.key = 'refunds')), 13, 'WFP1: a Warden has exactly thirteen finance keys (fee templates, invoices and payments view/add/edit/delete, refunds)');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'WARDEN' AND (c.key LIKE 'invoices%' OR c.key LIKE 'payments%' OR c.key LIKE 'fee_plans%' OR c.key = 'refunds')
     AND c.key IN ('invoices_view', 'payments_create')), 2, 'PRM1: ... the cash-collection pair invoices_view + payments_create');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() c WHERE c.role = 'WARDEN' AND (c.key LIKE 'invoices%' OR c.key LIKE 'payments%' OR c.key LIKE 'fee_plans%' OR c.key = 'refunds')
@@ -6842,8 +6842,8 @@ UPDATE public.role_assignments SET permissions = '{"notices": true}'::jsonb
  WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN';
 RESET ROLE;
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.role_assignments ra, jsonb_object_keys(ra.permissions) k
-  WHERE ra.tenant_id='11111111-1111-1111-1111-111111111111' AND ra.user_id='00000000-0000-0000-0000-000000000011' AND ra.role='WARDEN'), 32,
-  'PRM1: partial Warden bag stored with all 32 keys');
+  WHERE ra.tenant_id='11111111-1111-1111-1111-111111111111' AND ra.user_id='00000000-0000-0000-0000-000000000011' AND ra.role='WARDEN'), 43,
+  'PRM1: partial Warden bag stored with all 43 keys');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.role_assignments
   WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'
     AND permissions @> '{"invoices_view": false, "payments_create": false}'::jsonb), 1,
@@ -7045,9 +7045,9 @@ ROLLBACK;
 BEGIN;
 UPDATE public.allocations SET status='PENDING_PAYMENT' WHERE id='11111111-1111-1111-1111-1111111100a2';
 SELECT pg_temp.assert_hint(
-  $sql$UPDATE public.role_assignments SET permissions = '{"invoices_create": true, "invoices_view": true, "payments_create": true, "allocations_view": false}'::jsonb
+  $sql$UPDATE public.role_assignments SET permissions = '{"not_a_key": true, "invoices_view": true, "payments_create": true, "allocations_view": false}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011'$sql$,
-  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM1/4b: the old 4b bag is refused (invoices_create is not a Warden key)');
+  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM1/4b: a bag with an unknown key is refused');
 UPDATE public.role_assignments SET permissions = '{"invoices_view": true, "payments_create": true, "allocations_view": false}'::jsonb
  WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN';
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.role_assignments
@@ -7285,7 +7285,7 @@ SELECT pg_temp.assert_hint(
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
   'STAFF_PERMISSION_REQUIRES_KEY', 'PRM-CASH: Collect with View dues explicitly off is rejected');
 SELECT pg_temp.assert_hint(
-  $sql$UPDATE public.role_assignments SET permissions = '{"payments_create": true, "payments_view": true}'::jsonb
+  $sql$UPDATE public.role_assignments SET permissions = '{"payments_create": true, "not_a_key": true}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
   'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: a foreign key is reported before the dependency');
 RESET ROLE;
@@ -7308,8 +7308,8 @@ UPDATE public.role_assignments SET permissions = '{"invoices_view": true}'::json
  WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN';
 RESET ROLE;
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.role_assignments ra, jsonb_object_keys(ra.permissions) k
-  WHERE ra.tenant_id='11111111-1111-1111-1111-111111111111' AND ra.user_id='00000000-0000-0000-0000-000000000011' AND ra.role='WARDEN'), 32,
-  'PRM-CASH: View dues alone is stored complete (32 keys)');
+  WHERE ra.tenant_id='11111111-1111-1111-1111-111111111111' AND ra.user_id='00000000-0000-0000-0000-000000000011' AND ra.role='WARDEN'), 43,
+  'PRM-CASH: View dues alone is stored complete (43 keys)');
 SELECT pg_temp.assert_eq((SELECT CASE WHEN private.can_view_invoices('00000000-0000-0000-0000-000000000011','11111111-1111-1111-1111-111111111111','11111111-1111-1111-1111-11111111a001') THEN 1 ELSE 0 END), 1, 'PRM-CASH: View dues alone -> can view invoices');
 SELECT pg_temp.assert_eq((SELECT CASE WHEN private.can_create_payments('00000000-0000-0000-0000-000000000011','11111111-1111-1111-1111-111111111111','11111111-1111-1111-1111-11111111a001') THEN 1 ELSE 0 END), 0, 'PRM-CASH: ... but cannot collect');
 SELECT pg_temp.assume('00000000-0000-0000-0000-000000000011');
@@ -7351,8 +7351,8 @@ UPDATE public.role_assignments SET permissions = '{"invoices_view": true, "payme
  WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN';
 RESET ROLE;
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.role_assignments ra, jsonb_object_keys(ra.permissions) k
-  WHERE ra.tenant_id='11111111-1111-1111-1111-111111111111' AND ra.user_id='00000000-0000-0000-0000-000000000011' AND ra.role='WARDEN'), 32,
-  'PRM-CASH: the pair is stored complete (32 keys)');
+  WHERE ra.tenant_id='11111111-1111-1111-1111-111111111111' AND ra.user_id='00000000-0000-0000-0000-000000000011' AND ra.role='WARDEN'), 43,
+  'PRM-CASH: the pair is stored complete (43 keys)');
 SELECT pg_temp.assert_eq((SELECT CASE WHEN private.can_create_payments('00000000-0000-0000-0000-000000000011','11111111-1111-1111-1111-111111111111','11111111-1111-1111-1111-11111111a001') THEN 1 ELSE 0 END), 1, 'PRM-CASH: toggled Warden can collect at A1');
 SELECT pg_temp.assert_eq((SELECT CASE WHEN private.can_view_invoices('00000000-0000-0000-0000-000000000011','11111111-1111-1111-1111-111111111111','11111111-1111-1111-1111-11111111a001') THEN 1 ELSE 0 END), 1, 'PRM-CASH: toggled Warden can view dues at A1');
 SELECT pg_temp.assert_eq((SELECT CASE WHEN private.can_create_payments('00000000-0000-0000-0000-000000000011','11111111-1111-1111-1111-111111111111','11111111-1111-1111-1111-11111111a002') THEN 1 ELSE 0 END), 0, 'PRM-CASH: ... but not at A2 (wrong property)');
@@ -7393,45 +7393,60 @@ SELECT pg_temp.assert_eq(pg_temp.affected($sql$DELETE FROM public.payments
 RESET ROLE;
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.invoices WHERE notes = 'warden edit' OR invoice_number = 'INV-PRM-CASH-W'), 0, 'PRM-CASH: no invoice was written');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM public.payments WHERE id = '11111111-1111-1111-1111-11111111af02' AND offline_reference IS DISTINCT FROM 'warden edit'), 1, 'PRM-CASH: the payment is untouched');
--- Every other finance key is still refused for a Warden, toggle on or off.
+-- WFP1: all eleven new Warden Finance keys are in the catalog (default off) and each write key needs
+-- its View key; refund APPROVAL is not a key; an unknown key is still refused.
 SELECT pg_temp.assert_eq((
-  SELECT count(*) FROM unnest(ARRAY['invoices_create','invoices_edit','invoices_delete','payments_view','payments_edit',
-                                    'payments_delete','fee_plans_view','fee_plans_create','fee_plans_edit',
-                                    'fee_plans_delete','refunds']) AS k(key)
-   WHERE private.staff_permission_default('WARDEN', k.key) IS NULL), 11,
-  'PRM-CASH: the 11 other finance keys are outside the Warden catalog');
+  SELECT count(*) FROM unnest(ARRAY['fee_plans_view','fee_plans_create','fee_plans_edit','fee_plans_delete','invoices_create',
+                                    'invoices_edit','invoices_delete','payments_view','payments_edit','payments_delete','refunds']) AS k(key)
+   WHERE private.staff_permission_default('WARDEN', k.key) IS FALSE), 11,
+  'WFP1: the 11 new Warden finance keys are in the catalog and default off');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM private.staff_permission_catalog() WHERE role = 'WARDEN'), 43,
+  'WFP1: the Warden catalog has 43 keys');
 SELECT pg_temp.assert_hint(
-  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"invoices_create": true}'::jsonb
+  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"not_a_key": true}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
-  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: invoices_create refused on a toggled Warden');
+  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'WFP1: an unknown key is refused on a toggled Warden');
 SELECT pg_temp.assert_hint(
-  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"refunds": true}'::jsonb
+  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"not_a_key": false}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
-  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: refunds refused on a toggled Warden');
+  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: even an explicit false for an unknown key is refused');
+-- Dependencies: a write key without its View key is rejected (the toggled bag has payments_view /
+-- fee_plans_view off, and invoices_view is switched off here).
 SELECT pg_temp.assert_hint(
-  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"fee_plans_view": true}'::jsonb
+  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"invoices_view": false, "payments_create": false, "invoices_create": true}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
-  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: fee_plans_view refused on a toggled Warden');
+  'STAFF_PERMISSION_REQUIRES_KEY', 'WFP1: invoices_create without invoices_view is rejected');
 SELECT pg_temp.assert_hint(
-  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"fee_plans_create": true}'::jsonb
+  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"invoices_view": false, "payments_create": false, "invoices_delete": true}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
-  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: fee_plans_create refused on a toggled Warden');
+  'STAFF_PERMISSION_REQUIRES_KEY', 'WFP1: invoices_delete without invoices_view is rejected');
 SELECT pg_temp.assert_hint(
   $sql$UPDATE public.role_assignments SET permissions = permissions || '{"payments_edit": true}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
-  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: payments_edit refused on a toggled Warden');
+  'STAFF_PERMISSION_REQUIRES_KEY', 'WFP1: payments_edit without payments_view is rejected');
 SELECT pg_temp.assert_hint(
   $sql$UPDATE public.role_assignments SET permissions = permissions || '{"payments_delete": true}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
-  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: payments_delete refused on a toggled Warden');
+  'STAFF_PERMISSION_REQUIRES_KEY', 'WFP1: payments_delete without payments_view is rejected');
 SELECT pg_temp.assert_hint(
-  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"payments_view": true}'::jsonb
+  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"fee_plans_delete": true}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
-  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: payments_view refused on a toggled Warden');
+  'STAFF_PERMISSION_REQUIRES_KEY', 'WFP1: fee_plans_delete without fee_plans_view is rejected');
 SELECT pg_temp.assert_hint(
-  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"invoices_edit": false}'::jsonb
+  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"refunds": true}'::jsonb
         WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
-  'STAFF_PERMISSION_NOT_IN_ROLE_CATALOG', 'PRM-CASH: even an explicit false for a foreign finance key is refused');
+  'STAFF_PERMISSION_REQUIRES_KEY', 'WFP1: refunds (a refund request) without payments_view is rejected');
+SELECT pg_temp.assert_hint(
+  $sql$UPDATE public.role_assignments SET permissions = permissions || '{"fee_plans_edit": true}'::jsonb
+        WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'$sql$,
+  'STAFF_PERMISSION_REQUIRES_KEY', 'WFP1: fee_plans_edit without fee_plans_view is rejected');
+-- With its View keys on, the new write keys store.
+UPDATE public.role_assignments SET permissions = permissions || '{"payments_view": true, "refunds": true, "fee_plans_view": true, "fee_plans_edit": true, "fee_plans_delete": true, "invoices_create": true, "invoices_delete": true, "payments_edit": true, "payments_delete": true}'::jsonb
+ WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN';
+SELECT pg_temp.assert_eq((SELECT count(*) FROM public.role_assignments
+  WHERE tenant_id='11111111-1111-1111-1111-111111111111' AND user_id='00000000-0000-0000-0000-000000000011' AND role='WARDEN'
+    AND permissions @> '{"payments_view": true, "refunds": true, "fee_plans_view": true, "fee_plans_edit": true, "fee_plans_delete": true, "invoices_create": true, "invoices_delete": true, "payments_edit": true, "payments_delete": true}'::jsonb), 1,
+  'WFP1: the Warden Finance keys store once their View keys are on');
 ROLLBACK;
 
 -- 23) Scope is the property, not the block: a block-A Warden with Cash collection collects from a
