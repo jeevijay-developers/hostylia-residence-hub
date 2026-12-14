@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ChevronDown,
   ArrowLeft,
   ChevronRight,
   House,
@@ -621,28 +620,10 @@ export function Topbar({
             )}
             {isAdmin || isWarden || isStudent || isAccountant || isParent ? (
               <>
-                {/* Hostel Admin on desktop: the avatar goes straight to the profile page
-                (sign out lives there and in the menu below on smaller screens). */}
-                {isAdmin ? (
-                  <Link
-                    to="/admin/profile"
-                    aria-label="My profile"
-                    title="My profile"
-                    className="hidden shrink-0 rounded-full p-0.5 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring lg:flex"
-                  >
-                    <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary ring-1 ring-primary/25">
-                      {avatarUrl ? (
-                        <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
-                      ) : (
-                        avatarInitial
-                      )}
-                    </span>
-                  </Link>
-                ) : null}
-                {/* No hamburger for any of these roles: Warden's and Accountant's
-                secondary modules and Sign out live in the avatar menu below
-                (visible on mobile). The Hostel Admin keeps it below lg only. */}
-                <div className={isAdmin ? "contents lg:hidden" : "contents"}>
+                {/* Same account menu for every one of these roles, Hostel Admin included
+                (My profile, Sign out). Warden's and Accountant's secondary modules
+                also live in it below lg, where they have no sidebar. */}
+                <div className="contents">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <button
@@ -650,7 +631,7 @@ export function Topbar({
                         aria-label="Account menu"
                         className={cn(
                           isAdmin
-                            ? "flex shrink-0 items-center gap-1 rounded-full p-0.5 pr-1.5 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                            ? "flex shrink-0 items-center rounded-full p-0.5 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                             : "relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary shadow-tone-glow ring-2 ring-primary/40 outline-none transition hover:ring-primary/60",
                           // 40px tap target inside the mobile glass pill.
                           !isAdmin && "max-lg:h-10 max-lg:w-10",
@@ -660,23 +641,13 @@ export function Topbar({
                         )}
                       >
                         {isAdmin ? (
-                          <>
-                            <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary ring-1 ring-primary/25">
-                              {avatarUrl ? (
-                                <img
-                                  src={avatarUrl}
-                                  alt=""
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                avatarInitial
-                              )}
-                            </span>
-                            <ChevronDown
-                              className="h-4 w-4 text-muted-foreground"
-                              aria-hidden="true"
-                            />
-                          </>
+                          <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-primary/15 text-sm font-semibold text-primary ring-1 ring-primary/25">
+                            {avatarUrl ? (
+                              <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                              avatarInitial
+                            )}
+                          </span>
                         ) : avatarUrl ? (
                           <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
                         ) : (

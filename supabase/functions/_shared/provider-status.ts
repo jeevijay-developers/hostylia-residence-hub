@@ -10,7 +10,9 @@
  * Providers (existing integrations, nothing new):
  *   SMS       MSG91 Flow when MSG91_AUTH_KEY is set AND the template has a Flow id (see msg91.ts),
  *             else Twilio when TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + TWILIO_FROM_NUMBER are set
- *   WHATSAPP  Twilio: TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + TWILIO_WHATSAPP_FROM
+ *   WHATSAPP  Meta Cloud API when WHATSAPP_PHONE_NUMBER_ID + WHATSAPP_ACCESS_TOKEN are set
+ *             (optional WHATSAPP_NOTICE_TEMPLATE, default hello_world), else Twilio:
+ *             TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + TWILIO_WHATSAPP_FROM
  *   EMAIL     Resend: RESEND_API_KEY (RESEND_FROM is optional, defaults to noreply@hostylia.com)
  *   IN_APP    database only, always available
  */
@@ -20,7 +22,7 @@ export type Channel = "IN_APP" | "SMS" | "WHATSAPP" | "EMAIL";
 export type ProviderState = "CONFIGURED" | "PARTIAL" | "NOT_CONFIGURED";
 
 export interface ChannelProvider {
-  provider: "msg91" | "twilio" | "resend" | "none";
+  provider: "msg91" | "twilio" | "meta" | "resend" | "none";
   configured: boolean;
   state: ProviderState;
   /** Env var names still needed. Server-side use only. */
@@ -59,6 +61,16 @@ export function resolveChannelProvider(channel: Channel, templateKey: string): C
   const tok = env("TWILIO_AUTH_TOKEN");
 
   if (channel === "WHATSAPP") {
+    // Meta WhatsApp Cloud API first; Twilio stays as the fallback when Meta is not set up.
+    if (env("WHATSAPP_PHONE_NUMBER_ID") && env("WHATSAPP_ACCESS_TOKEN")) {
+      return {
+        provider: "meta",
+        configured: true,
+        state: "CONFIGURED",
+        missing: [],
+        templateMissing: false,
+      };
+    }
     const from = env("TWILIO_WHATSAPP_FROM");
     const missing = [
       ["TWILIO_ACCOUNT_SID", sid],

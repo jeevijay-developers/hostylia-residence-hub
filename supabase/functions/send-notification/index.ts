@@ -421,6 +421,83 @@ async function postTwilio(to: string, from: string, body: string): Promise<strin
   return typeof j.sid === "string" ? j.sid : null;
 }
 
+/** Digits only with country code; a bare 10-digit Indian mobile gets 91 prefixed. */
+function toMetaPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  return digits.length === 10 ? `91${digits}` : digits;
+}
+
+/**
+ * WHATSAPP_NOTICE_TEMPLATE = "<name>" or "<name>:<language>" (default hello_world / en_US).
+ * hello_world has no body parameters, so `components` is omitted for it; any other template gets
+ * {{1}} = title and {{2}} = message body.
+ */
+async function postMetaWhatsapp(
+  phone: string,
+  templateKey: string,
+  variables: Record<string, unknown>,
+): Promise<string | null> {
+  const phoneNumberId = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID")?.trim() ?? "";
+  const token = Deno.env.get("WHATSAPP_ACCESS_TOKEN")?.trim() ?? "";
+  const [rawName, rawLang] = (
+    Deno.env.get("WHATSAPP_NOTICE_TEMPLATE")?.trim() || "hello_world"
+  ).split(":");
+  const name = rawName.trim() || "hello_world";
+  const language = rawLang?.trim() || "en_US";
+
+  const template: Record<string, unknown> = { name, language: { code: language } };
+  if (name !== "hello_world") {
+    const title =
+      typeof variables.title === "string" && variables.title
+        ? variables.title
+        : renderTemplate(templateKey + "_subject", variables);
+    // Meta rejects newlines / tabs / 4+ spaces inside a template parameter.
+    const clean = (s: string) =>
+      s
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/ {4,}/g, "   ")
+        .trim();
+    template.components = [
+      {
+        type: "body",
+        parameters: [
+          { type: "text", text: clean(title) || "-" },
+          { type: "text", text: clean(renderTemplate(templateKey, variables)) || "-" },
+        ],
+      },
+    ];
+  }
+
+  const res = await fetchWithTimeout(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to: toMetaPhone(phone),
+      type: "template",
+      template,
+    }),
+  });
+  if (res.status === 429) {
+    await res.body?.cancel();
+    throw new RateLimitedError(retryAfterSeconds(res.headers.get("retry-after")));
+  }
+  const j = await readJsonSafe(res);
+  if (!res.ok) {
+    const err = j.error;
+    const msg =
+      typeof err === "object" &&
+      err !== null &&
+      typeof (err as { message?: unknown }).message === "string"
+        ? (err as { message: string }).message
+        : "whatsapp_meta_error";
+    throw new Error(msg);
+  }
+  const messages = j.messages;
+  const first = Array.isArray(messages) ? (messages[0] as { id?: unknown } | undefined) : undefined;
+  return typeof first?.id === "string" ? first.id : null;
+}
+
 /** One provider call. Returns the provider reference; throws RateLimitedError / ProviderTimeoutError / Error. */
 async function callProvider(
   channel: Channel,
@@ -449,6 +526,8 @@ async function callProvider(
     }
     if (channel === "WHATSAPP") {
       if (!recipient.phone) throw new Error("missing_phone");
+      if (provider === "meta")
+        return await postMetaWhatsapp(recipient.phone, templateKey, variables);
       return await postTwilio(
         `whatsapp:${recipient.phone}`,
         `whatsapp:${Deno.env.get("TWILIO_WHATSAPP_FROM") ?? ""}`,
