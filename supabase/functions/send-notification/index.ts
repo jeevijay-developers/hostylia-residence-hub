@@ -464,6 +464,144 @@ function whatsappTemplate(
   };
 }
 
+type Msg91TextComponent = { type: "text"; value: string; parameter_name: string };
+
+/** First variable among `keys` that is a non-empty string or finite number, as a string. */
+function firstVar(v: Record<string, unknown>, keys: string[]): string | null {
+  for (const k of keys) {
+    const x = v[k];
+    if (typeof x === "string" && x.trim()) return x;
+    if (typeof x === "number" && Number.isFinite(x)) return String(x);
+  }
+  return null;
+}
+
+/** Rupees with 2 decimals and Indian grouping, from a rupee value or a paise value. */
+function formatRupees(raw: string | null, isPaise: boolean): string | null {
+  if (raw === null) return null;
+  const n = Number(raw.replace(/,/g, ""));
+  if (!Number.isFinite(n)) return raw;
+  return (isPaise ? n / 100 : n).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+/** Rupee amount: an already-rupee variable wins, else paise / 100. */
+const rupees = (rupeeKeys: string[], paiseKeys: string[]) => (v: Record<string, unknown>) =>
+  formatRupees(firstVar(v, rupeeKeys), false) ?? formatRupees(firstVar(v, paiseKeys), true);
+const text =
+  (...keys: string[]) =>
+  (v: Record<string, unknown>) =>
+    firstVar(v, keys);
+
+/** "2026-12-20" / an ISO timestamp -> "20 Dec 2026". Unparseable input is returned unchanged. */
+const MONTHS_EN = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+function formatReadableDate(raw: string | null): string | null {
+  if (raw === null) return null;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  // UTC calendar fields: a date-only input ("2026-12-04") must not shift a day depending on the
+  // server's local timezone.
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${day} ${MONTHS_EN[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/** Date-valued variable, formatted "DD Mon YYYY"; falls back to the raw string if unparseable. */
+const date =
+  (...keys: string[]) =>
+  (v: Record<string, unknown>) =>
+    formatReadableDate(firstVar(v, keys));
+
+/**
+ * MSG91 WhatsApp named-variable templates (language en). The template name equals the templateKey.
+ * Each param becomes component `body_<param>` with `parameter_name: <param>`.
+ * notice_broadcast is handled separately (title / body).
+ */
+const MSG91_WHATSAPP_PARAMS: Record<
+  string,
+  { param: string; get: (v: Record<string, unknown>) => string | null }[]
+> = {
+  payment_receipt: [
+    { param: "payment_number", get: text("payment_number") },
+    { param: "amount_rupees", get: rupees(["amount_rupees"], ["amount_paise"]) },
+  ],
+  late_entry: [
+    { param: "name", get: text("name") },
+    { param: "property", get: text("property") },
+    { param: "time", get: text("time") },
+  ],
+  pay_overdue: [
+    { param: "name", get: text("name") },
+    { param: "invoice", get: text("invoice", "invoice_number") },
+    { param: "amount", get: rupees(["amount"], ["balance_paise", "amount_paise"]) },
+    { param: "due_date", get: date("due_date") },
+  ],
+  staff_access_revoked: [
+    { param: "name", get: text("name") },
+    { param: "property", get: text("property") },
+  ],
+  sub_expiry: [
+    { param: "name", get: text("name") },
+    { param: "plan", get: text("plan", "plan_name") },
+    { param: "expiry_date", get: date("expiry_date", "ends_at") },
+  ],
+  fee_reminder_student: [
+    { param: "invoice_number", get: text("invoice_number", "invoice") },
+    { param: "due_date", get: date("due_date") },
+    { param: "balance_rupees", get: rupees(["balance_rupees"], ["balance_paise"]) },
+  ],
+  fee_reminder_parent: [
+    { param: "invoice_number", get: text("invoice_number", "invoice") },
+    { param: "due_date", get: date("due_date") },
+  ],
+};
+// Alias used by the subscription scan code paths.
+MSG91_WHATSAPP_PARAMS.subscription_expiry = MSG91_WHATSAPP_PARAMS.sub_expiry;
+
+/**
+ * Template parameter text: unwraps `<...>` and `{{...}}`, drops newlines / tabs / 4+ spaces (WhatsApp
+ * rejects them) and never returns an empty string (WhatsApp rejects empty parameters).
+ */
+function cleanWhatsappParam(raw: string | null): string {
+  return (
+    (raw ?? "")
+      .replace(/\{\{\s*([^{}]*?)\s*\}\}/g, "$1")
+      .replace(/<([^<>]*)>/g, "$1")
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/ {4,}/g, "   ")
+      .trim() || "-"
+  );
+}
+
+function msg91NamedComponents(
+  params: { param: string; get: (v: Record<string, unknown>) => string | null }[],
+  variables: Record<string, unknown>,
+): Record<string, Msg91TextComponent> {
+  const out: Record<string, Msg91TextComponent> = {};
+  for (const { param, get } of params) {
+    out[`body_${param}`] = {
+      type: "text",
+      value: cleanWhatsappParam(get(variables)),
+      parameter_name: param,
+    };
+  }
+  return out;
+}
+
 /** MSG91 WhatsApp (bulk outbound endpoint): one template message to one recipient. */
 async function postMsg91Whatsapp(
   phone: string,
@@ -474,12 +612,33 @@ async function postMsg91Whatsapp(
   const integratedNumber = (Deno.env.get("MSG91_INTEGRATED_NUMBER") ?? "").replace(/\D/g, "");
   // MSG91 has its own approved template: MSG91_WHATSAPP_TEMPLATE = "<name>" or "<name>:<language>"
   // (default notice_broadcast:en). Independent of WHATSAPP_NOTICE_TEMPLATE, which only the Meta path uses.
-  const { name, language, params } = whatsappTemplate(
-    templateKey,
-    variables,
-    "en",
-    Deno.env.get("MSG91_WHATSAPP_TEMPLATE")?.trim() || "notice_broadcast:en",
-  );
+  let name: string;
+  let language: string;
+  let components: Record<string, Msg91TextComponent>;
+  if (templateKey === "notice_broadcast") {
+    const t = whatsappTemplate(
+      templateKey,
+      variables,
+      "en",
+      Deno.env.get("MSG91_WHATSAPP_TEMPLATE")?.trim() || "notice_broadcast:en",
+    );
+    name = t.name;
+    language = t.language;
+    // notice_broadcast uses named variables: {{title}} and {{body}}.
+    components = t.params
+      ? {
+          body_title: { type: "text", value: t.params[0], parameter_name: "title" },
+          body_body: { type: "text", value: t.params[1], parameter_name: "body" },
+        }
+      : {};
+  } else {
+    const params = MSG91_WHATSAPP_PARAMS[templateKey];
+    // Never send an unmapped key under another template's name; the caller falls back / retries.
+    if (!params) throw new Error(`MSG91 WhatsApp: no template mapping for ${templateKey}`);
+    name = templateKey;
+    language = "en";
+    components = msg91NamedComponents(params, variables);
+  }
   // WhatsApp template namespace of the MSG91 integrated number (an identifier, not a secret).
   const namespace =
     Deno.env.get("MSG91_WHATSAPP_NAMESPACE")?.trim() || "b2a58bcd_c787_4308_b346_d87bcfefc14a";
@@ -502,13 +661,7 @@ async function postMsg91Whatsapp(
             to_and_components: [
               {
                 to: [toWhatsappPhone(phone)],
-                components: params
-                  ? {
-                      // notice_broadcast uses named variables: {{title}} and {{body}}.
-                      body_title: { type: "text", value: params[0], parameter_name: "title" },
-                      body_body: { type: "text", value: params[1], parameter_name: "body" },
-                    }
-                  : {},
+                components,
               },
             ],
           },

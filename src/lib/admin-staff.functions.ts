@@ -654,18 +654,29 @@ export const revokeStaff = createServerFn({ method: "POST" })
         if (prop?.name) propertyName = prop.name;
       }
       if (phone) {
+        const variables = {
+          name: profile?.full_name ?? "Staff",
+          property: propertyName,
+        };
         await dispatchNotification(supabase, {
           channel: "SMS",
           templateKey: "staff_access_revoked",
           recipient: { phone },
-          variables: {
-            name: profile?.full_name ?? "Staff",
-            property: propertyName,
-          },
+          variables,
           eventType: "STAFF_ACCESS_REVOKED",
           tenantId: data.tenant_id,
           propertyId: ra.property_id,
           referenceId: ra.id,
+        });
+        await dispatchNotification(supabase, {
+          channel: "WHATSAPP",
+          templateKey: "staff_access_revoked",
+          recipient: { phone },
+          variables,
+          eventType: "STAFF_ACCESS_REVOKED",
+          tenantId: data.tenant_id,
+          propertyId: ra.property_id,
+          referenceId: `${ra.id}-whatsapp`,
         });
       }
     } catch (e) {
