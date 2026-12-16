@@ -33,7 +33,11 @@ import {
   retryAfterSeconds,
 } from "../_shared/http.ts";
 import { sendMsg91TemplateSms } from "../_shared/msg91.ts";
-import { channelAvailability, resolveChannelProvider } from "../_shared/provider-status.ts";
+import {
+  channelAvailability,
+  resolveChannelProvider,
+  whatsappFallbackProvider,
+} from "../_shared/provider-status.ts";
 
 type Channel = "IN_APP" | "SMS" | "WHATSAPP" | "EMAIL";
 
@@ -422,16 +426,118 @@ async function postTwilio(to: string, from: string, body: string): Promise<strin
 }
 
 /** Digits only with country code; a bare 10-digit Indian mobile gets 91 prefixed. */
-function toMetaPhone(raw: string): string {
+function toWhatsappPhone(raw: string): string {
   const digits = raw.replace(/\D/g, "");
   return digits.length === 10 ? `91${digits}` : digits;
 }
 
 /**
- * WHATSAPP_NOTICE_TEMPLATE = "<name>" or "<name>:<language>" (default hello_world / en_US).
- * hello_world has no body parameters, so `components` is omitted for it; any other template gets
- * {{1}} = title and {{2}} = message body.
+ * Template for the WhatsApp providers that send approved templates (MSG91, Meta).
+ * WHATSAPP_NOTICE_TEMPLATE = "<name>" or "<name>:<language>" (default hello_world). hello_world has
+ * no body parameters (`params` null); any other template gets {{1}} = title and {{2}} = message body.
  */
+function whatsappTemplate(
+  templateKey: string,
+  variables: Record<string, unknown>,
+  defaultLanguage: string,
+  spec: string = Deno.env.get("WHATSAPP_NOTICE_TEMPLATE")?.trim() || "hello_world",
+): { name: string; language: string; params: [string, string] | null } {
+  const [rawName, rawLang] = spec.split(":");
+  const name = rawName.trim() || "hello_world";
+  const language = rawLang?.trim() || defaultLanguage;
+  if (name === "hello_world") return { name, language, params: null };
+
+  const title =
+    typeof variables.title === "string" && variables.title
+      ? variables.title
+      : renderTemplate(templateKey + "_subject", variables);
+  // WhatsApp rejects newlines / tabs / 4+ spaces inside a template parameter.
+  const clean = (s: string) =>
+    s
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/ {4,}/g, "   ")
+      .trim();
+  return {
+    name,
+    language,
+    params: [clean(title) || "-", clean(renderTemplate(templateKey, variables)) || "-"],
+  };
+}
+
+/** MSG91 WhatsApp (bulk outbound endpoint): one template message to one recipient. */
+async function postMsg91Whatsapp(
+  phone: string,
+  templateKey: string,
+  variables: Record<string, unknown>,
+): Promise<string | null> {
+  const authKey = Deno.env.get("MSG91_AUTH_KEY")?.trim() ?? "";
+  const integratedNumber = (Deno.env.get("MSG91_INTEGRATED_NUMBER") ?? "").replace(/\D/g, "");
+  // MSG91 has its own approved template: MSG91_WHATSAPP_TEMPLATE = "<name>" or "<name>:<language>"
+  // (default notice_broadcast:en). Independent of WHATSAPP_NOTICE_TEMPLATE, which only the Meta path uses.
+  const { name, language, params } = whatsappTemplate(
+    templateKey,
+    variables,
+    "en",
+    Deno.env.get("MSG91_WHATSAPP_TEMPLATE")?.trim() || "notice_broadcast:en",
+  );
+  // WhatsApp template namespace of the MSG91 integrated number (an identifier, not a secret).
+  const namespace =
+    Deno.env.get("MSG91_WHATSAPP_NAMESPACE")?.trim() || "b2a58bcd_c787_4308_b346_d87bcfefc14a";
+
+  const res = await fetchWithTimeout(
+    "https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/",
+    {
+      method: "POST",
+      headers: { authkey: authKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        integrated_number: integratedNumber,
+        content_type: "template",
+        payload: {
+          messaging_product: "whatsapp",
+          type: "template",
+          template: {
+            name,
+            language: { code: language, policy: "deterministic" },
+            namespace,
+            to_and_components: [
+              {
+                to: [toWhatsappPhone(phone)],
+                components: params
+                  ? {
+                      // notice_broadcast uses named variables: {{title}} and {{body}}.
+                      body_title: { type: "text", value: params[0], parameter_name: "title" },
+                      body_body: { type: "text", value: params[1], parameter_name: "body" },
+                    }
+                  : {},
+              },
+            ],
+          },
+        },
+      }),
+    },
+  );
+  if (res.status === 429) {
+    await res.body?.cancel();
+    throw new RateLimitedError(retryAfterSeconds(res.headers.get("retry-after")));
+  }
+  const j = await readJsonSafe(res);
+  if (!res.ok || j.status === "fail" || j.hasError === true || j.type === "error") {
+    const detail = j.errors ?? j.message;
+    throw new Error(
+      typeof detail === "string" && detail
+        ? `MSG91 WhatsApp: ${detail}`
+        : `MSG91 WhatsApp ${res.status}: ${JSON.stringify(j).slice(0, 300)}`,
+    );
+  }
+  const data =
+    typeof j.data === "object" && j.data !== null ? (j.data as Record<string, unknown>) : {};
+  for (const v of [data.message_uuid, data.request_id, data.id, j.request_id, j.message_uuid]) {
+    if (typeof v === "string" && v) return v;
+  }
+  return null;
+}
+
+/** Meta WhatsApp Cloud API: one template message (template config: see whatsappTemplate). */
 async function postMetaWhatsapp(
   phone: string,
   templateKey: string,
@@ -439,30 +545,16 @@ async function postMetaWhatsapp(
 ): Promise<string | null> {
   const phoneNumberId = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID")?.trim() ?? "";
   const token = Deno.env.get("WHATSAPP_ACCESS_TOKEN")?.trim() ?? "";
-  const [rawName, rawLang] = (
-    Deno.env.get("WHATSAPP_NOTICE_TEMPLATE")?.trim() || "hello_world"
-  ).split(":");
-  const name = rawName.trim() || "hello_world";
-  const language = rawLang?.trim() || "en_US";
+  const { name, language, params } = whatsappTemplate(templateKey, variables, "en_US");
 
   const template: Record<string, unknown> = { name, language: { code: language } };
-  if (name !== "hello_world") {
-    const title =
-      typeof variables.title === "string" && variables.title
-        ? variables.title
-        : renderTemplate(templateKey + "_subject", variables);
-    // Meta rejects newlines / tabs / 4+ spaces inside a template parameter.
-    const clean = (s: string) =>
-      s
-        .replace(/[\r\n\t]+/g, " ")
-        .replace(/ {4,}/g, "   ")
-        .trim();
+  if (params) {
     template.components = [
       {
         type: "body",
         parameters: [
-          { type: "text", text: clean(title) || "-" },
-          { type: "text", text: clean(renderTemplate(templateKey, variables)) || "-" },
+          { type: "text", text: params[0] },
+          { type: "text", text: params[1] },
         ],
       },
     ];
@@ -473,7 +565,7 @@ async function postMetaWhatsapp(
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       messaging_product: "whatsapp",
-      to: toMetaPhone(phone),
+      to: toWhatsappPhone(phone),
       type: "template",
       template,
     }),
@@ -526,6 +618,26 @@ async function callProvider(
     }
     if (channel === "WHATSAPP") {
       if (!recipient.phone) throw new Error("missing_phone");
+      const sendTwilio = () =>
+        postTwilio(
+          `whatsapp:${recipient.phone}`,
+          `whatsapp:${Deno.env.get("TWILIO_WHATSAPP_FROM") ?? ""}`,
+          renderTemplate(templateKey, variables),
+        );
+      if (provider === "msg91") {
+        try {
+          return await postMsg91Whatsapp(recipient.phone, templateKey, variables);
+        } catch (e) {
+          // Only a definite rejection falls back. A timeout or 429 keeps its retry path, so a
+          // message MSG91 may already have accepted is never sent twice.
+          const fallback = whatsappFallbackProvider();
+          if (!fallback || e instanceof RateLimitedError || isTimeoutError(e)) throw e;
+          console.error("[send-notification] MSG91 WhatsApp rejected, falling back to", fallback);
+          return fallback === "meta"
+            ? await postMetaWhatsapp(recipient.phone, templateKey, variables)
+            : await sendTwilio();
+        }
+      }
       if (provider === "meta")
         return await postMetaWhatsapp(recipient.phone, templateKey, variables);
       return await postTwilio(
