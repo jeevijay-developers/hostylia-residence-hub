@@ -55,7 +55,7 @@ function RefundPolicyPage() {
               <strong className="text-foreground">Jeevijay Technologies Private Limited</strong>{" "}
               ("Hostylia", "we", "us"). It is not legal advice — please consult counsel for your
               specific situation. Payment processing is provided by authorised gateways such as
-              Razorpay.
+              Easebuzz.
             </div>
 
             <div className="mt-8">
@@ -180,7 +180,7 @@ function RefundPolicyPage() {
                   <a href={PUBLIC_EMAIL_MAILTO} className="text-soft-teal hover:underline">
                     {PUBLIC_EMAIL}
                   </a>{" "}
-                  with your organisation name, billing email, and Razorpay / invoice reference, or
+                  with your organisation name, billing email, and payment / invoice reference, or
                   use in-app subscription controls where available.
                 </p>
                 <p>

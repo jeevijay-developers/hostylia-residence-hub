@@ -106,6 +106,8 @@ import { Route as AuthenticatedWardenReportsRouteImport } from './routes/_authen
 import { Route as AuthenticatedWardenRevenueRouteImport } from './routes/_authenticated/warden.revenue'
 import { Route as AuthenticatedWardenRoomsBedsRouteImport } from './routes/_authenticated/warden.rooms-beds'
 import { Route as AuthenticatedWardenStudentsRouteImport } from './routes/_authenticated/warden.students'
+import { Route as ApiEasebuzzReturnRouteImport } from './routes/api/easebuzz/return'
+import { Route as ApiEasebuzzWebhookRouteImport } from './routes/api/easebuzz/webhook'
 import { Route as AuthenticatedAccountantProfileIndexRouteImport } from './routes/_authenticated/accountant.profile.index'
 import { Route as AuthenticatedAccountantProfileChangePasswordRouteImport } from './routes/_authenticated/accountant.profile.change-password'
 import { Route as AuthenticatedAccountantProfileEditRouteImport } from './routes/_authenticated/accountant.profile.edit'
@@ -703,6 +705,16 @@ const AuthenticatedWardenStudentsRoute =
     path: '/students',
     getParentRoute: () => AuthenticatedWardenRoute,
   } as any)
+const ApiEasebuzzReturnRoute = ApiEasebuzzReturnRouteImport.update({
+  id: '/api/easebuzz/return',
+  path: '/api/easebuzz/return',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiEasebuzzWebhookRoute = ApiEasebuzzWebhookRouteImport.update({
+  id: '/api/easebuzz/webhook',
+  path: '/api/easebuzz/webhook',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedAccountantProfileIndexRoute =
   AuthenticatedAccountantProfileIndexRouteImport.update({
     id: '/profile/',
@@ -1107,6 +1119,8 @@ export interface FileRoutesByFullPath {
   '/warden/revenue': typeof AuthenticatedWardenRevenueRoute
   '/warden/rooms-beds': typeof AuthenticatedWardenRoomsBedsRoute
   '/warden/students': typeof AuthenticatedWardenStudentsRouteWithChildren
+  '/api/easebuzz/return': typeof ApiEasebuzzReturnRoute
+  '/api/easebuzz/webhook': typeof ApiEasebuzzWebhookRoute
   '/accountant/profile/change-password': typeof AuthenticatedAccountantProfileChangePasswordRoute
   '/accountant/profile/edit': typeof AuthenticatedAccountantProfileEditRoute
   '/accountant/students/$id': typeof AuthenticatedAccountantStudentsIdRoute
@@ -1247,6 +1261,8 @@ export interface FileRoutesByTo {
   '/warden/reports': typeof AuthenticatedWardenReportsRoute
   '/warden/revenue': typeof AuthenticatedWardenRevenueRoute
   '/warden/rooms-beds': typeof AuthenticatedWardenRoomsBedsRoute
+  '/api/easebuzz/return': typeof ApiEasebuzzReturnRoute
+  '/api/easebuzz/webhook': typeof ApiEasebuzzWebhookRoute
   '/accountant/profile/change-password': typeof AuthenticatedAccountantProfileChangePasswordRoute
   '/accountant/profile/edit': typeof AuthenticatedAccountantProfileEditRoute
   '/accountant/students/$id': typeof AuthenticatedAccountantStudentsIdRoute
@@ -1397,6 +1413,8 @@ export interface FileRoutesById {
   '/_authenticated/warden/revenue': typeof AuthenticatedWardenRevenueRoute
   '/_authenticated/warden/rooms-beds': typeof AuthenticatedWardenRoomsBedsRoute
   '/_authenticated/warden/students': typeof AuthenticatedWardenStudentsRouteWithChildren
+  '/api/easebuzz/return': typeof ApiEasebuzzReturnRoute
+  '/api/easebuzz/webhook': typeof ApiEasebuzzWebhookRoute
   '/_authenticated/accountant/profile/change-password': typeof AuthenticatedAccountantProfileChangePasswordRoute
   '/_authenticated/accountant/profile/edit': typeof AuthenticatedAccountantProfileEditRoute
   '/_authenticated/accountant/students/$id': typeof AuthenticatedAccountantStudentsIdRoute
@@ -1548,6 +1566,8 @@ export interface FileRouteTypes {
     | '/warden/revenue'
     | '/warden/rooms-beds'
     | '/warden/students'
+    | '/api/easebuzz/return'
+    | '/api/easebuzz/webhook'
     | '/accountant/profile/change-password'
     | '/accountant/profile/edit'
     | '/accountant/students/$id'
@@ -1688,6 +1708,8 @@ export interface FileRouteTypes {
     | '/warden/reports'
     | '/warden/revenue'
     | '/warden/rooms-beds'
+    | '/api/easebuzz/return'
+    | '/api/easebuzz/webhook'
     | '/accountant/profile/change-password'
     | '/accountant/profile/edit'
     | '/accountant/students/$id'
@@ -1837,6 +1859,8 @@ export interface FileRouteTypes {
     | '/_authenticated/warden/revenue'
     | '/_authenticated/warden/rooms-beds'
     | '/_authenticated/warden/students'
+    | '/api/easebuzz/return'
+    | '/api/easebuzz/webhook'
     | '/_authenticated/accountant/profile/change-password'
     | '/_authenticated/accountant/profile/edit'
     | '/_authenticated/accountant/students/$id'
@@ -1917,6 +1941,8 @@ export interface RootRouteChildren {
   VerifyEmailRoute: typeof VerifyEmailRoute
   VerifyOtpRoute: typeof VerifyOtpRoute
   ApplyPropertySlugRoute: typeof ApplyPropertySlugRoute
+  ApiEasebuzzReturnRoute: typeof ApiEasebuzzReturnRoute
+  ApiEasebuzzWebhookRoute: typeof ApiEasebuzzWebhookRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -2599,6 +2625,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/warden/students'
       preLoaderRoute: typeof AuthenticatedWardenStudentsRouteImport
       parentRoute: typeof AuthenticatedWardenRoute
+    }
+    '/api/easebuzz/return': {
+      id: '/api/easebuzz/return'
+      path: '/api/easebuzz/return'
+      fullPath: '/api/easebuzz/return'
+      preLoaderRoute: typeof ApiEasebuzzReturnRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/easebuzz/webhook': {
+      id: '/api/easebuzz/webhook'
+      path: '/api/easebuzz/webhook'
+      fullPath: '/api/easebuzz/webhook'
+      preLoaderRoute: typeof ApiEasebuzzWebhookRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_authenticated/accountant/profile/': {
       id: '/_authenticated/accountant/profile/'
@@ -3470,6 +3510,8 @@ const rootRouteChildren: RootRouteChildren = {
   VerifyEmailRoute: VerifyEmailRoute,
   VerifyOtpRoute: VerifyOtpRoute,
   ApplyPropertySlugRoute: ApplyPropertySlugRoute,
+  ApiEasebuzzReturnRoute: ApiEasebuzzReturnRoute,
+  ApiEasebuzzWebhookRoute: ApiEasebuzzWebhookRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

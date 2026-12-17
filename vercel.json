@@ -25,7 +25,7 @@
         },
         {
           "key": "Content-Security-Policy-Report-Only",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob: https://umznrrdqduynifpatslb.supabase.co; connect-src 'self' https://umznrrdqduynifpatslb.supabase.co wss://umznrrdqduynifpatslb.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+          "value": "default-src 'self'; script-src 'self' https://ebz-static.s3.ap-south-1.amazonaws.com; frame-src https://pay.easebuzz.in https://testpay.easebuzz.in; style-src 'self'; font-src 'self'; img-src 'self' data: blob: https://umznrrdqduynifpatslb.supabase.co; connect-src 'self' https://umznrrdqduynifpatslb.supabase.co wss://umznrrdqduynifpatslb.supabase.co https://pay.easebuzz.in https://testpay.easebuzz.in; object-src 'none'; base-uri 'self'; form-action 'self' https://pay.easebuzz.in https://testpay.easebuzz.in; frame-ancestors 'self'"
         }
       ]
     },

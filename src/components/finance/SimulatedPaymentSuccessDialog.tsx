@@ -12,8 +12,8 @@ import { Button } from "@/components/ui/button";
 import { formatInr } from "@/lib/finance";
 
 /**
- * Shown instead of the Razorpay Checkout modal when payment_simulation_mode
- * is enabled for the tenant (see supabase/functions/razorpay-create-order).
+ * Shown instead of the Easebuzz checkout when payment_simulation_mode
+ * is enabled for the tenant (see supabase/functions/easebuzz-create-order).
  * No real money moved — this is the one surface every student/parent sees
  * that unambiguously says so.
  */

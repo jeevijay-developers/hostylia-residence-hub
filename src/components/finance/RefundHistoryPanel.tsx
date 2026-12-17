@@ -336,7 +336,7 @@ interface RefundRowProps {
 
 /** Gateway progress / error lines shown under a refund's status. */
 function refundNotes(r: RefundRow) {
-  const viaGateway = r.payments?.provider === "razorpay";
+  const viaGateway = r.payments?.provider === "easebuzz";
   const gatewayNote =
     r.status === "PROCESSING" && viaGateway
       ? r.provider_refund_ref
@@ -354,7 +354,7 @@ function refundNotes(r: RefundRow) {
 function RefundCard(props: RefundRowProps) {
   const { r, canProcess } = props;
   const { gatewayNote, errorNote } = refundNotes(r);
-  const showActions = canProcess && r.payments?.provider === "razorpay";
+  const showActions = canProcess && r.payments?.provider === "easebuzz";
   return (
     <li className="space-y-3 rounded-2xl border border-border/80 bg-card p-4">
       <div className="flex items-start justify-between gap-2">
@@ -396,7 +396,7 @@ function RefundActions({
   onSync,
   size = "sm",
 }: RefundRowProps & { size?: "sm" | "lg" }) {
-  const viaGateway = r.payments?.provider === "razorpay";
+  const viaGateway = r.payments?.provider === "easebuzz";
   const attempts = r.attempt_count ?? 0;
   const canRetry = r.status === "FAILED" && viaGateway && attempts < MAX_GATEWAY_ATTEMPTS;
   // Table rows keep the compact 32px buttons; cards use 40px tap targets.

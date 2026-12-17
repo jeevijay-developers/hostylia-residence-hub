@@ -102,7 +102,7 @@ export const approveRefundSchema = z.object({
   reason: z.string().trim().min(3, "Give a reason (at least 3 characters)").max(500),
 });
 
-export const createRazorpayOrderSchema = z.object({
+export const createPaymentOrderSchema = z.object({
   invoice_id: z.string().uuid(),
 });
 

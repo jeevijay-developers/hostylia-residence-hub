@@ -26,7 +26,7 @@ import {
   type FeeFilter,
   type StudentInvoiceRow,
 } from "@/components/student/fees/fee-status";
-import { openRazorpayCheckout } from "@/components/student/fees/razorpay";
+import { openEasebuzzCheckout } from "@/components/student/fees/easebuzz";
 import { useStudentInvoices } from "@/components/student/fees/useStudentInvoices";
 import { useStudentPayments } from "@/components/student/fees/useStudentPayments";
 import {
@@ -39,7 +39,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useInvoicePdfDownload, useReceiptDownload } from "@/lib/finance-downloads";
-import { createRazorpayOrder } from "@/lib/finance.functions";
+import { createPaymentOrder } from "@/lib/finance.functions";
 import { formatInr } from "@/lib/finance";
 import { useKycComplete } from "@/lib/kyc";
 import type { ParentChild } from "@/lib/parent";
@@ -61,9 +61,9 @@ interface InvoiceReceipts {
  * `can_view_finance` (what invoices_parent_read / payments_student_read check
  * via is_viewing_parent). Paying is a separate flag: Pay Now only renders when
  * `child.can_pay_fees` is on. The pay flow is the old InvoiceList's, unchanged:
- * createRazorpayOrder (server fn) → simulated-success dialog or Razorpay
+ * createPaymentOrder (server fn) → simulated-success dialog or Easebuzz
  * Checkout, locked until the child's KYC is verified; an invoice only turns
- * paid once the signed razorpay-webhook confirms it — the Checkout callback
+ * paid once the hash-verified easebuzz-webhook confirms it — the checkout callback
  * just re-reads the RLS-scoped rows.
  *
  * Desktop (`lg`): invoices and payment history fill the main column; the dues
@@ -76,7 +76,7 @@ export function ParentPaymentsScreen({ child }: { child: ParentChild }) {
   const studentId = child.student_id;
   const canPay = child.can_pay_fees;
   const firstName = child.student_name.trim().split(/\s+/)[0] || child.student_name;
-  const createOrder = useServerFn(createRazorpayOrder);
+  const createOrder = useServerFn(createPaymentOrder);
   const { complete: kycComplete, isLoading: isKycLoading } = useKycComplete(studentId);
   const invoicesQ = useStudentInvoices(studentId);
   const paymentsQ = useStudentPayments(studentId, true);
@@ -144,16 +144,11 @@ export function ParentPaymentsScreen({ child }: { child: ParentChild }) {
     onSuccess: (out) => {
       if ("simulated" in out) {
         // Simulation mode (payment_simulation_mode feature flag) — no real
-        // Razorpay Checkout, a real `payments` row was already inserted server-side.
+        // gateway checkout, a real `payments` row was already inserted server-side.
         setSimResult({ amount_paise: out.amount_paise, payment_number: out.payment_number });
       } else {
-        // Only fails when the Checkout script cannot load; its Error text is
-        // English, so always show the translated message.
-        openRazorpayCheckout(out, refreshAfterCheckout).catch(() =>
-          toast.error(t("parent.payments.payError"), {
-            description: t("parent.payments.payFailureHint"),
-          }),
-        );
+        // Easebuzz checkout; if its script cannot load, the hosted page opens instead.
+        void openEasebuzzCheckout(out, refreshAfterCheckout);
       }
       refreshFeeData();
     },

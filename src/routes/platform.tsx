@@ -57,7 +57,7 @@ const foundations: FeatureItem[] = [
   },
   {
     title: "Fees and payments",
-    desc: "Online payments through Razorpay, automatic receipts and invoices that are never silently edited.",
+    desc: "Online payments through Easebuzz, automatic receipts and invoices that are never silently edited.",
     icon: IndianRupee,
   },
   {
@@ -80,7 +80,7 @@ const safeguards: FeatureItem[] = [
   },
   {
     title: "Verified payments",
-    desc: "A payment counts only once Razorpay's signed confirmation is verified.",
+    desc: "A payment counts only once Easebuzz's signed confirmation is verified.",
     icon: BadgeCheck,
   },
   {
@@ -121,7 +121,7 @@ const faqs: Faq[] = [
   },
   {
     q: "How is an online payment confirmed?",
-    a: "Payments are processed by Razorpay. An invoice is marked paid only after Razorpay's signed server-to-server confirmation has been verified — never from the browser redirect alone.",
+    a: "Payments are processed by Easebuzz. An invoice is marked paid only after Easebuzz's signed server-to-server confirmation has been verified — never from the browser redirect alone.",
   },
   {
     q: "Can I manage more than one property?",

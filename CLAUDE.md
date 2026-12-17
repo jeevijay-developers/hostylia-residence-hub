@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 Hostylia is a multi-tenant SaaS for running Indian coaching-institute hostels/PGs: property/room/bed
-management, student admission-to-move-out lifecycle, fee collection (Razorpay), complaints, gate-pass/
+management, student admission-to-move-out lifecycle, fee collection (Easebuzz), complaints, gate-pass/
 attendance/mess operations, and parent communication in one responsive web app (no native apps). Six
 hard-locked roles, no more, no less: `SUPER_ADMIN, HOSTEL_ADMIN, ACCOUNTANT, WARDEN, STUDENT, PARENT`.
 Hostel Admin is the superset role. Parent access is always relationship-gated (via `student_guardians`),
@@ -81,8 +81,8 @@ folder** despite the docs prescribing one. Instead:
   naming or the `@tanstack/react-start/server-only` marker instead.
 - True privileged/side-effecting flows (payments, refunds, cash recording, discounts, waivers, invoice
   issuance, bulk imports, tenant provisioning, notification sends, gate QR validation) go through
-  Supabase Edge Functions (`supabase/functions/`: `generate-receipt`, `razorpay-create-order`,
-  `razorpay-webhook`, `send-notification`, `send-sms-hook`), not raw browser CRUD, even where RLS
+  Supabase Edge Functions (`supabase/functions/`: `generate-receipt`, `easebuzz-create-order`,
+  `easebuzz-webhook`, `easebuzz-refund`, `send-notification`, `send-sms-hook`), not raw browser CRUD, even where RLS
   would technically allow it.
 - Background/recurring work goes into the `background_jobs` outbox table processed by scheduled Edge
   Functions in bounded batches — idempotent, retryable, use `idempotency_keys` for anything touching
@@ -154,8 +154,12 @@ access, self-access, revoked/suspended access) to `supabase/tests/rls_tests.sql`
 
 - Store money as integer/bigint **paise**, never float/double/text; currency stored separately, default
   INR.
-- Payment success is only ever confirmed via a verified, signature-checked, idempotent Razorpay webhook
-  — never trust a browser redirect/callback as proof of payment.
+- Payment success is only ever confirmed via a verified (reverse-hash-checked), idempotent Easebuzz
+  webhook — never trust a browser redirect/callback as proof of payment. Easebuzz only calls the
+  registered domain, so its webhooks hit `src/routes/api/easebuzz/webhook.ts`, which forwards the raw
+  body to the `easebuzz-webhook` Edge Function; `/api/easebuzz/return` is the surl/furl (UI only).
+  Gateway env: `EASEBUZZ_ENV` (`test` default / `prod`) + `EASEBUZZ_{TEST,PRODUCTION}_KEY`,
+  `EASEBUZZ_{TEST,PROD}_SALT_KEY` (Edge secrets only).
 - Never store card data (no full PAN/CVV/PIN).
 - Issued invoices are never silently edited — void/adjustment/credit-reversal/reissue only.
 - Refunds, waivers, and discounts above threshold require maker-checker: initiator ≠ approver, reason

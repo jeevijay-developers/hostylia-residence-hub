@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import type { EasebuzzOrder } from "@/components/student/fees/easebuzz";
 import type { Json } from "@/integrations/supabase/types";
 import { hasBackendCapability } from "@/lib/backend-capabilities";
 import { resolveInvoiceFilter } from "@/lib/finance";
@@ -15,7 +16,7 @@ import {
   recordPaymentSchema,
   initiateRefundSchema,
   approveRefundSchema,
-  createRazorpayOrderSchema,
+  createPaymentOrderSchema,
   createInvoiceSchema,
   editInvoiceSchema,
 } from "@/schemas/finance";
@@ -562,7 +563,7 @@ async function invokeRefundGateway(
       ) => PromiseLike<{ data: unknown; error: unknown }>;
     };
   };
-  const { data, error } = await supabase.functions.invoke("razorpay-refund", {
+  const { data, error } = await supabase.functions.invoke("easebuzz-refund", {
     body: { refund_id: refundId, action },
   });
   if (error) throw new Error(await refundFunctionError(error));
@@ -701,23 +702,23 @@ export const decideRefund = createServerFn({ method: "POST" })
   });
 
 /**
- * Create a Razorpay checkout order for an invoice.
- * Calls the razorpay-create-order Edge Function which uses RAZORPAY_KEY_ID/SECRET.
- * If Razorpay keys aren't configured yet, the function returns a clear error
- * the UI can surface to the user.
+ * Start an Easebuzz checkout for an invoice.
+ * Calls the easebuzz-create-order Edge Function (Easebuzz key/salt live only there).
+ * If Easebuzz isn't configured yet, the function returns a clear error the UI
+ * can surface to the user.
  */
-export const createRazorpayOrder = createServerFn({ method: "POST" })
+export const createPaymentOrder = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((d) => createRazorpayOrderSchema.parse(d))
+  .validator((d) => createPaymentOrderSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: out, error } = await supabase.functions.invoke("razorpay-create-order", {
-      body: { invoice_id: data.invoice_id },
+    const { data: out, error } = await supabase.functions.invoke("easebuzz-create-order", {
+      body: { invoice_id: data.invoice_id, client: "web" },
     });
     if (error) {
       // supabase-js's FunctionsHttpError.message is always the generic
       // "Edge Function returned a non-2xx status code" — the actual reason
-      // (e.g. missing Razorpay keys, invoice already paid) is in the
+      // (e.g. missing Easebuzz keys, invoice already paid) is in the
       // response body on error.context, which is still unread here.
       let message = error.message;
       const ctx = (error as { context?: Response }).context;
@@ -732,13 +733,7 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       throw new Error(message);
     }
     return out as
-      | {
-          order_id: string;
-          key_id: string;
-          amount_paise: number;
-          currency: string;
-          payment_order_id: string;
-        }
+      | EasebuzzOrder
       | {
           simulated: true;
           payment_id: string;

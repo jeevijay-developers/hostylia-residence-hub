@@ -60,7 +60,7 @@ interface GuardianLinkRow {
  * payment under RLS. Only then is the payment's tenant / property / recorder read with the service
  * role, and access is granted only for a payment the caller recorded themself
  * (recorded_by = caller) while can_create_payments(caller, tenant, property) still holds. Any other
- * payment at the property (online Razorpay payments, other staff's collections) gets the same 404 as
+ * payment at the property (online Easebuzz payments, other staff's collections) gets the same 404 as
  * a payment that does not exist, so the toggle cannot re-render receipts or re-send receipt messages
  * for payments the Warden did not take.
  */

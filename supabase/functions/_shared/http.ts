@@ -12,7 +12,7 @@ export type Cors = Record<string, string>;
 export const GENERIC_ERROR = "Something went wrong. Try again.";
 export const SIGN_IN_AGAIN = "Sign in again to continue";
 
-/** Default timeout for outbound provider calls (Razorpay, MSG91, Twilio, Resend). */
+/** Default timeout for outbound provider calls (Easebuzz, MSG91, Twilio, Resend). */
 export const PROVIDER_TIMEOUT_MS = 10_000;
 
 /**

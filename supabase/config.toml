@@ -1,6 +1,8 @@
 project_id = "umznrrdqduynifpatslb"
 
-[functions.razorpay-webhook]
+# Easebuzz posts here (through the web app's /api/easebuzz/webhook forwarder); authenticity is the
+# reverse hash checked inside the function.
+[functions.easebuzz-webhook]
 verify_jwt = false
 
 [functions.send-sms-hook]

@@ -1,24 +1,24 @@
-// Executes / confirms the gateway side of an APPROVED refund.
-// Requires secrets: RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET (same as razorpay-create-order).
+// Executes / confirms the gateway side of an APPROVED refund at Easebuzz.
+// Requires the Easebuzz secrets (EASEBUZZ_ENV + key/salt, same as easebuzz-create-order).
 // Called by the app with the signed-in staff member's JWT (verify_jwt stays on).
 //
 //   { refund_id, action: "process" }  APPROVED (or a FAILED gateway refund = retry) -> PROCESSING,
-//                                     creates the refund at Razorpay (or re-uses the one already
+//                                     creates the refund at Easebuzz (or re-uses the live one already
 //                                     created for this refund) and records the gateway's verdict.
-//   { refund_id, action: "sync" }     re-reads a PROCESSING refund from Razorpay and records the verdict.
+//   { refund_id, action: "sync" }     re-reads a PROCESSING refund from Easebuzz and records the verdict.
 //
 // A refund is COMPLETED only by fn_record_refund_gateway_result with a 'processed' verdict from
-// Razorpay itself — never by this request succeeding, and never by approval. Timeouts / 5xx leave
+// Easebuzz itself — never by this request succeeding, and never by approval. Timeouts / 5xx leave
 // the refund PROCESSING (the money may have moved); a 4xx refusal marks the attempt FAILED (retryable).
 import { createClient } from "npm:@supabase/supabase-js@2.112.2";
 import { corsHeaders } from "../_shared/cors.ts";
+import { easebuzzConfig, missingConfigMessage } from "../_shared/easebuzz.ts";
 import {
   createOrFindGatewayRefund,
   fetchGatewayRefund,
   mapGatewayStatus,
-  type GatewayDeps,
   type GatewayResult,
-} from "../_shared/razorpay-refund.ts";
+} from "../_shared/easebuzz-refund.ts";
 
 function json(body: unknown, status: number, cors: Record<string, string>) {
   return new Response(JSON.stringify(body), {
@@ -32,15 +32,8 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405, cors);
 
-  const KEY_ID = Deno.env.get("RAZORPAY_KEY_ID");
-  const KEY_SECRET = Deno.env.get("RAZORPAY_KEY_SECRET");
-  if (!KEY_ID || !KEY_SECRET) {
-    return json(
-      { error: "Razorpay is not configured — add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET." },
-      503,
-      cors,
-    );
-  }
+  const cfg = easebuzzConfig();
+  if (!cfg) return json({ error: missingConfigMessage() }, 503, cors);
 
   let body: { refund_id?: string; action?: string };
   try {
@@ -84,7 +77,7 @@ Deno.serve(async (req) => {
     .select("provider, provider_payment_ref")
     .eq("id", refund.payment_id)
     .maybeSingle();
-  if (!pay || pay.provider !== "razorpay" || !pay.provider_payment_ref) {
+  if (!pay || pay.provider !== "easebuzz" || !pay.provider_payment_ref) {
     return json(
       {
         error: "This refund is not for a gateway payment — record the payout manually.",
@@ -95,7 +88,7 @@ Deno.serve(async (req) => {
     );
   }
 
-  const deps: GatewayDeps = { fetchFn: fetch, keyId: KEY_ID, keySecret: KEY_SECRET };
+  const easebuzzId = pay.provider_payment_ref;
 
   const record = async (
     status: "pending" | "processed" | "failed",
@@ -131,7 +124,7 @@ Deno.serve(async (req) => {
       );
     }
     const gw = result.refund;
-    const r = await record(mapGatewayStatus(gw.status), gw.id, gw.amount, null);
+    const r = await record(mapGatewayStatus(gw.status), gw.id, gw.amountPaise, null);
     return json({ state: r?.status, gateway_status: gw.status }, 200, cors);
   };
 
@@ -144,7 +137,13 @@ Deno.serve(async (req) => {
           cors,
         );
       }
-      return await settle(await fetchGatewayRefund(deps, refund.provider_refund_ref));
+      return await settle(
+        await fetchGatewayRefund(cfg, {
+          easebuzzId,
+          refundId: refund.id,
+          providerRef: refund.provider_refund_ref,
+        }),
+      );
     }
 
     // process
@@ -157,7 +156,7 @@ Deno.serve(async (req) => {
         // balance no longer refundable, ...). Pass those through; anything else stays in the logs.
         if (startErr.code === "P0001") return json({ error: startErr.message }, 409, cors);
         console.error(
-          "[razorpay-refund] fn_start_refund_processing failed",
+          "[easebuzz-refund] fn_start_refund_processing failed",
           startErr.code,
           startErr.message,
         );
@@ -165,7 +164,13 @@ Deno.serve(async (req) => {
       }
     } else if (refund.status === "PROCESSING") {
       if (refund.provider_refund_ref) {
-        return await settle(await fetchGatewayRefund(deps, refund.provider_refund_ref));
+        return await settle(
+          await fetchGatewayRefund(cfg, {
+            easebuzzId,
+            refundId: refund.id,
+            providerRef: refund.provider_refund_ref,
+          }),
+        );
       }
       const { data: claimed } = await admin.rpc("fn_claim_refund_gateway_attempt", {
         p_refund_id: refund.id,
@@ -180,16 +185,22 @@ Deno.serve(async (req) => {
       return json({ error: `Refund cannot be processed from status ${refund.status}` }, 409, cors);
     }
 
+    // The attempt number (bumped by start / claim above) names this attempt's merchant_refund_id.
+    const { data: fresh } = await admin
+      .from("refunds")
+      .select("attempt_count")
+      .eq("id", refund.id)
+      .maybeSingle();
     return await settle(
-      await createOrFindGatewayRefund(deps, {
-        paymentRef: pay.provider_payment_ref,
+      await createOrFindGatewayRefund(cfg, {
+        easebuzzId,
         amountPaise: refund.amount_paise,
         refundId: refund.id,
-        refundNumber: refund.refund_number,
+        attempt: Number(fresh?.attempt_count ?? refund.attempt_count ?? 1),
       }),
     );
   } catch (e) {
-    console.error("razorpay-refund failed", e instanceof Error ? e.message : e);
+    console.error("[easebuzz-refund] failed", e instanceof Error ? e.message : e);
     return json(
       {
         error:

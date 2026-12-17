@@ -9,7 +9,7 @@ import { QuickActionGrid, QuickActionTile } from "@/components/student/ui";
 import { KycGateNotice } from "@/components/students/KycGateNotice";
 import { SimulatedPaymentSuccessDialog } from "@/components/finance/SimulatedPaymentSuccessDialog";
 import { useInvoicePdfDownload, useReceiptDownload } from "@/lib/finance-downloads";
-import { createRazorpayOrder } from "@/lib/finance.functions";
+import { createPaymentOrder } from "@/lib/finance.functions";
 import { useKycComplete } from "@/lib/kyc";
 import { cn, getErrorMessage } from "@/lib/utils";
 import {
@@ -31,7 +31,7 @@ import {
   type PaymentSheetMode,
   type ReceiptInvoiceFilter,
 } from "./PaymentHistorySheet";
-import { RAZORPAY_FAILURE_HINT, openRazorpayCheckout } from "./razorpay";
+import { PAYMENT_FAILURE_HINT, openEasebuzzCheckout } from "./easebuzz";
 import { useStudentInvoices } from "./useStudentInvoices";
 import { useStudentPayments } from "./useStudentPayments";
 
@@ -44,12 +44,12 @@ const byDueDate = (a: StudentInvoiceRow, b: StudentInvoiceRow) =>
  * title lives in the app top bar (with its back button); the h1 here is sr-only.
  * Receipt and invoice PDFs are drawn in the browser from the same RLS-scoped rows
  * (lib/finance-pdf) — never via generate-receipt, which re-sends receipt notifications. All reads are the student's own
- * RLS-scoped rows; paying goes through createRazorpayOrder (server fn → Edge Function)
- * and an invoice only turns paid once the signed Razorpay webhook confirms it.
+ * RLS-scoped rows; paying goes through createPaymentOrder (server fn → Edge Function)
+ * and an invoice only turns paid once the hash-verified Easebuzz webhook confirms it.
  */
 export function StudentFeesScreen({ studentId, canPay }: { studentId: string; canPay: boolean }) {
   const qc = useQueryClient();
-  const createOrder = useServerFn(createRazorpayOrder);
+  const createOrder = useServerFn(createPaymentOrder);
   const kyc = useKycComplete(studentId);
   const invoicesQ = useStudentInvoices(studentId);
   const today = istToday();
@@ -107,8 +107,8 @@ export function StudentFeesScreen({ studentId, canPay }: { studentId: string; ca
   }, [rows, today]);
 
   /**
-   * Re-reads the student's invoices and payments after Razorpay Checkout closes. The
-   * signed webhook confirms the payment asynchronously, so read now and twice more
+   * Re-reads the student's invoices and payments after Easebuzz checkout closes. The
+   * hash-verified webhook confirms the payment asynchronously, so read now and twice more
    * shortly after; these are plain RLS reads, never proof of payment.
    */
   const refreshTimers = useRef<number[]>([]);
@@ -128,21 +128,17 @@ export function StudentFeesScreen({ studentId, canPay }: { studentId: string; ca
     onSuccess: (out) => {
       if ("simulated" in out) {
         // Simulation mode (payment_simulation_mode feature flag) — no real
-        // Razorpay Checkout, a real `payments` row was already inserted server-side.
+        // gateway checkout, a real `payments` row was already inserted server-side.
         setSimResult({ amount_paise: out.amount_paise, payment_number: out.payment_number });
       } else {
-        // Open Razorpay checkout. checkout.js is loaded on demand.
-        openRazorpayCheckout(out, refreshAfterCheckout).catch((e: unknown) =>
-          toast.error(getErrorMessage(e, "We couldn't open the payment window."), {
-            description: RAZORPAY_FAILURE_HINT,
-          }),
-        );
+        // Open Easebuzz checkout (script loaded on demand; falls back to the hosted page).
+        void openEasebuzzCheckout(out, refreshAfterCheckout);
       }
       refreshFeeData();
     },
     onError: (e) =>
       toast.error(getErrorMessage(e, "Online payment isn't available right now."), {
-        description: RAZORPAY_FAILURE_HINT,
+        description: PAYMENT_FAILURE_HINT,
       }),
   });
   const payingId = pay.isPending ? (pay.variables ?? null) : null;

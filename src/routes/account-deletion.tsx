@@ -94,7 +94,7 @@ function AccountDeletionPage() {
                   <Link to="/privacy" className="text-soft-teal hover:underline">
                     Privacy Policy
                   </Link>{" "}
-                  for subprocessors (including Razorpay for payments and MSG91 for SMS OTPs) and
+                  for subprocessors (including Easebuzz for payments and MSG91 for SMS OTPs) and
                   retention.
                 </p>
               </LegalSection>
