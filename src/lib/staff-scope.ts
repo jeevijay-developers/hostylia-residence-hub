@@ -103,6 +103,14 @@ export function useWardenPermissions() {
     // Synthetic key (not stored): Cash collection is usable only with both keys — "Collect"
     // (payments_create) and "View dues" (invoices_view), which the database makes it require.
     if (key === "cash_collection") return can("payments_create") && can("invoices_view");
+    // Synthetic key (not stored): the Finance entry shows for any Warden finance key
+    // (same set as wardenHasAnyFinance in finance-access.ts). Every write key requires its View key,
+    // so the View keys (+ refunds, which requires payments_view) cover them all.
+    if (key === "finance_any") {
+      return (
+        can("invoices_view") || can("payments_view") || can("fee_plans_view") || can("refunds")
+      );
+    }
     return resolveWardenPermission(permissions, key, { forUi: true });
   }
   return {

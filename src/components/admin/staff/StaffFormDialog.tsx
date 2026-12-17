@@ -353,14 +353,17 @@ export function StaffFormDialog({
                     />
                     {v.role === "WARDEN" &&
                     v.blockId !== "ALL" &&
-                    (v.permissions.invoices_view || v.permissions.payments_create) ? (
+                    (v.permissions.fee_plans_view ||
+                      v.permissions.invoices_view ||
+                      v.permissions.payments_view ||
+                      v.permissions.refunds) ? (
                       <p className="mt-3 flex items-start gap-2 rounded-xl bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
                         <Info
                           className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
                           aria-hidden="true"
                         />
-                        Cash collection covers the whole property: this Warden will see dues and
-                        collect payments from students in every block, not only{" "}
+                        Finance permissions cover the whole property: this Warden will see the
+                        finance data of students in every block, not only{" "}
                         {blocks.find((b) => b.id === v.blockId)?.name ?? "their block"}.
                       </p>
                     ) : null}

@@ -6,10 +6,11 @@
  * Warden have key X?" is answered the same way RLS answers it. RLS remains the real enforcement.
  *
  * Rules (for a WARDEN row; HOSTEL_ADMIN is unconditional and never customised):
- *  1. Only keys in the Warden catalog count; any other key is false. The only finance keys a Warden
- *     can hold are the optional Cash collection pair — "View dues" (invoices_view) and "Collect"
- *     (payments_create, which requires invoices_view) — both off by default (owner decision
- *     2026-12-09). useWardenPermissions' synthetic "cash_collection" key is true only with both.
+ *  1. Only keys in the Warden catalog count; any other key is false. A Warden's finance keys are the
+ *     optional Finance section (fee templates, invoices, payments, refund requests), all off by
+ *     default; a write key requires its View key. useWardenPermissions' synthetic "cash_collection"
+ *     key (payments_create + invoices_view) means "may record a payment"; "finance_any" shows the
+ *     Finance menu entry.
  *  2. An explicit `true` / `false` in role_assignments.permissions wins.
  *  3. An absent key is the Warden default (Students view / add / edit, Attendance, Complaints, Gate
  *     passes, Gate log, Visitors, read-only Allocations and Rooms & beds; everything else off).

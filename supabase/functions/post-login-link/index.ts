@@ -451,21 +451,36 @@ async function confirmAdmission(
       .select("name")
       .eq("id", propertyId)
       .maybeSingle();
+    const admissionVariables = {
+      name: student.full_name ?? "Student",
+      admission_id: student.admission_number ?? studentId.slice(0, 8),
+      hostel: property?.name ?? "hostel",
+    };
     await dispatchNotification(
       userClient,
       {
         channel: "SMS",
         templateKey: "admission_approved",
         recipient: { phone },
-        variables: {
-          name: student.full_name ?? "Student",
-          admission_id: student.admission_number ?? studentId.slice(0, 8),
-          hostel: property?.name ?? "hostel",
-        },
+        variables: admissionVariables,
         eventType: "ADMISSION_APPROVED",
         tenantId,
         propertyId,
         referenceId: studentId,
+      },
+      "post-login-link",
+    );
+    await dispatchNotification(
+      userClient,
+      {
+        channel: "WHATSAPP",
+        templateKey: "admission_approved",
+        recipient: { phone },
+        variables: admissionVariables,
+        eventType: "ADMISSION_APPROVED",
+        tenantId,
+        propertyId,
+        referenceId: `${studentId}-whatsapp`,
       },
       "post-login-link",
     );

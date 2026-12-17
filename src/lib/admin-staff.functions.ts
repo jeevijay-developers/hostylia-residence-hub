@@ -22,9 +22,9 @@ import { activateOwnInvites } from "@/lib/activate-invites";
 // only operational keys, an Accountant only finance keys. The wire schema accepts catalog keys only;
 // the role check runs here (invite: in the schema, update: once the row's role is read) AND in the
 // database trigger, so a crafted request can never give an Accountant student edits or a Warden
-// finance access beyond the optional Cash collection pair (invoices_view + payments_create, off by
-// default; "Collect" needs "View dues" — StaffPermissionDependencyError here, hint
-// STAFF_PERMISSION_REQUIRES_KEY in the database).
+// finance access beyond the optional Finance section (view / add / edit of fee templates and
+// invoices, payments view / record, refund requests; all off by default; a write key needs its View
+// key — StaffPermissionDependencyError here, hint STAFF_PERMISSION_REQUIRES_KEY in the database).
 const inviteSchema = z
   .object({
     tenant_id: z.string().uuid(),
@@ -654,18 +654,29 @@ export const revokeStaff = createServerFn({ method: "POST" })
         if (prop?.name) propertyName = prop.name;
       }
       if (phone) {
+        const variables = {
+          name: profile?.full_name ?? "Staff",
+          property: propertyName,
+        };
         await dispatchNotification(supabase, {
           channel: "SMS",
           templateKey: "staff_access_revoked",
           recipient: { phone },
-          variables: {
-            name: profile?.full_name ?? "Staff",
-            property: propertyName,
-          },
+          variables,
           eventType: "STAFF_ACCESS_REVOKED",
           tenantId: data.tenant_id,
           propertyId: ra.property_id,
           referenceId: ra.id,
+        });
+        await dispatchNotification(supabase, {
+          channel: "WHATSAPP",
+          templateKey: "staff_access_revoked",
+          recipient: { phone },
+          variables,
+          eventType: "STAFF_ACCESS_REVOKED",
+          tenantId: data.tenant_id,
+          propertyId: ra.property_id,
+          referenceId: `${ra.id}-whatsapp`,
         });
       }
     } catch (e) {

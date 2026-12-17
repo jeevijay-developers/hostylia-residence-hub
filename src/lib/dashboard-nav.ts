@@ -162,16 +162,15 @@ export const SIDEBAR_NAV: Partial<Record<NonNullable<AppRole>, NavItem[]>> = {
       icon: Boxes,
       module: "allocations_create",
     },
-    // Cash collection only (owner decision 2026-12-09): the Warden's one finance entry, shown only
-    // when the Hostel Admin turned on "Collect" (payments_create, which requires "View dues" —
-    // synthetic key cash_collection checks both). Every other finance key is Accountant-only in the
-    // staff permission catalog (PRM1, src/schemas/staff-permissions.ts); do not restore a general
-    // "Finance" entry — /warden/finance only redirects here or shows no access.
+    // Finance (restored on owner request 2026-12-12): the same Finance workspace as /admin/finance,
+    // shown only with a Warden finance key (synthetic finance_any = "View dues" or "Collect").
+    // Every card, sub-page and action inside is still gated per key (wardenFinancePermissions /
+    // wardenFinanceSections in finance-access.ts); /warden/invoices keeps working as a sub-page.
     {
-      label: "Collect payments",
-      to: "/warden/invoices",
+      label: "Finance",
+      to: "/warden/finance",
       icon: IndianRupee,
-      module: "cash_collection",
+      module: "finance_any",
     },
     { label: "Notices", to: "/warden/notices", icon: BellRing, module: "notices" },
     // Existing /warden/mess route (StaffModuleGuard mess_menus). Was only reachable from the

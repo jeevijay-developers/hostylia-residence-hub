@@ -178,22 +178,40 @@ async function sendLateEntrySms(
     }
 
     await Promise.allSettled(
-      [...phones].map(async (phone) => {
-        const { error } = await userClient.functions.invoke("send-notification", {
-          body: {
-            channel: "SMS",
-            templateKey: "late_entry",
-            recipient: { phone },
-            variables,
-            eventType: "LATE_ENTRY",
-            tenantId: gp.tenant_id,
-            propertyId: gp.property_id,
-            referenceId: `${result.gate_event_id}-late-sms-${phone.slice(-4)}`,
-          },
-          headers: { "x-hostylia-internal": internalSecret },
-        });
-        if (error) console.warn("[gate-scan] late-entry SMS dispatch failed", error.message);
-      }),
+      [...phones].flatMap((phone) => [
+        (async () => {
+          const { error } = await userClient.functions.invoke("send-notification", {
+            body: {
+              channel: "SMS",
+              templateKey: "late_entry",
+              recipient: { phone },
+              variables,
+              eventType: "LATE_ENTRY",
+              tenantId: gp.tenant_id,
+              propertyId: gp.property_id,
+              referenceId: `${result.gate_event_id}-late-sms-${phone.slice(-4)}`,
+            },
+            headers: { "x-hostylia-internal": internalSecret },
+          });
+          if (error) console.warn("[gate-scan] late-entry SMS dispatch failed", error.message);
+        })(),
+        (async () => {
+          const { error } = await userClient.functions.invoke("send-notification", {
+            body: {
+              channel: "WHATSAPP",
+              templateKey: "late_entry",
+              recipient: { phone },
+              variables,
+              eventType: "LATE_ENTRY",
+              tenantId: gp.tenant_id,
+              propertyId: gp.property_id,
+              referenceId: `${result.gate_event_id}-late-whatsapp-${phone.slice(-4)}`,
+            },
+            headers: { "x-hostylia-internal": internalSecret },
+          });
+          if (error) console.warn("[gate-scan] late-entry WhatsApp dispatch failed", error.message);
+        })(),
+      ]),
     );
   } catch (e) {
     console.warn("[gate-scan] late-entry SMS failed", e instanceof Error ? e.message : e);

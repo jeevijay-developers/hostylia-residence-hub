@@ -10,9 +10,9 @@ export const Route = createFileRoute("/_authenticated/warden/payments")({
     paidToday: typeof search.paidToday === "string" ? search.paidToday : undefined,
   }),
   head: () => ({ meta: [{ title: "Payments — Hostylia" }] }),
-  // Payment history (and the deposit ledger) needs payments_view, which is never a Warden key
-  // (PRM1), so this route refuses every Warden. A Warden with Cash collection records payments on
-  // /warden/invoices ("Collect payments"), the Students tab or the student profile instead.
+  // Payment history (and the deposit ledger) needs payments_view, an optional Finance key a Warden
+  // holds only when the Hostel Admin turns it on; without it this route goes to /403. Recording a
+  // payment needs payments_create + invoices_view and also works from /warden/invoices.
   component: () => (
     <StaffModuleGuard role="WARDEN" module="payments_view">
       <WardenPaymentsPage />
@@ -30,7 +30,7 @@ function WardenPaymentsPage() {
         <PaymentsWorkspace
           key={id}
           propertyId={id}
-          // Unreachable for a Warden (see the guard); kept consistent with Cash collection.
+          // payments_create + invoices_view (synthetic key cash_collection).
           canRecord={can("cash_collection")}
           canViewDues={can("invoices_view")}
           onlyCapturedToday={paidToday === "1"}

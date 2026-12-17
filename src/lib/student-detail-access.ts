@@ -76,12 +76,11 @@ export const ADMIN_STUDENT_DETAIL_PERMISSIONS: StudentDetailPermissions = {
  * A Warden's profile permissions from `useWardenPermissions().can` (which
  * mirrors the SQL checkers — see warden-permissions.ts). Same keys as the
  * Students workspace (students-access.ts wardenStudentsPermissions). Under the
- * staff permission catalog (PRM1) a Warden's only finance keys are the optional
- * Cash collection pair (owner decision 2026-12-09, both off by default): "View
- * dues" (invoices_view) shows the dues and invoices, "Collect" (payments_create,
- * which requires View dues) adds Record payment. Payment history / deposit
- * ledger (payments_view), fee plans and one-off charges (invoices_create) are
- * never Warden keys, so those stay off — RLS hides that data from a Warden anyway.
+ * staff permission catalog (PRM1) a Warden's finance keys are the optional
+ * Finance section (all off by default): "View dues" (invoices_view) shows the dues
+ * and invoices, "Record" (payments_create, which requires View dues) adds Record
+ * payment, "Raise" (invoices_create) adds one-off charges, payments_view opens the
+ * payment history / deposit ledger and fee_plans_view the fee plans. RLS re-checks each.
  */
 export function wardenStudentDetailPermissions(
   can: (key: string) => boolean,
@@ -95,10 +94,10 @@ export function wardenStudentDetailPermissions(
     canChangeBed: canViewAllocationsPage && can("allocations_edit"),
     canAssignBedOnAdmit: false,
     canRecordPayment: can("payments_create") && can("invoices_view"),
-    canAddCharge: false,
+    canAddCharge: can("invoices_create"),
     canViewDues: can("invoices_view"),
-    canViewPayments: false,
-    canViewFeePlans: false,
+    canViewPayments: can("payments_view"),
+    canViewFeePlans: can("fee_plans_view"),
     canViewKyc: true,
     // Not permission keys: any Warden assigned to the property (warden_can_write_scope).
     canReviewKyc: true,

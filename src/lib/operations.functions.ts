@@ -440,6 +440,16 @@ async function sendGuardianLateEntrySms(
         propertyId: args.propertyId,
         referenceId: `${args.gateEventId}-late-sms-${phone.slice(-4)}`,
       });
+      await dispatchNotification(supabase, {
+        channel: "WHATSAPP",
+        templateKey: "late_entry",
+        recipient: { phone },
+        variables: args.variables,
+        eventType: "LATE_ENTRY",
+        tenantId: args.tenantId,
+        propertyId: args.propertyId,
+        referenceId: `${args.gateEventId}-late-whatsapp-${phone.slice(-4)}`,
+      });
     }
   } catch (e) {
     console.warn("[gate] late-entry SMS failed", e);

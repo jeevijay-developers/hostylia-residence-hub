@@ -33,7 +33,11 @@ import {
   retryAfterSeconds,
 } from "../_shared/http.ts";
 import { sendMsg91TemplateSms } from "../_shared/msg91.ts";
-import { channelAvailability, resolveChannelProvider } from "../_shared/provider-status.ts";
+import {
+  channelAvailability,
+  resolveChannelProvider,
+  whatsappFallbackProvider,
+} from "../_shared/provider-status.ts";
 
 type Channel = "IN_APP" | "SMS" | "WHATSAPP" | "EMAIL";
 
@@ -421,6 +425,329 @@ async function postTwilio(to: string, from: string, body: string): Promise<strin
   return typeof j.sid === "string" ? j.sid : null;
 }
 
+/** Digits only with country code; a bare 10-digit Indian mobile gets 91 prefixed. */
+function toWhatsappPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  return digits.length === 10 ? `91${digits}` : digits;
+}
+
+/**
+ * Template for the WhatsApp providers that send approved templates (MSG91, Meta).
+ * WHATSAPP_NOTICE_TEMPLATE = "<name>" or "<name>:<language>" (default hello_world). hello_world has
+ * no body parameters (`params` null); any other template gets {{1}} = title and {{2}} = message body.
+ */
+function whatsappTemplate(
+  templateKey: string,
+  variables: Record<string, unknown>,
+  defaultLanguage: string,
+  spec: string = Deno.env.get("WHATSAPP_NOTICE_TEMPLATE")?.trim() || "hello_world",
+): { name: string; language: string; params: [string, string] | null } {
+  const [rawName, rawLang] = spec.split(":");
+  const name = rawName.trim() || "hello_world";
+  const language = rawLang?.trim() || defaultLanguage;
+  if (name === "hello_world") return { name, language, params: null };
+
+  const title =
+    typeof variables.title === "string" && variables.title
+      ? variables.title
+      : renderTemplate(templateKey + "_subject", variables);
+  // WhatsApp rejects newlines / tabs / 4+ spaces inside a template parameter.
+  const clean = (s: string) =>
+    s
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/ {4,}/g, "   ")
+      .trim();
+  return {
+    name,
+    language,
+    params: [clean(title) || "-", clean(renderTemplate(templateKey, variables)) || "-"],
+  };
+}
+
+type Msg91TextComponent = { type: "text"; value: string; parameter_name: string };
+
+/** First variable among `keys` that is a non-empty string or finite number, as a string. */
+function firstVar(v: Record<string, unknown>, keys: string[]): string | null {
+  for (const k of keys) {
+    const x = v[k];
+    if (typeof x === "string" && x.trim()) return x;
+    if (typeof x === "number" && Number.isFinite(x)) return String(x);
+  }
+  return null;
+}
+
+/** Rupees with 2 decimals and Indian grouping, from a rupee value or a paise value. */
+function formatRupees(raw: string | null, isPaise: boolean): string | null {
+  if (raw === null) return null;
+  const n = Number(raw.replace(/,/g, ""));
+  if (!Number.isFinite(n)) return raw;
+  return (isPaise ? n / 100 : n).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+/** Rupee amount: an already-rupee variable wins, else paise / 100. */
+const rupees = (rupeeKeys: string[], paiseKeys: string[]) => (v: Record<string, unknown>) =>
+  formatRupees(firstVar(v, rupeeKeys), false) ?? formatRupees(firstVar(v, paiseKeys), true);
+const text =
+  (...keys: string[]) =>
+  (v: Record<string, unknown>) =>
+    firstVar(v, keys);
+
+/** "2026-12-20" / an ISO timestamp -> "20 Dec 2026". Unparseable input is returned unchanged. */
+const MONTHS_EN = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+function formatReadableDate(raw: string | null): string | null {
+  if (raw === null) return null;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  // UTC calendar fields: a date-only input ("2026-12-04") must not shift a day depending on the
+  // server's local timezone.
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${day} ${MONTHS_EN[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/** Date-valued variable, formatted "DD Mon YYYY"; falls back to the raw string if unparseable. */
+const date =
+  (...keys: string[]) =>
+  (v: Record<string, unknown>) =>
+    formatReadableDate(firstVar(v, keys));
+
+/**
+ * MSG91 WhatsApp named-variable templates (language en). The template name equals the templateKey.
+ * Each param becomes component `body_<param>` with `parameter_name: <param>`.
+ * notice_broadcast is handled separately (title / body).
+ */
+const MSG91_WHATSAPP_PARAMS: Record<
+  string,
+  { param: string; get: (v: Record<string, unknown>) => string | null }[]
+> = {
+  payment_receipt: [
+    { param: "payment_number", get: text("payment_number") },
+    { param: "amount_rupees", get: rupees(["amount_rupees"], ["amount_paise"]) },
+  ],
+  admission_approved: [
+    { param: "name", get: text("name") },
+    { param: "admission_id", get: text("admission_id") },
+    { param: "hostel", get: text("hostel") },
+  ],
+  late_entry: [
+    { param: "name", get: text("name") },
+    { param: "property", get: text("property") },
+    { param: "time", get: text("time") },
+  ],
+  pay_overdue: [
+    { param: "name", get: text("name") },
+    { param: "invoice", get: text("invoice", "invoice_number") },
+    { param: "amount", get: rupees(["amount"], ["balance_paise", "amount_paise"]) },
+    { param: "due_date", get: date("due_date") },
+  ],
+  staff_access_revoked: [
+    { param: "name", get: text("name") },
+    { param: "property", get: text("property") },
+  ],
+  sub_expiry: [
+    { param: "name", get: text("name") },
+    { param: "plan", get: text("plan", "plan_name") },
+    { param: "expiry_date", get: date("expiry_date", "ends_at") },
+  ],
+  fee_reminder_student: [
+    { param: "invoice_number", get: text("invoice_number", "invoice") },
+    { param: "due_date", get: date("due_date") },
+    { param: "balance_rupees", get: rupees(["balance_rupees"], ["balance_paise"]) },
+  ],
+  fee_reminder_parent: [
+    { param: "invoice_number", get: text("invoice_number", "invoice") },
+    { param: "due_date", get: date("due_date") },
+  ],
+};
+// Alias used by the subscription scan code paths.
+MSG91_WHATSAPP_PARAMS.subscription_expiry = MSG91_WHATSAPP_PARAMS.sub_expiry;
+
+/**
+ * Template parameter text: unwraps `<...>` and `{{...}}`, drops newlines / tabs / 4+ spaces (WhatsApp
+ * rejects them) and never returns an empty string (WhatsApp rejects empty parameters).
+ */
+function cleanWhatsappParam(raw: string | null): string {
+  return (
+    (raw ?? "")
+      .replace(/\{\{\s*([^{}]*?)\s*\}\}/g, "$1")
+      .replace(/<([^<>]*)>/g, "$1")
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/ {4,}/g, "   ")
+      .trim() || "-"
+  );
+}
+
+function msg91NamedComponents(
+  params: { param: string; get: (v: Record<string, unknown>) => string | null }[],
+  variables: Record<string, unknown>,
+): Record<string, Msg91TextComponent> {
+  const out: Record<string, Msg91TextComponent> = {};
+  for (const { param, get } of params) {
+    out[`body_${param}`] = {
+      type: "text",
+      value: cleanWhatsappParam(get(variables)),
+      parameter_name: param,
+    };
+  }
+  return out;
+}
+
+/** MSG91 WhatsApp (bulk outbound endpoint): one template message to one recipient. */
+async function postMsg91Whatsapp(
+  phone: string,
+  templateKey: string,
+  variables: Record<string, unknown>,
+): Promise<string | null> {
+  const authKey = Deno.env.get("MSG91_AUTH_KEY")?.trim() ?? "";
+  const integratedNumber = (Deno.env.get("MSG91_INTEGRATED_NUMBER") ?? "").replace(/\D/g, "");
+  // MSG91 has its own approved template: MSG91_WHATSAPP_TEMPLATE = "<name>" or "<name>:<language>"
+  // (default notice_broadcast:en). Independent of WHATSAPP_NOTICE_TEMPLATE, which only the Meta path uses.
+  let name: string;
+  let language: string;
+  let components: Record<string, Msg91TextComponent>;
+  if (templateKey === "notice_broadcast") {
+    const t = whatsappTemplate(
+      templateKey,
+      variables,
+      "en",
+      Deno.env.get("MSG91_WHATSAPP_TEMPLATE")?.trim() || "notice_broadcast:en",
+    );
+    name = t.name;
+    language = t.language;
+    // notice_broadcast uses named variables: {{title}} and {{body}}.
+    components = t.params
+      ? {
+          body_title: { type: "text", value: t.params[0], parameter_name: "title" },
+          body_body: { type: "text", value: t.params[1], parameter_name: "body" },
+        }
+      : {};
+  } else {
+    const params = MSG91_WHATSAPP_PARAMS[templateKey];
+    // Never send an unmapped key under another template's name; the caller falls back / retries.
+    if (!params) throw new Error(`MSG91 WhatsApp: no template mapping for ${templateKey}`);
+    name = templateKey;
+    language = "en";
+    components = msg91NamedComponents(params, variables);
+  }
+  // WhatsApp template namespace of the MSG91 integrated number (an identifier, not a secret).
+  const namespace =
+    Deno.env.get("MSG91_WHATSAPP_NAMESPACE")?.trim() || "b2a58bcd_c787_4308_b346_d87bcfefc14a";
+
+  const res = await fetchWithTimeout(
+    "https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/",
+    {
+      method: "POST",
+      headers: { authkey: authKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        integrated_number: integratedNumber,
+        content_type: "template",
+        payload: {
+          messaging_product: "whatsapp",
+          type: "template",
+          template: {
+            name,
+            language: { code: language, policy: "deterministic" },
+            namespace,
+            to_and_components: [
+              {
+                to: [toWhatsappPhone(phone)],
+                components,
+              },
+            ],
+          },
+        },
+      }),
+    },
+  );
+  if (res.status === 429) {
+    await res.body?.cancel();
+    throw new RateLimitedError(retryAfterSeconds(res.headers.get("retry-after")));
+  }
+  const j = await readJsonSafe(res);
+  if (!res.ok || j.status === "fail" || j.hasError === true || j.type === "error") {
+    const detail = j.errors ?? j.message;
+    throw new Error(
+      typeof detail === "string" && detail
+        ? `MSG91 WhatsApp: ${detail}`
+        : `MSG91 WhatsApp ${res.status}: ${JSON.stringify(j).slice(0, 300)}`,
+    );
+  }
+  const data =
+    typeof j.data === "object" && j.data !== null ? (j.data as Record<string, unknown>) : {};
+  for (const v of [data.message_uuid, data.request_id, data.id, j.request_id, j.message_uuid]) {
+    if (typeof v === "string" && v) return v;
+  }
+  return null;
+}
+
+/** Meta WhatsApp Cloud API: one template message (template config: see whatsappTemplate). */
+async function postMetaWhatsapp(
+  phone: string,
+  templateKey: string,
+  variables: Record<string, unknown>,
+): Promise<string | null> {
+  const phoneNumberId = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID")?.trim() ?? "";
+  const token = Deno.env.get("WHATSAPP_ACCESS_TOKEN")?.trim() ?? "";
+  const { name, language, params } = whatsappTemplate(templateKey, variables, "en_US");
+
+  const template: Record<string, unknown> = { name, language: { code: language } };
+  if (params) {
+    template.components = [
+      {
+        type: "body",
+        parameters: [
+          { type: "text", text: params[0] },
+          { type: "text", text: params[1] },
+        ],
+      },
+    ];
+  }
+
+  const res = await fetchWithTimeout(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to: toWhatsappPhone(phone),
+      type: "template",
+      template,
+    }),
+  });
+  if (res.status === 429) {
+    await res.body?.cancel();
+    throw new RateLimitedError(retryAfterSeconds(res.headers.get("retry-after")));
+  }
+  const j = await readJsonSafe(res);
+  if (!res.ok) {
+    const err = j.error;
+    const msg =
+      typeof err === "object" &&
+      err !== null &&
+      typeof (err as { message?: unknown }).message === "string"
+        ? (err as { message: string }).message
+        : "whatsapp_meta_error";
+    throw new Error(msg);
+  }
+  const messages = j.messages;
+  const first = Array.isArray(messages) ? (messages[0] as { id?: unknown } | undefined) : undefined;
+  return typeof first?.id === "string" ? first.id : null;
+}
+
 /** One provider call. Returns the provider reference; throws RateLimitedError / ProviderTimeoutError / Error. */
 async function callProvider(
   channel: Channel,
@@ -449,6 +776,28 @@ async function callProvider(
     }
     if (channel === "WHATSAPP") {
       if (!recipient.phone) throw new Error("missing_phone");
+      const sendTwilio = () =>
+        postTwilio(
+          `whatsapp:${recipient.phone}`,
+          `whatsapp:${Deno.env.get("TWILIO_WHATSAPP_FROM") ?? ""}`,
+          renderTemplate(templateKey, variables),
+        );
+      if (provider === "msg91") {
+        try {
+          return await postMsg91Whatsapp(recipient.phone, templateKey, variables);
+        } catch (e) {
+          // Only a definite rejection falls back. A timeout or 429 keeps its retry path, so a
+          // message MSG91 may already have accepted is never sent twice.
+          const fallback = whatsappFallbackProvider();
+          if (!fallback || e instanceof RateLimitedError || isTimeoutError(e)) throw e;
+          console.error("[send-notification] MSG91 WhatsApp rejected, falling back to", fallback);
+          return fallback === "meta"
+            ? await postMetaWhatsapp(recipient.phone, templateKey, variables)
+            : await sendTwilio();
+        }
+      }
+      if (provider === "meta")
+        return await postMetaWhatsapp(recipient.phone, templateKey, variables);
       return await postTwilio(
         `whatsapp:${recipient.phone}`,
         `whatsapp:${Deno.env.get("TWILIO_WHATSAPP_FROM") ?? ""}`,

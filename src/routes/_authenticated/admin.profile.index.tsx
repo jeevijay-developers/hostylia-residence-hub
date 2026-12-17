@@ -15,7 +15,6 @@ import {
   KeyRound,
   Loader2,
   Lock,
-  LogOut,
   Mail,
   Phone,
   ShieldCheck,
@@ -47,7 +46,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SignOutDialog } from "@/components/dashboard/SignOutDialog";
 import { NotificationPreferencesCard } from "@/components/notifications/NotificationPreferencesCard";
 import { AppearanceSettingsCard } from "@/components/settings/AppearanceSettingsCard";
 import { supabase } from "@/integrations/supabase/client";
@@ -167,7 +165,6 @@ function AdminProfilePage() {
   const [uploading, setUploading] = useState(false);
   const [avatarPath, setAvatarPath] = useState<string | null>(null);
   const [photoViewOpen, setPhotoViewOpen] = useState(false);
-  const [signOutOpen, setSignOutOpen] = useState(false);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [alternatePhone, setAlternatePhone] = useState("");
@@ -564,17 +561,8 @@ function AdminProfilePage() {
           {/* ── Header action buttons ── */}
           <div className="relative flex shrink-0 gap-2">
             {mode === "view" ? (
-              /* READ-ONLY: Edit Profile + Sign out (the desktop avatar links here) */
+              /* READ-ONLY: Edit Profile (Sign out lives in the header account menu) */
               <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => setSignOutOpen(true)}
-                >
-                  <LogOut className="h-4 w-4" />
-                  Sign out
-                </Button>
                 <Button
                   size="sm"
                   id="admin-profile-edit-btn"
@@ -1007,8 +995,6 @@ function AdminProfilePage() {
           )}
         </DialogContent>
       </Dialog>
-
-      <SignOutDialog open={signOutOpen} onOpenChange={setSignOutOpen} />
     </div>
   );
 }
