@@ -881,19 +881,30 @@ export const confirmStudentAdmission = createServerFn({ method: "POST" })
           .select("name")
           .eq("id", student.property_id)
           .maybeSingle();
+        const admissionVariables = {
+          name: student.full_name ?? "Student",
+          admission_id: student.admission_number ?? student.id.slice(0, 8),
+          hostel: property?.name ?? "hostel",
+        };
         await dispatchNotification(supabase, {
           channel: "SMS",
           templateKey: "admission_approved",
           recipient: { phone },
-          variables: {
-            name: student.full_name ?? "Student",
-            admission_id: student.admission_number ?? student.id.slice(0, 8),
-            hostel: property?.name ?? "hostel",
-          },
+          variables: admissionVariables,
           eventType: "ADMISSION_APPROVED",
           tenantId: student.tenant_id,
           propertyId: student.property_id,
           referenceId: student.id,
+        });
+        await dispatchNotification(supabase, {
+          channel: "WHATSAPP",
+          templateKey: "admission_approved",
+          recipient: { phone },
+          variables: admissionVariables,
+          eventType: "ADMISSION_APPROVED",
+          tenantId: student.tenant_id,
+          propertyId: student.property_id,
+          referenceId: `${student.id}-whatsapp`,
         });
       }
     } catch (e) {

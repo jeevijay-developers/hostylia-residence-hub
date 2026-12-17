@@ -539,6 +539,11 @@ const MSG91_WHATSAPP_PARAMS: Record<
     { param: "payment_number", get: text("payment_number") },
     { param: "amount_rupees", get: rupees(["amount_rupees"], ["amount_paise"]) },
   ],
+  admission_approved: [
+    { param: "name", get: text("name") },
+    { param: "admission_id", get: text("admission_id") },
+    { param: "hostel", get: text("hostel") },
+  ],
   late_entry: [
     { param: "name", get: text("name") },
     { param: "property", get: text("property") },
