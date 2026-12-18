@@ -544,6 +544,14 @@ const MSG91_WHATSAPP_PARAMS: Record<
     { param: "admission_id", get: text("admission_id") },
     { param: "hostel", get: text("hostel") },
   ],
+  // return_by arrives already formatted by the caller (date + time, e.g. "17 Dec, 02:30 PM" /
+  // toLocaleString); passed through as-is rather than re-parsed through date(), which would drop
+  // the time component.
+  gate_pass_approved: [
+    { param: "name", get: text("name") },
+    { param: "pass_id", get: text("pass_id") },
+    { param: "return_by", get: text("return_by") },
+  ],
   late_entry: [
     { param: "name", get: text("name") },
     { param: "property", get: text("property") },

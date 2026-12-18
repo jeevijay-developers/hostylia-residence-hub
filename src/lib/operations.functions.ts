@@ -340,19 +340,30 @@ export const decideGatePass = createServerFn({ method: "POST" })
                 minute: "2-digit",
               })
             : "-";
+          const gatePassVariables = {
+            name: student?.full_name ?? "Student",
+            pass_id: gp.pass_number ?? gp.id.slice(0, 8),
+            return_by: returnBy,
+          };
           await dispatchNotification(supabase, {
             channel: "SMS",
             templateKey: "gate_pass_approved",
             recipient: { phone },
-            variables: {
-              name: student?.full_name ?? "Student",
-              pass_id: gp.pass_number ?? gp.id.slice(0, 8),
-              return_by: returnBy,
-            },
+            variables: gatePassVariables,
             eventType: "GATE_PASS_APPROVED",
             tenantId: gp.tenant_id,
             propertyId: gp.property_id,
             referenceId: gp.id,
+          });
+          await dispatchNotification(supabase, {
+            channel: "WHATSAPP",
+            templateKey: "gate_pass_approved",
+            recipient: { phone },
+            variables: gatePassVariables,
+            eventType: "GATE_PASS_APPROVED",
+            tenantId: gp.tenant_id,
+            propertyId: gp.property_id,
+            referenceId: `${gp.id}-whatsapp`,
           });
         }
       } catch (e) {
