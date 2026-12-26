@@ -3084,9 +3084,12 @@ export type Database = {
           created_by_user_id: string
           currency: string
           expires_at: string | null
+          gateway_checked_at: string | null
+          gateway_status: string | null
           id: string
           idempotency_key: string
           invoice_id: string | null
+          next_gateway_check_at: string | null
           property_id: string
           provider: string
           provider_order_ref: string
@@ -3102,9 +3105,12 @@ export type Database = {
           created_by_user_id: string
           currency?: string
           expires_at?: string | null
+          gateway_checked_at?: string | null
+          gateway_status?: string | null
           id?: string
           idempotency_key: string
           invoice_id?: string | null
+          next_gateway_check_at?: string | null
           property_id: string
           provider: string
           provider_order_ref: string
@@ -3119,9 +3125,12 @@ export type Database = {
           created_by_user_id?: string
           currency?: string
           expires_at?: string | null
+          gateway_checked_at?: string | null
+          gateway_status?: string | null
           id?: string
           idempotency_key?: string
           invoice_id?: string | null
+          next_gateway_check_at?: string | null
           property_id?: string
           provider?: string
           provider_order_ref?: string
@@ -3787,6 +3796,7 @@ export type Database = {
           decision_reason: string | null
           expected_completion_at: string | null
           failure_reason: string | null
+          gateway_refund_id: string | null
           id: string
           initiated_at: string
           initiated_by: string
@@ -3826,6 +3836,7 @@ export type Database = {
           decision_reason?: string | null
           expected_completion_at?: string | null
           failure_reason?: string | null
+          gateway_refund_id?: string | null
           id?: string
           initiated_at?: string
           initiated_by: string
@@ -3864,6 +3875,7 @@ export type Database = {
           decision_reason?: string | null
           expected_completion_at?: string | null
           failure_reason?: string | null
+          gateway_refund_id?: string | null
           id?: string
           initiated_at?: string
           initiated_by?: string
@@ -5519,6 +5531,10 @@ export type Database = {
         Args: { _property_id: string; _tenant_id: string }
         Returns: boolean
       }
+      can_process_refunds: {
+        Args: { _property_id: string; _tenant_id: string; _user_id: string }
+        Returns: boolean
+      }
       can_read_profile_avatar: {
         Args: { p_owner_folder: string }
         Returns: boolean
@@ -5769,6 +5785,10 @@ export type Database = {
           total_count: number
         }[]
       }
+      fn_alert_payment_capture_health: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       fn_allocate_student_bed: {
         Args: {
           p_bed_id: string
@@ -5804,6 +5824,7 @@ export type Database = {
           decision_reason: string | null
           expected_completion_at: string | null
           failure_reason: string | null
+          gateway_refund_id: string | null
           id: string
           initiated_at: string
           initiated_by: string
@@ -5934,6 +5955,25 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      fn_claim_easebuzz_orders: {
+        Args: { p_env: string; p_limit?: number }
+        Returns: {
+          created_at: string
+          id: string
+          provider_order_ref: string
+          status: string
+        }[]
+      }
+      fn_claim_easebuzz_refunds: {
+        Args: { p_env: string; p_limit?: number }
+        Returns: {
+          easebuzz_id: string
+          gateway_refund_id: string
+          id: string
+          provider_refund_ref: string
+          provider_status: string
+        }[]
+      }
       fn_claim_refund_gateway_attempt: {
         Args: { p_refund_id: string; p_window_seconds?: number }
         Returns: boolean
@@ -6063,6 +6103,7 @@ export type Database = {
           decision_reason: string | null
           expected_completion_at: string | null
           failure_reason: string | null
+          gateway_refund_id: string | null
           id: string
           initiated_at: string
           initiated_by: string
@@ -6260,6 +6301,15 @@ export type Database = {
         Returns: undefined
       }
       fn_finish_background_jobs: { Args: { p_results: Json }; Returns: number }
+      fn_flag_external_refund: {
+        Args: {
+          p_amount_paise: number
+          p_gateway_refund_id: string
+          p_gateway_status: string
+          p_payment_id: string
+        }
+        Returns: boolean
+      }
       fn_format_property_time: {
         Args: { p_property_id: string; p_ts: string }
         Returns: string
@@ -6326,6 +6376,10 @@ export type Database = {
         }
         Returns: Json
       }
+      fn_invoke_easebuzz_reconcile: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       fn_invoke_notify_dispatch: {
         Args: Record<PropertyKey, never>
         Returns: undefined
@@ -6377,6 +6431,14 @@ export type Database = {
         }[]
       }
       fn_normalize_e164_phone: { Args: { p_phone: string }; Returns: string }
+      fn_note_payment_order_check: {
+        Args: {
+          p_gateway_status: string
+          p_not_paid: boolean
+          p_order_id: string
+        }
+        Returns: string
+      }
       fn_notification_opt_in: {
         Args: { p_kind: string; p_tenant_id: string; p_user_id: string }
         Returns: boolean
@@ -6575,6 +6637,7 @@ export type Database = {
           decision_reason: string | null
           expected_completion_at: string | null
           failure_reason: string | null
+          gateway_refund_id: string | null
           id: string
           initiated_at: string
           initiated_by: string
@@ -6793,6 +6856,7 @@ export type Database = {
           decision_reason: string | null
           expected_completion_at: string | null
           failure_reason: string | null
+          gateway_refund_id: string | null
           id: string
           initiated_at: string
           initiated_by: string
@@ -7007,6 +7071,7 @@ export type Database = {
           decision_reason: string | null
           expected_completion_at: string | null
           failure_reason: string | null
+          gateway_refund_id: string | null
           id: string
           initiated_at: string
           initiated_by: string
