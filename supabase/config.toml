@@ -5,6 +5,12 @@ project_id = "umznrrdqduynifpatslb"
 [functions.easebuzz-webhook]
 verify_jwt = false
 
+# Recovers payments whose webhook was missed. Two callers: the payer's app (the function resolves the
+# user's JWT itself) and pg_cron (fn_invoke_easebuzz_reconcile, x-hostylia-internal secret), so the gateway
+# JWT check is off; the function rejects everything else.
+[functions.easebuzz-reconcile]
+verify_jwt = false
+
 [functions.send-sms-hook]
 verify_jwt = false
 

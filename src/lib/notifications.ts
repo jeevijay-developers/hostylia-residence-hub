@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
@@ -20,6 +20,17 @@ interface ComplaintResolvedPayload {
   complaint_id?: string;
   complaint_number?: string;
   resolved_by_label?: string | null;
+}
+
+/**
+ * What a new notification makes stale besides the bell. A payment or refund recorded while the fees
+ * screens are open (the webhook landed after the payer closed the confirmation) refreshes them, as on
+ * mobile.
+ */
+function staleKeysFor(eventType: string): QueryKey[] {
+  return /^(PAYMENT|REFUND|FEE)_/.test(eventType)
+    ? [["my-notifications"], ["student-invoices"], ["student-payments"]]
+    : [["my-notifications"]];
 }
 
 /** How long the "Complaint Resolved" toast stays up before auto-dismissing. */
@@ -120,7 +131,8 @@ export function useMyNotifications() {
             ({ payload }: { payload: unknown }) => {
               // Ids-only hint; everything shown is re-read through RLS.
               const msg = notificationBroadcastSchema.safeParse(payload);
-              batcher.schedule([["my-notifications"]]);
+              const isNew = msg.success && msg.data.op === "INSERT";
+              batcher.schedule(staleKeysFor(isNew ? msg.data.event_type : ""));
               if (!msg.success || msg.data.op !== "INSERT") return;
               if (msg.data.event_type !== "COMPLAINT_RESOLVED") return;
               void supabase
@@ -148,13 +160,12 @@ export function useMyNotifications() {
             filter: `recipient_user_id=eq.${uid}`,
           },
           (payload) => {
-            batcher.schedule([["my-notifications"]]);
-
             // Newly-arrived "your complaint got resolved" notification — surface
             // it as a toast right away instead of making the admin dig into the
             // bell to notice it. Every other notification keeps its existing
             // bell-only behaviour.
             const row = payload.new as NotificationRow;
+            batcher.schedule(staleKeysFor(row.event_type));
             if (row.event_type !== "COMPLAINT_RESOLVED") return;
             showComplaintResolved((row.payload ?? {}) as ComplaintResolvedPayload);
           },

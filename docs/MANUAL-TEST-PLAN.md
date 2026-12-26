@@ -24,7 +24,7 @@
   routes, expired-auth handling — across HOSTEL_ADMIN, WARDEN (default perms), WARDEN (customized
   perms), ACCOUNTANT, STUDENT, PARENT.
 - **Out of scope for this pass**: SUPER_ADMIN panel, public marketing site, native payment gateway
-  certification (Razorpay live mode) — these need their own staging-only test plans.
+  certification (Easebuzz live mode) — these need their own staging-only test plans.
 
 ### 1.2 Known unknowns going in (carried over from the audits — verify, don't assume)
 These were flagged "Unverified" or "Potential issue" in the prior audits. Treat every related test
@@ -45,7 +45,8 @@ case below as **primary verification targets**, not confirmed bugs:
 ### 1.3 Environment readiness (do this before any test below)
 - [ ] Confirm you are testing against a **staging/sandbox Supabase project**, NOT production — this
   is mandatory before any write, payment, refund, or notification test.
-- [ ] Confirm Razorpay is in **test mode** (test API keys), not live keys.
+- [ ] Confirm the staging Supabase project has `EASEBUZZ_ENV=test` with the Easebuzz **test** key and salt.
+  Production runs `EASEBUZZ_ENV=prod`: a checkout there takes real money. Never switch production to `test`.
 - [ ] Confirm SMS/Email providers (MSG91/Resend) are either disabled, pointed at a sandbox, or that
   test phone/email addresses are used — never a real guardian's phone/email.
 - [ ] Have at least 2 separate test tenants provisioned (for tenant-isolation tests in Section 4).
@@ -70,7 +71,7 @@ case below as **primary verification targets**, not confirmed bugs:
 | 8 | PARENT accounts | 2+ | one correctly linked via `student_guardians` with `portal_access_enabled=true`, one with a REVOKED/unlinked link (for negative tests) |
 | 9 | Dummy fee plan | 1+ | with 2+ components (e.g. Room Rent + Mess Fee) |
 | 10 | Dummy invoices | 3+ | one unpaid, one partially paid, one fully paid |
-| 11 | Dummy payments | 2+ | at least one via test-mode Razorpay checkout, one manual/cash entry |
+| 11 | Dummy payments | 2+ | at least one via a test-mode Easebuzz checkout (staging), one manual/cash entry |
 | 12 | Dummy complaints | 3+ | one anonymous, one assigned, one resolved (to test reopen) |
 | 13 | Dummy gate passes | 3+ | one PENDING_PARENT, one PENDING_WARDEN, one fully APPROVED |
 | 14 | Dummy visitors | 2+ | one checked-in-not-out, one fully checked-out |
@@ -164,8 +165,9 @@ a separate pass — unless marked "Cleanup: N/A (read-only)".
 |---|---|---|---|---|---|---|
 | ADM-PAY-001 | Record a manual/cash payment against an invoice | P0 | 1. Open unpaid invoice 2. Record manual payment for full amount | Invoice flips to Paid, payment appears in Payments history | — | Admin only |
 | ADM-PAY-002 | Record a partial payment | P1 | 1. Record payment less than invoice total | Invoice status → Partially Paid, remaining balance correctly computed | Verify balance = total − sum(payments), not a hardcoded value | Admin only |
-| ADM-PAY-003 | **[Money rule]** Online payment success is only via verified webhook | P0 | 1. In staging, complete a test-mode Razorpay checkout 2. Before the webhook fires (if you can pause it), check invoice status 3. After webhook fires, recheck | Invoice/payment must NOT flip to Paid purely from the browser redirect — only after the signed webhook is processed | This directly tests the money rule in CLAUDE.md: "never trust a browser redirect as proof of payment." Needs staging with webhook visibility (dev/QA collaboration). | Admin/Student/Parent initiating payment |
+| ADM-PAY-003 | **[Money rule]** Online payment success is only confirmed by the server | P0 | 1. In staging, complete a test-mode Easebuzz checkout 2. Before the webhook arrives (if you can pause it), check invoice status 3. After it arrives, recheck 4. Repeat with the webhook blocked and press "Check again" | Invoice/payment must NOT flip to Paid purely from the browser redirect — only after the hash-checked webhook is processed, or after the server has confirmed the payment with Easebuzz's status API (`easebuzz-reconcile`) | This directly tests the money rule in CLAUDE.md: "never trust a browser redirect as proof of payment." Needs staging with webhook visibility (dev/QA collaboration). | Admin/Student/Parent initiating payment |
 | ADM-PAY-004 | Negative: duplicate payment prevention | P0 | 1. Attempt to replay/resubmit the same payment webhook event (ask dev to resend a captured test webhook payload) | Second attempt must be a no-op (idempotency key / `webhook_events` dedup), not a duplicate payment record | Needs dev/staging collaboration — mark Blocked if you can't safely replay a webhook yourself | N/A |
+| ADM-PAY-005 | Payment that needs review | P1 | 1. In staging, pay one invoice from two open checkouts 2. Open the notification | Payments opens; the second payment has a "Needs review" badge with the reason; the "Needs review" filter lists it | `payments.metadata.needs_reconciliation` | Admin, Accountant |
 
 #### 3.6.4 PnL / Revenue &amp; Refunds
 
@@ -175,6 +177,8 @@ a separate pass — unless marked "Cleanup: N/A (read-only)".
 | ADM-FIN-002 | Page does NOT mislabel as full P&amp;L | P2 | 1. Open the PnL page | Page title/labels should say "Revenue &amp; Collections" or similar, not claim to be a full P&amp;L (per CLAUDE.md, collections-only ≠ P&amp;L without approved expenses) | Confirm label language | Admin only |
 | ADM-REFUND-001 | Approve a refund request | P0 | 1. Have a Warden/Accountant submit a refund request (maker) 2. As Admin (checker), approve it | Refund approved, status changes, reason/approver recorded distinctly from the initiator | **Maker-checker**: confirm initiator ≠ approver is enforced — if the same user who submitted can also approve, that's a P0 finding | Admin approves; Warden/Accountant submit only |
 | ADM-REFUND-002 | Negative: Admin tries to approve their OWN submitted refund | P0 | 1. As Admin, submit a refund request yourself 2. Try to approve it | Should be blocked — maker ≠ checker must hold even for Admin | Verify this isn't silently allowed because Admin is "superset" | Admin only, but self-approval must be denied |
+| ADM-REFUND-003 | Deposit refund: clearance, then approval | P0 | 1. Start a deposit refund from a move-out 2. Open Revenue &amp; Collections as Admin, or the Daily Brief as a Warden with "Refund clearance" on 3. Confirm clearance 4. As an Admin who did not raise it, approve | Status goes Awaiting clearance, Awaiting approval, Approved. Rejecting the clearance needs a reason | The Warden card shows only while a refund waits for clearance | Admin, or Warden with `refund_verification` |
+| ADM-REFUND-004 | Record the payout of an offline refund | P0 | 1. Approve a refund of a cash payment 2. In Refund history press Record payout 3. Enter a reference | Refund is Completed with the reference, invoice and payment totals update. The button never shows for an online payment | An online refund is completed only by the gateway | Admin, or Accountant with Refunds; never a Warden |
 
 ### 3.7 Complaints
 
@@ -375,7 +379,7 @@ a separate pass — unless marked "Cleanup: N/A (read-only)".
 | FIN-005 | Voided invoice excluded from outstanding totals | P1 | Void an invoice, recheck any "total outstanding" figure | Voided amount must not count | — |
 | FIN-006 | No currency stored as float/text anywhere visible | P2 | Spot-check displayed amounts for rounding artifacts (e.g. ₹999.9999999) | Should always be clean 2-decimal INR display | Backed by paise-storage rule — rounding bugs at the display layer are still worth catching |
 | FIN-007 | Payment idempotency under replay | P0 | See ADM-PAY-004 | No duplicate payment from a replayed/duplicate webhook event | Requires staging webhook access |
-| FIN-008 | No card data ever stored/displayed | P0 | Review any payment-related screen/record for full PAN/CVV | Must never appear — Razorpay handles card data, Hostylia should never store it | Quick compliance check |
+| FIN-008 | No card data ever stored/displayed | P0 | Review any payment-related screen/record for full PAN/CVV | Must never appear — Easebuzz handles card data, Hostylia should never store it | Quick compliance check |
 
 ---
 

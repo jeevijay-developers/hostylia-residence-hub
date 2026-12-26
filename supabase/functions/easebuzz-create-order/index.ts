@@ -6,14 +6,21 @@
 //   { access_key, key, env, pay_url, txnid, amount_paise, currency, payment_order_id }
 //   or, in simulation mode, { simulated: true, payment_id, payment_number, amount_paise, currency }.
 //
-// The checkout result is NEVER proof of payment. Only the hash-verified easebuzz-webhook records money.
+// The checkout result is NEVER proof of payment. Money is recorded by the hash-verified easebuzz-webhook, or
+// from Easebuzz's status API (easebuzz-reconcile, and the check of earlier checkouts below).
+//
+// Before a new checkout, the invoice's recent open orders are looked up at Easebuzz: a payment that was
+// taken but not recorded yet is recorded now (400 "Invoice already paid"), one that is still in flight
+// answers 409, so nobody pays twice while waiting. If the lookup fails, the new checkout goes ahead.
 // Every call opens a fresh merchant txnid (an Easebuzz txnid is single-use), recorded as a PENDING
 // payment_orders row BEFORE the gateway call so a webhook can always find it.
-import { createClient } from "npm:@supabase/supabase-js@2.112.2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.112.2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { GENERIC_ERROR } from "../_shared/http.ts";
+import { checkOrderAtGateway, type OrderCheck, orderIsForEnv } from "../_shared/easebuzz-record.ts";
 import {
   cleanText,
+  type EasebuzzConfig,
   easebuzzConfig,
   initiatePayment,
   missingConfigMessage,
@@ -24,6 +31,15 @@ import {
 
 const ORDER_LIMIT = 10;
 const ORDER_WINDOW_SECONDS = 600;
+
+/** Earlier checkouts of the same invoice that are looked up before a new one is opened. */
+const EARLIER_ORDERS_MAX = 3;
+const EARLIER_ORDERS_WINDOW_MS = 60 * 60_000;
+const EARLIER_ORDER_TIMEOUT_MS = 6_000;
+/** "initiated" may also be an abandoned bank page, so it only blocks while it can still be live. */
+const INITIATED_BLOCKS_MS = 10 * 60_000;
+
+const UNAVAILABLE = "Online payment is not available right now.";
 
 /**
  * Invoice statuses that may be paid online. VOID (cancelled), DRAFT (never issued), PAID and REFUNDED
@@ -83,22 +99,24 @@ Deno.serve(async (req) => {
     if (!studentRow) return json({ error: "Invoice not found" }, 404, cors);
 
     let allowed = studentRow.profile_id === userId;
+    let guardianPhone: string | null = null;
     if (!allowed) {
       // B17: a profile can hold guardian rows in several tenants. Consider every live, portal-enabled
       // guardian row of the caller in the invoice's tenant.
       const { data: guardianRows, error: gErr } = await admin
         .from("guardians")
-        .select("id")
+        .select("id, phone")
         .eq("profile_id", userId)
         .eq("tenant_id", inv.tenant_id)
         .eq("portal_access_enabled", true)
         .is("deleted_at", null);
       if (gErr) return json({ error: "Internal error" }, 500, cors);
-      const guardianIds = (guardianRows ?? []).map((g: { id: string }) => g.id);
+      const guardians: { id: string; phone: string | null }[] = guardianRows ?? [];
+      const guardianIds = guardians.map((g) => g.id);
       if (guardianIds.length > 0) {
         const { data: links, error: lErr } = await admin
           .from("student_guardians")
-          .select("id")
+          .select("guardian_id")
           .in("guardian_id", guardianIds)
           .eq("student_id", inv.student_id)
           .eq("tenant_id", inv.tenant_id)
@@ -107,7 +125,9 @@ Deno.serve(async (req) => {
           .is("unlinked_at", null)
           .limit(1);
         if (lErr) return json({ error: "Internal error" }, 500, cors);
-        allowed = (links ?? []).length > 0;
+        const link = links?.[0];
+        allowed = !!link;
+        guardianPhone = guardians.find((g) => g.id === link?.guardian_id)?.phone ?? null;
       }
     }
     if (!allowed) return json({ error: "Forbidden" }, 403, cors);
@@ -197,19 +217,26 @@ Deno.serve(async (req) => {
     // --- End simulation mode --------------------------------------------
 
     const cfg = easebuzzConfig();
-    if (!cfg) return json({ error: missingConfigMessage() }, 503, cors);
+    if (!cfg) {
+      console.error("[easebuzz-create-order]", missingConfigMessage());
+      return json({ error: UNAVAILABLE }, 503, cors);
+    }
 
     const { data: withinLimit, error: rlErr } = await admin.rpc("check_rate_limit", {
       p_bucket_key: `easebuzz-order:${userId}`,
       p_limit: ORDER_LIMIT,
       p_window_seconds: ORDER_WINDOW_SECONDS,
     });
-    if (rlErr) return json({ error: "Rate limit check failed" }, 503, cors);
+    if (rlErr) {
+      console.error("[easebuzz-create-order] check_rate_limit failed", rlErr.message);
+      return json({ error: UNAVAILABLE }, 503, cors);
+    }
     if (!withinLimit) {
       return json({ error: "Too many payment attempts. Please wait and try again." }, 429, cors);
     }
 
-    // Payer details (Easebuzz requires name, email and phone): the caller's profile, then the student.
+    // Payer details (Easebuzz requires name, email and phone): the caller's profile, then the guardian
+    // record behind the caller's link (phone only), then the student.
     const { data: payer } = await admin
       .from("profiles")
       .select("full_name, email, phone")
@@ -220,11 +247,27 @@ Deno.serve(async (req) => {
       [payer?.email, studentRow.email].find(
         (e): e is string => typeof e === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim()),
       ) ?? "payments@hostylia.com";
-    const phone = normalizePhone(payer?.phone) ?? normalizePhone(studentRow.phone);
+    const phone =
+      normalizePhone(payer?.phone) ??
+      normalizePhone(guardianPhone) ??
+      normalizePhone(studentRow.phone);
     if (!phone) {
       return json(
         { error: "Add a 10-digit mobile number to your profile before paying online." },
         422,
+        cors,
+      );
+    }
+
+    const earlier = await checkEarlierOrders(admin, cfg, inv.id);
+    if (earlier === "paid") return json({ error: "Invoice already paid" }, 400, cors);
+    if (earlier === "confirming") {
+      return json(
+        {
+          error:
+            "A payment for this invoice is being confirmed. Please wait a few minutes before paying again.",
+        },
+        409,
         cors,
       );
     }
@@ -308,6 +351,61 @@ Deno.serve(async (req) => {
     return json({ error: GENERIC_ERROR }, 500, cors);
   }
 });
+
+/**
+ * Looks up the invoice's recent open checkouts at Easebuzz, in parallel and bounded. "preinitiated" (opened,
+ * nothing paid), dropped and failed ones never block a new checkout; neither does a failed lookup.
+ */
+async function checkEarlierOrders(
+  admin: SupabaseClient,
+  cfg: EasebuzzConfig,
+  invoiceId: string,
+): Promise<"paid" | "confirming" | "clear"> {
+  const { data, error } = await admin
+    .from("payment_orders")
+    .select("id, provider_order_ref, idempotency_key, created_at")
+    .eq("invoice_id", invoiceId)
+    .eq("provider", "easebuzz")
+    .eq("status", "PENDING")
+    .gte("created_at", new Date(Date.now() - EARLIER_ORDERS_WINDOW_MS).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(EARLIER_ORDERS_MAX);
+  if (error) {
+    console.warn("[easebuzz-create-order] earlier orders lookup failed", error.message);
+    return "clear";
+  }
+  const orders = (data ?? []).filter((o) => orderIsForEnv(o.idempotency_key, cfg.env));
+  const checks = await Promise.all(
+    orders.map(async (o): Promise<{ check: OrderCheck; ageMs: number }> => {
+      const ageMs = Date.now() - Date.parse(o.created_at);
+      try {
+        const check = await checkOrderAtGateway(
+          admin,
+          cfg,
+          o,
+          "easebuzz-create-order",
+          EARLIER_ORDER_TIMEOUT_MS,
+        );
+        return { check, ageMs };
+      } catch (e) {
+        console.warn(
+          "[easebuzz-create-order] earlier order check failed",
+          e instanceof Error ? e.message : e,
+        );
+        return { check: { state: "unavailable" }, ageMs };
+      }
+    }),
+  );
+  if (checks.some(({ check }) => check.state === "paid")) return "paid";
+  const inFlight = checks.some(
+    ({ check, ageMs }) =>
+      check.state === "pending" ||
+      // Easebuzz says paid but we could not record it: staff are told, and a second payment must not start.
+      check.state === "unrecorded" ||
+      (check.state === "initiated" && ageMs < INITIATED_BLOCKS_MS),
+  );
+  return inFlight ? "confirming" : "clear";
+}
 
 function json(body: unknown, status = 200, extra: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {

@@ -1,16 +1,16 @@
 # Web App — Before Launch Checklist
 
-**Checked: 49 / 78**
+**Checked: 41 / 60**
 
-SMS provider: **MSG91** (Auth Send SMS hook + `send-notification`). Payments: **Razorpay TEST** (`rzp_test_…` only — live mode not enabled). Evidence is from `hostylia-residence-hub` source, `.gitignore`, and browser checks in this workspace. Production Edge **secret write/deploy** from this machine’s CLI returned **403 Access Control** — Dashboard Owner must apply secrets and redeploy functions.
+SMS provider: **MSG91** (Auth Send SMS hook + `send-notification`). Payments: **Easebuzz, live** since 2026-12-17 (`EASEBUZZ_ENV=prod` on the production Supabase project). The 2026-12-26 payment hardening is written but **not deployed**. Payment and secrets items were updated on 2026-12-26 from the repo and `docs/MEMORY.md`; the other items keep their earlier evidence (source, `.gitignore`, browser checks).
 
 ## What's blocking 100%
 
-1. **Supabase Edge secrets + function deploy** — local gitignored env has TEST Razorpay + MSG91 auth key; CLI `supabase secrets set` / `functions deploy` is 403. Owner must set secrets in Dashboard (or CLI with Owner token) and deploy `send-sms-hook`, `send-notification`, `razorpay-create-order`.
+1. **Payment hardening not deployed** — two migrations, four Edge Functions, then the web app, in the order given in section 6.
 2. **Awaiting JIO DLT / MSG91 approved template list from operator** — do not invent DLT TE ids. Env slots are ready (`MSG91_TEMPLATE_*`, `MSG91_DLT_TE_ID`, `MSG91_SENDER_ID`).
-3. **`RAZORPAY_WEBHOOK_SECRET`** — not provided. Create a **TEST** webhook in Razorpay Dashboard pointing at `razorpay-webhook`; put the HMAC secret in Edge secrets only. Capture is webhook-only.
-4. **Auth `site_url` is still `https://hostylia-residence-hub.vercel.app`** — add/confirm custom domain `https://hostylia.com` as primary Site URL in Supabase Auth after DNS. `additional_redirect_urls` now includes hostylia.com in `supabase/config.toml` (push config with Owner).
-5. **Leftover Edge stub `create-razorpay-order`** — returns 501 “integration pending”; `verify_jwt` is false. Disable/delete so it is not a production path.
+3. **No live proof yet** — one real payment and one real refund must be followed from checkout to receipt, and `fn_payment_capture_health` must come back empty (section 6).
+4. **`EASEBUZZ_ENV` must stay `prod` on the production project** (`umznrrdqduynifpatslb`). Any other value, or none, sends payers to the Easebuzz **test** gateway and rejects the webhooks of live payments. Re-check it after every change to the Edge secrets. A local secrets file with `EASEBUZZ_ENV=test` must never be uploaded in bulk (see "Edge secrets").
+5. **`APP_URL` on Vercel** — set it to `https://www.hostylia.com`, so invite and password links always use the public address.
 6. **No in-repo JS/TS E2E runner**; this pass is browser + code inspection. Seeded `__DEV__` / `DEV_TEST_LOGIN_*` accounts must stay off in production.
 7. **Legal counsel** review of `/privacy`, `/terms`, `/account-deletion`.
 8. Historic MEMORY defects (dashboard KPI stubs, scheduled notices, invoice catch-up, etc.) — treat as product debt, not “secrets missing.”
@@ -20,7 +20,7 @@ SMS provider: **MSG91** (Auth Send SMS hook + `send-notification`). Payments: **
 ## 1. Reproduction (another machine)
 
 - [x] `.env` is gitignored (`.gitignore`: `.env`, `.env.*`, `!.env.example`)
-- [x] `.env.example` lists **names only** (empty values) for Vite, server Supabase, MSG91, Razorpay, Resend/Twilio
+- [x] `.env.example` lists **names only** (empty values), split into browser, web server and Edge Function names
 - [x] Copy `.env.example` → `.env`; fill from password manager / Supabase Dashboard (never commit `.env`)
 - [x] Install: `bun install` then `bun run dev` (Vite / TanStack Start)
 - [x] Required **client** names: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`
@@ -30,27 +30,27 @@ SMS provider: **MSG91** (Auth Send SMS hook + `send-notification`). Payments: **
 
 ### Edge secrets (Dashboard or CLI with Owner role)
 
-Do **not** put values in this file. From a gitignored env file:
+Do **not** put values in this file.
 
-**PowerShell (Windows):**
+**Do not run `supabase secrets set --env-file …` against production.** It uploads every line of the local file, including `EASEBUZZ_ENV`, and a local `test` value there switches live checkout to the test gateway. Set one name at a time instead (same command in PowerShell and Bash):
+
+```bash
+supabase secrets set NAME=value --project-ref umznrrdqduynifpatslb
+```
+
+Or use **Dashboard → Project Settings → Edge Functions → Secrets**. After any change, check that `EASEBUZZ_ENV` is still `prod`. `supabase secrets list` shows only digests, so compare it with the SHA-256 of the word `prod`, or set `EASEBUZZ_ENV=prod` again.
+
+SMS functions (the hook secret must be in the shell when they are deployed; copy the existing value from Dashboard → Authentication → Hooks and do not generate a new one for production unless you change both sides):
 
 ```powershell
 cd D:\Projects\Hostylia\hostylia-residence-hub
-.\scripts\generate-sms-hook-secret.ps1 -WriteFunctionsEnv
-# Add the printed SEND_SMS_HOOK_SECRET to .env.supabase-secrets (with MSG91 + Razorpay keys)
-supabase secrets set --env-file .env.supabase-secrets --project-ref umznrrdqduynifpatslb
-$env:SEND_SMS_HOOK_SECRET = (Get-Content supabase\functions\.env | Where-Object { $_ -match '^SEND_SMS_HOOK_SECRET=' }) -replace '^SEND_SMS_HOOK_SECRET=',''
-supabase functions deploy send-sms-hook send-notification razorpay-create-order razorpay-webhook --project-ref umznrrdqduynifpatslb
+$env:SEND_SMS_HOOK_SECRET = "<value from Dashboard>"
+supabase functions deploy send-sms-hook send-notification --project-ref umznrrdqduynifpatslb
 ```
 
-**Bash:**
+Payment functions: see the deployment order in section 6.
 
-```bash
-supabase secrets set --env-file .env.supabase-secrets --project-ref umznrrdqduynifpatslb
-supabase functions deploy send-sms-hook send-notification razorpay-create-order razorpay-webhook --project-ref umznrrdqduynifpatslb
-```
-
-Names to set on Edge: `MSG91_AUTH_KEY`, `MSG91_SENDER_ID`, `MSG91_TEMPLATE_*` (when operator pastes Flow ids), `MSG91_DLT_TE_ID`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `SEND_SMS_HOOK_SECRET` (must match `supabase/config.toml` `[auth.hook.send_sms]` — copy from Dashboard Auth hook if it already exists; do not rotate blindly).
+Names to set on Edge: `MSG91_AUTH_KEY`, `MSG91_SENDER_ID`, `MSG91_TEMPLATE_*` (when operator pastes Flow ids), `MSG91_DLT_TE_ID`, `EASEBUZZ_ENV`, `EASEBUZZ_PRODUCTION_KEY`, `EASEBUZZ_PROD_SALT_KEY` (plus `EASEBUZZ_TEST_KEY` and `EASEBUZZ_TEST_SALT_KEY` for a test environment), optional `EASEBUZZ_RETURN_URL`, `INTERNAL_FUNCTION_SECRET` (the same value must be in Supabase Vault for the cron jobs), `SEND_SMS_HOOK_SECRET` (must match `supabase/config.toml` `[auth.hook.send_sms]`). The full list is in `.env.example`.
 
 #### Troubleshooting CLI errors
 
@@ -59,7 +59,7 @@ Names to set on Edge: `MSG91_AUTH_KEY`, `MSG91_SENDER_ID`, `MSG91_TEMPLATE_*` (w
 | `Your account does not have the necessary privileges` on `secrets set` | Logged-in Supabase user is **not** Owner/Developer on project `hostylia-db` (`umznrrdqduynifpatslb`). `supabase projects list` must show that project. | `supabase login` with the Hostylia org account, or get invited in org `clkkmzxdrptlwpiqvoxq`. Or set secrets in **Dashboard → Project Settings → Edge Functions → Secrets**. |
 | `SEND_SMS_HOOK_SECRET` unset / `auth.hook.send_sms.secrets must be formatted as v1,whsec_…` on `functions deploy` | Hook secret missing from shell or `supabase/functions/.env` before deploy. | Run `.\scripts\generate-sms-hook-secret.ps1 -WriteFunctionsEnv` or copy existing hook secret from Dashboard → Authentication → Hooks. Set `$env:SEND_SMS_HOOK_SECRET` in the same PowerShell session before deploy. |
 
-Never: `VITE_MSG91_*`, Razorpay secret in Vite, MSG91 key in mobile `app.json`.
+Never: `VITE_MSG91_*`, an Easebuzz key or salt in Vite or in the mobile app, MSG91 key in mobile `app.json`.
 
 ---
 
@@ -68,7 +68,9 @@ Never: `VITE_MSG91_*`, Razorpay secret in Vite, MSG91 key in mobile `app.json`.
 - [x] Public marketing + app on HTTPS (Vercel + intended `hostylia.com`)
 - [x] No `http://` cleartext as production Site URL
 - [x] Sitemap `BASE_URL` is `https://hostylia.com`
-- [ ] *Custom domain is the Auth Site URL (currently Vercel app URL in `config.toml`)*
+- [x] Custom domain is the Auth Site URL in `supabase/config.toml` (`https://www.hostylia.com`)
+- [ ] *Owner: the Supabase Dashboard shows the same Site URL*
+- [ ] *Owner: `APP_URL=https://www.hostylia.com` is set in Vercel*
 - [x] Localhost kept only in `additional_redirect_urls` for `bun run dev`
 
 ---
@@ -78,7 +80,7 @@ Never: `VITE_MSG91_*`, Razorpay secret in Vite, MSG91 key in mobile `app.json`.
 - [x] `/privacy` (`src/routes/privacy.tsx`)
 - [x] `/terms` (`src/routes/terms.tsx`)
 - [x] `/account-deletion` (`src/routes/account-deletion.tsx`) + footer + sitemap
-- [x] Subprocessors named (Razorpay, MSG91) on deletion/privacy copy
+- [x] Subprocessors named (payment gateway, MSG91) on deletion/privacy copy
 - [ ] *Counsel review*
 - [x] Production `https://www.hostylia.com/account-deletion` live (browser this pass). Local `/privacy` `/terms` `/account-deletion` all render. Vercel `…vercel.app/privacy` also live.
 
@@ -131,20 +133,27 @@ Code still has **older MSG91 Flow id fallbacks** in `supabase/functions/_shared/
 
 ---
 
-## 6. Razorpay (TEST only)
+## 6. Easebuzz (live)
 
-- [x] Checkout uses `key_id` returned by `razorpay-create-order` (not hardcoded in web UI)
-- [x] Order reuse / idempotency for same invoice + balance (`payment_orders` PENDING)
-- [x] Webhook HMAC + `webhook_events` idempotency (`razorpay-webhook`)
-- [x] Mobile public Key ID only (`EXPO_PUBLIC_RAZORPAY_KEY_ID` in gitignored `.env`)
-- [x] Live `rzp_live_` **not** enabled
-- [ ] *Edge `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` set in production project (403 from this CLI)*
-- [ ] *TEST webhook + `RAZORPAY_WEBHOOK_SECRET`*
-- [ ] *Student/parent Pay now → Checkout opens with test key; test card documented by Razorpay; paid only after webhook*
-- [ ] *Disable leftover `create-razorpay-order` 501 stub*
-- [x] In-product refunds are maker-checker in DB — **no** Razorpay Refunds API yet (MEMORY)
+A payment counts as paid only when the server has recorded it: from the hash-checked webhook, or from Easebuzz's own status API (`easebuzz-reconcile`). The browser or app returning from checkout proves nothing.
 
-Razorpay test cards (public docs, not secrets): see [Razorpay test cards](https://razorpay.com/docs/payments/payments/test-card-details/). Success is **not** the Checkout callback.
+- [x] The merchant key and salt are Edge secrets only; checkout gets what it needs from `easebuzz-create-order`
+- [x] The webhook checks the reverse hash and the merchant key, and `webhook_events` makes a repeat harmless
+- [x] Live Transaction and Refund webhooks saved in the Easebuzz dashboard as `https://www.hostylia.com/api/easebuzz/webhook` (owner, 2026-12-17)
+- [x] `EASEBUZZ_ENV=prod` on the production Supabase project (2026-12-17; re-check after any secrets change)
+- [x] Old `razorpay-*` functions and `RAZORPAY_*` secrets deleted (2026-12-17)
+- [x] Refunds: maker-checker, then `easebuzz-refund` for online payments; "Record payout" for cash, cheque and bank payments
+- [ ] *Deploy the 2026-12-26 hardening in this order:*
+  1. *migrations `20261226090000_easebuzz_reconcile.sql`, then `20261226090100_refund_processing_permission.sql`*
+  2. *`supabase functions deploy easebuzz-create-order easebuzz-webhook easebuzz-refund easebuzz-reconcile --project-ref umznrrdqduynifpatslb`*
+  3. *the web app, then the mobile build*
+- [ ] *`INTERNAL_FUNCTION_SECRET` has the same value in the Edge secrets and in Supabase Vault (the reconcile job runs every 5 minutes and needs it)*
+- [ ] *One small live payment: invoice paid, receipt available, notification received*
+- [ ] *One live refund of that payment: status reaches Completed, invoice corrected, money back on the payer's account*
+- [ ] *`select * from fn_payment_capture_health(7);` (SQL editor) returns no rows*
+- [ ] *One payment started and left unpaid: the invoice stays open and can be paid again*
+
+Test checkouts belong on a **separate staging Supabase project** with `EASEBUZZ_ENV=test` and the test key and salt. Never switch the production project to `test`, not even briefly.
 
 ---
 
@@ -161,7 +170,6 @@ Razorpay test cards (public docs, not secrets): see [Razorpay test cards](https:
 ## 8. Production placeholders / mocks
 
 - [x] Student/admin payments go through Edge, not a fake paid flag
-- [ ] *Legacy `create-razorpay-order` stub still deployed (501)*
 - [ ] *Some admin KPI / attendance report stubs remain (MEMORY) — not secret-related but not “all production paths are live data”*
 
 ---
@@ -169,7 +177,7 @@ Razorpay test cards (public docs, not secrets): see [Razorpay test cards](https:
 ## 9. Mobile alignment (same backend)
 
 - [x] MSG91 key **not** in mobile `app.json` / `EXPO_PUBLIC_`
-- [x] Mobile `.env` / `.env.example`: Razorpay **Key ID** only; secrets stay on Edge
+- [x] The mobile app needs no payment key; the Easebuzz key and salt stay on Edge
 - [x] OTP still `send-sms-hook`
 
 ---
@@ -181,4 +189,4 @@ See MEMORY changelog for the dated pass. Summary:
 - [x] Public legal routes exist in repo
 - [x] Login UI (phone + email) exercised if the local/prod server was reachable
 - [ ] *Authenticated student/admin/payment capture* — no production credentials in docs; login blocked without operator accounts + working OTP
-- [x] SMS: no MSG91 blast; send path inspected; secrets local; Edge write 403
+- [x] SMS: no MSG91 blast; send path inspected

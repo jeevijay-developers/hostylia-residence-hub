@@ -18,6 +18,11 @@
  *   - hosted page: {pay}/pay/<access_key>
  *   - refund v2: POST form {dashboard}/transaction/v2/refund, hash key|merchant_refund_id|easebuzz_id|refund_amount|salt
  *   - refund status: POST {dashboard}/refund/v1/retrieve, hash key|easebuzz_id|salt
+ * Seen in the Easebuzz sandbox (2026-12-26): transaction status, POST form
+ *   {dashboard}/transaction/v2.1/retrieve, hash key|txnid|salt. Unknown txnid → {"status":false,"msg":
+ *   "Transaction not found."}; known → {"status":true,"msg":[{txnid, key, easepayid, amount:"10.0", status, …}]}.
+ *   Status "preinitiated" = checkout created or opened, nothing paid. The words after an attempt (success,
+ *   failure, userCancelled, dropped, pending, bounced, initiated) come from Easebuzz's kits.
  * NOT verified (docs.easebuzz.in refuses automated reads): the refund API / refund status response
  * JSON shape and refund status words. Parsing below is deliberately tolerant, and anything it does
  * not recognise is treated as "pending" (never completed, never failed).
@@ -162,15 +167,26 @@ export function parseGatewayBody(raw: string, contentType: string | null): Recor
     try {
       const obj: unknown = JSON.parse(trimmed);
       if (typeof obj === "object" && obj !== null) {
-        const flat = (o: Record<string, unknown>, into: Record<string, string>) => {
+        const lists: unknown[][] = [];
+        const flat = (o: object, into: Record<string, string>) => {
           for (const [k, v] of Object.entries(o)) {
             if (v === null || v === undefined) continue;
-            if (typeof v === "object") {
-              if (!Array.isArray(v)) flat(v as Record<string, unknown>, into);
-            } else into[k] = String(v);
+            if (Array.isArray(v)) lists.push(v);
+            else if (typeof v === "object") flat(v, into);
+            else into[k] = String(v);
           }
         };
-        flat(obj as Record<string, unknown>, out);
+        if (Array.isArray(obj)) lists.push(obj);
+        else flat(obj, out);
+        // The first object of each list (a refund notification may carry only `refunds: [{…}]`). It fills
+        // gaps and never replaces a field the body itself has.
+        for (const list of lists.slice(0, 5)) {
+          const first = list.find((v) => typeof v === "object" && v !== null && !Array.isArray(v));
+          if (typeof first !== "object" || first === null) continue;
+          const extra: Record<string, string> = {};
+          flat(first, extra);
+          for (const [k, v] of Object.entries(extra)) if (!(k in out)) out[k] = v;
+        }
         return out;
       }
     } catch {
@@ -268,6 +284,107 @@ export async function initiatePayment(
         ? j.data
         : `gateway HTTP ${r.status}`;
   return { ok: false, message };
+}
+
+/** What a transaction status word means for us. */
+export type TransactionState =
+  /** The money was taken. */
+  | "success"
+  /** A definite failure or cancellation. */
+  | "failed"
+  /** Checkout created, opened or abandoned: nothing is known to be paid, nothing is in flight. */
+  | "open"
+  /** Handed to the bank; becomes success, failure or dropped. */
+  | "initiated"
+  /** The bank has not decided yet. Unknown words are treated like this too. */
+  | "pending";
+
+export function transactionState(status: string | null | undefined): TransactionState {
+  const s = (status ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]/g, "");
+  if (s === "success") return "success";
+  if (["failure", "failed", "usercancelled", "usercanceled", "cancelled", "canceled"].includes(s)) {
+    return "failed";
+  }
+  if (["preinitiated", "dropped", "bounced"].includes(s)) return "open";
+  if (s === "initiated") return "initiated";
+  return "pending";
+}
+
+export type RetrieveResult =
+  | { kind: "found"; fields: Record<string, string> }
+  | { kind: "not_found" }
+  // Timeout, HTTP error or an answer we do not understand: no information, ask again later.
+  | { kind: "unavailable"; message: string };
+
+/**
+ * Reads the answer of transaction/v2.1/retrieve for one txnid. Only an entry with our txnid AND our
+ * merchant key counts. If the gateway lists several attempts, a success wins, then one still in flight.
+ */
+export function parseRetrieveResponse(json: unknown, txnid: string, key: string): RetrieveResult {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return { kind: "unavailable", message: "unexpected answer" };
+  }
+  const o = json as Record<string, unknown>;
+  const msg = o.msg ?? o.data;
+  if (typeof msg === "string") {
+    return /not\s+found/i.test(msg)
+      ? { kind: "not_found" }
+      : { kind: "unavailable", message: msg.slice(0, 200) };
+  }
+  const entries: Record<string, string>[] = [];
+  for (const item of Array.isArray(msg) ? msg : [msg]) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const fields: Record<string, string> = {};
+    for (const [k, v] of Object.entries(item)) {
+      if (["string", "number", "boolean"].includes(typeof v)) fields[k] = String(v);
+    }
+    if (fields.txnid === txnid && fields.key === key) entries.push(fields);
+  }
+  const rank: TransactionState[] = ["success", "pending", "initiated", "open", "failed"];
+  entries.sort(
+    (a, b) => rank.indexOf(transactionState(a.status)) - rank.indexOf(transactionState(b.status)),
+  );
+  const best = entries[0];
+  return best
+    ? { kind: "found", fields: best }
+    : { kind: "unavailable", message: "no entry with our txnid and merchant key" };
+}
+
+/** Server-to-server status of one of our transactions. */
+export async function retrieveTransaction(
+  cfg: EasebuzzConfig,
+  txnid: string,
+  timeoutMs = EASEBUZZ_TIMEOUT_MS,
+): Promise<RetrieveResult> {
+  const hash = await sha512Hex(`${cfg.key}|${txnid}|${cfg.salt}`);
+  const r = await postForm(
+    `${cfg.dashboardBase}/transaction/v2.1/retrieve`,
+    { key: cfg.key, txnid, hash },
+    timeoutMs,
+  );
+  if ("error" in r) return { kind: "unavailable", message: r.error };
+  if (r.status !== 200) return { kind: "unavailable", message: `gateway HTTP ${r.status}` };
+  return parseRetrieveResponse(r.json, txnid, cfg.key);
+}
+
+/**
+ * Reverse hash of a status API entry. The API answers over TLS to our own signed request, so the hash is a
+ * second check: "absent" is accepted, "mismatch" never is. The API writes the amount as "10.0" where the
+ * webhook writes "10.00", so the same amount in the two-decimal form is accepted as well.
+ */
+export async function checkEntryHash(
+  fields: Record<string, string>,
+  salt: string,
+): Promise<"ok" | "absent" | "mismatch"> {
+  if (!fields.hash?.trim()) return "absent";
+  if (await verifyReverseHash(fields, salt)) return "ok";
+  const paise = rupeesToPaise(fields.amount);
+  if (paise === null) return "mismatch";
+  const twoDecimals = { ...fields, amount: paiseToRupees(paise) };
+  return (await verifyReverseHash(twoDecimals, salt)) ? "ok" : "mismatch";
 }
 
 /** Phone for initiateLink: 10-digit Indian mobile from whatever the profile holds. */

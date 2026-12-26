@@ -13,12 +13,14 @@
 import { createClient } from "npm:@supabase/supabase-js@2.112.2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { easebuzzConfig, missingConfigMessage } from "../_shared/easebuzz.ts";
+import { saveGatewayRefundId } from "../_shared/easebuzz-record.ts";
 import {
   createOrFindGatewayRefund,
   fetchGatewayRefund,
   mapGatewayStatus,
   type GatewayResult,
 } from "../_shared/easebuzz-refund.ts";
+import { isMissingRpc } from "../_shared/http.ts";
 
 function json(body: unknown, status: number, cors: Record<string, string>) {
   return new Response(JSON.stringify(body), {
@@ -33,7 +35,10 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405, cors);
 
   const cfg = easebuzzConfig();
-  if (!cfg) return json({ error: missingConfigMessage() }, 503, cors);
+  if (!cfg) {
+    console.error("[easebuzz-refund]", missingConfigMessage());
+    return json({ error: "Online refunds are not available right now." }, 503, cors);
+  }
 
   let body: { refund_id?: string; action?: string };
   try {
@@ -56,21 +61,26 @@ Deno.serve(async (req) => {
   const userId = userRes?.user?.id;
   if (userErr || !userId) return json({ error: "Unauthorized" }, 401, cors);
 
-  // RLS: the caller must be able to read the refund; then it must be one they may manage.
+  // RLS: the caller must be able to read the refund; then it must be one they may pay out (Hostel Admin or
+  // Accountant; a Warden may only raise requests). select("*"): gateway_refund_id is absent before
+  // migration 20261226090000.
   const { data: refund } = await userClient
     .from("refunds")
-    .select(
-      "id, tenant_id, property_id, payment_id, refund_number, amount_paise, status, provider_refund_ref, attempt_count",
-    )
+    .select("*")
     .eq("id", refundId)
     .maybeSingle();
   if (!refund) return json({ error: "Refund not found" }, 404, cors);
-  const { data: canManage } = await userClient.rpc("can_manage_refunds", {
+  const scope = {
     _user_id: userId,
     _tenant_id: refund.tenant_id,
     _property_id: refund.property_id,
-  });
-  if (!canManage) return json({ error: "Not authorized to process refunds" }, 403, cors);
+  };
+  let { data: canProcess, error: permErr } = await userClient.rpc("can_process_refunds", scope);
+  if (isMissingRpc(permErr)) {
+    ({ data: canProcess, error: permErr } = await userClient.rpc("can_manage_refunds", scope));
+  }
+  if (permErr) console.error("[easebuzz-refund] permission check failed", permErr.message);
+  if (canProcess !== true) return json({ error: "Not authorized to process refunds" }, 403, cors);
 
   const { data: pay } = await admin
     .from("payments")
@@ -124,6 +134,7 @@ Deno.serve(async (req) => {
       );
     }
     const gw = result.refund;
+    await saveGatewayRefundId(admin, refund, gw.gatewayRefundId, "easebuzz-refund");
     const r = await record(mapGatewayStatus(gw.status), gw.id, gw.amountPaise, null);
     return json({ state: r?.status, gateway_status: gw.status }, 200, cors);
   };
@@ -142,6 +153,7 @@ Deno.serve(async (req) => {
           easebuzzId,
           refundId: refund.id,
           providerRef: refund.provider_refund_ref,
+          gatewayRefundId: refund.gateway_refund_id ?? null,
         }),
       );
     }
@@ -169,6 +181,7 @@ Deno.serve(async (req) => {
             easebuzzId,
             refundId: refund.id,
             providerRef: refund.provider_refund_ref,
+            gatewayRefundId: refund.gateway_refund_id ?? null,
           }),
         );
       }
@@ -185,18 +198,33 @@ Deno.serve(async (req) => {
       return json({ error: `Refund cannot be processed from status ${refund.status}` }, 409, cors);
     }
 
-    // The attempt number (bumped by start / claim above) names this attempt's merchant_refund_id.
-    const { data: fresh } = await admin
+    // The attempt number (bumped by start / claim above) names this attempt's merchant_refund_id. It must be
+    // the stored one: a wrong number could skip the look-up of an earlier attempt.
+    const { data: fresh, error: freshErr } = await admin
       .from("refunds")
       .select("attempt_count")
       .eq("id", refund.id)
       .maybeSingle();
+    const attempt = Number(fresh?.attempt_count);
+    if (freshErr || !Number.isInteger(attempt) || attempt < 1) {
+      throw new Error(`attempt_count unreadable: ${freshErr?.message ?? "missing"}`);
+    }
+    // select("*"): gateway_refund_id is absent before migration 20261226090000.
+    const { data: others, error: othersErr } = await admin
+      .from("refunds")
+      .select("*")
+      .eq("payment_id", refund.payment_id)
+      .neq("id", refund.id);
+    if (othersErr) throw new Error(`other refunds unreadable: ${othersErr.message}`);
     return await settle(
       await createOrFindGatewayRefund(cfg, {
         easebuzzId,
         amountPaise: refund.amount_paise,
         refundId: refund.id,
-        attempt: Number(fresh?.attempt_count ?? refund.attempt_count ?? 1),
+        attempt,
+        otherGatewayIds: (others ?? []).flatMap((o) =>
+          [o.gateway_refund_id, o.provider_refund_ref].filter((v) => typeof v === "string"),
+        ),
       }),
     );
   } catch (e) {

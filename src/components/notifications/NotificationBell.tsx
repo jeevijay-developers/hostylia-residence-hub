@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bell, BellOff, Check, CheckCheck, Loader2 } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, Check, CheckCheck, Loader2 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNowStrict } from "date-fns";
@@ -35,8 +35,8 @@ function isStaffGateRow(eventType: string, p: Record<string, unknown>) {
 }
 
 /**
- * Where a refund row opens. Rows carry who they are for (B24): a student's own request, the
- * property's wardens (deposit clearance), an accountant initiator (Refunds), else admins (Revenue
+ * Where a refund row opens (except deposit clearance, see handleItemClick). Rows carry who they are
+ * for (B24): a student's own request, a warden or accountant initiator (Refunds), else admins (Revenue
  * & Collections, admin.finance.pnl.tsx, which has no per-refund route). Rows from before B24 may
  * have no audience: the signed-in role decides, so an accountant never lands on an admin page.
  */
@@ -67,6 +67,17 @@ function isOwnPaymentRow(p: Record<string, unknown>) {
   return typeof p.payment_id === "string" && (p.audience === "STUDENT" || p.audience === "PARENT");
 }
 
+/** An online payment staff must check: a double payment, an outside refund, a stay not activated. */
+function isPaymentReviewRow(eventType: string, p: Record<string, unknown>) {
+  return eventType === "PAYMENT_NEEDS_RECONCILIATION" && typeof p.payment_id === "string";
+}
+
+/**
+ * Money alerts keep their full text in the bell (other rows are cut to one line). PAYMENT_CAPTURE_ALERT is
+ * for super admins and opens nothing: no super-admin page lists single payments.
+ */
+const MONEY_ALERTS = ["PAYMENT_NEEDS_RECONCILIATION", "PAYMENT_CAPTURE_ALERT"];
+
 /** SUBSCRIPTION_EXPIRING / SUBSCRIPTION_EXPIRED (B24) and GUARDIAN_LINK_REVIEW (B24, D-TAKEOVER). */
 function isAdminActionRow(p: Record<string, unknown>) {
   return (
@@ -79,6 +90,7 @@ function isClickable(eventType: string, p: Record<string, unknown>) {
   return (
     isStaffGateRow(eventType, p) ||
     isOwnPaymentRow(p) ||
+    isPaymentReviewRow(eventType, p) ||
     isAdminActionRow(p) ||
     typeof p.ticket_id === "string" ||
     typeof p.refund_id === "string" ||
@@ -170,7 +182,19 @@ export function NotificationBell({ className }: { className?: string }) {
     } else if (typeof ticketId === "string") {
       navigate({ to: "/admin/support/$id", params: { id: ticketId } });
     } else if (typeof refundId === "string") {
-      navigate({ to: refundDestination(p.audience, roleQ.data?.role) });
+      // The page may already be open: show the refund this row is about.
+      void qc.invalidateQueries({ queryKey: ["refunds"] });
+      if (n.event_type === "REFUND_PENDING_VERIFICATION" && p.audience === "WARDEN") {
+        // Deposit clearance is on the Daily Brief: the Refunds page needs the separate `refunds` key.
+        navigate({ to: "/warden/daily-brief" });
+      } else {
+        navigate({ to: refundDestination(p.audience, roleQ.data?.role) });
+      }
+    } else if (isPaymentReviewRow(n.event_type, p)) {
+      void qc.invalidateQueries({ queryKey: ["payments"] });
+      navigate({
+        to: p.audience === "ACCOUNTANT" ? "/accountant/payments" : "/admin/finance/payments",
+      });
     } else if (isOwnPaymentRow(p)) {
       navigate({ to: p.audience === "PARENT" ? "/parent/payments" : "/student/fees" });
     } else if (isAdminActionRow(p)) {
@@ -255,12 +279,20 @@ export function NotificationBell({ className }: { className?: string }) {
                   const title = String(p.title ?? n.event_type.replaceAll("_", " "));
                   const body = String(p.body ?? p.invoice_number ?? p.complaint_number ?? "");
                   const created = new Date(n.created_at);
+                  const isMoneyAlert = MONEY_ALERTS.includes(n.event_type);
                   const content = (
                     <>
-                      <span
-                        className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
-                        aria-hidden="true"
-                      />
+                      {isMoneyAlert ? (
+                        <AlertTriangle
+                          className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <span
+                          className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
+                          aria-hidden="true"
+                        />
+                      )}
                       <span className="min-w-0 flex-1">
                         {/* Title and age share one line; the message is one line under it. */}
                         <span className="flex items-baseline gap-2">
@@ -277,7 +309,10 @@ export function NotificationBell({ className }: { className?: string }) {
                         </span>
                         {body ? (
                           <span
-                            className="block truncate text-xs text-muted-foreground"
+                            className={cn(
+                              "block text-xs text-muted-foreground",
+                              isMoneyAlert ? "break-words" : "truncate",
+                            )}
                             title={body}
                           >
                             {body}

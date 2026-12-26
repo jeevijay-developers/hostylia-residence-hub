@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { History, Loader2, RotateCw, Send } from "lucide-react";
+import { Banknote, History, Loader2, RotateCw, Send } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { FilterChoiceGroup, FinanceFilterSheet } from "@/components/finance/FinanceFilterSheet";
 import { RefundStatusPill, ResidentAvatar } from "@/components/finance/FinanceStatusPills";
+import { RecordRefundPayoutDialog } from "@/components/finance/RecordRefundPayoutDialog";
 import { FinanceCardTitle } from "@/components/hostel/finance/FinancePageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -34,6 +35,7 @@ import { cn, getErrorMessage } from "@/lib/utils";
 
 const STATUS_FILTERS = [
   "ALL",
+  "PENDING_VERIFICATION",
   "PENDING_APPROVAL",
   "APPROVED",
   "REJECTED",
@@ -45,6 +47,7 @@ type StatusFilter = (typeof STATUS_FILTERS)[number];
 
 const STATUS_LABEL: Record<StatusFilter, string> = {
   ALL: "All statuses",
+  PENDING_VERIFICATION: "Awaiting clearance",
   PENDING_APPROVAL: "Awaiting approval",
   APPROVED: "Approved",
   REJECTED: "Rejected",
@@ -97,10 +100,10 @@ interface RefundQuery extends PromiseLike<{ data: unknown; error: { message: str
 
 /**
  * Refund status / history for a property (latest 100). With `canProcess`
- * (Accountant / Admin) it also carries an approved gateway refund through to
- * completion: gateway payments are sent to the gateway and COMPLETED only when
- * the gateway confirms. Offline (cash / cheque / bank transfer) refunds have no
- * in-app completion action here — they stay APPROVED until completed another way.
+ * (Accountant / Admin) it also carries an approved refund through to completion.
+ * Online payments: the refund is sent to the gateway and is COMPLETED only when the
+ * gateway confirms. Offline payments (cash / cheque / bank transfer): staff pay the
+ * resident, then "Record payout" completes the refund with their reference.
  */
 export function RefundHistoryPanel({
   propertyId,
@@ -166,6 +169,7 @@ export function RefundHistoryPanel({
     onError: (e) => toast.error(getErrorMessage(e, "Could not check the refund status")),
   });
   const busy = processMut.isPending || syncMut.isPending;
+  const [payoutFor, setPayoutFor] = useState<RefundRow | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [sort, setSort] = useState<RefundSort>("newest");
   const matching = (q.data ?? []).filter(
@@ -281,6 +285,7 @@ export function RefundHistoryPanel({
                   syncingId={syncMut.isPending ? syncMut.variables : undefined}
                   onProcess={(id) => processMut.mutate(id)}
                   onSync={(id) => syncMut.mutate(id)}
+                  onRecordPayout={setPayoutFor}
                 />
               ))}
             </ul>
@@ -312,6 +317,7 @@ export function RefundHistoryPanel({
                       syncingId={syncMut.isPending ? syncMut.variables : undefined}
                       onProcess={(id) => processMut.mutate(id)}
                       onSync={(id) => syncMut.mutate(id)}
+                      onRecordPayout={setPayoutFor}
                     />
                   ))}
                 </TableBody>
@@ -320,6 +326,12 @@ export function RefundHistoryPanel({
           </>
         )}
       </CardContent>
+      {canProcess ? (
+        <RecordRefundPayoutDialog
+          refund={payoutFor}
+          onOpenChange={(open) => !open && setPayoutFor(null)}
+        />
+      ) : null}
     </Card>
   );
 }
@@ -332,6 +344,19 @@ interface RefundRowProps {
   syncingId?: string;
   onProcess: (id: string) => void;
   onSync: (id: string) => void;
+  onRecordPayout: (r: RefundRow) => void;
+}
+
+/** Payments whose refund cannot be recorded by hand (fn_complete_refund), or that moved no money. */
+const NOT_OFFLINE_PROVIDERS = ["easebuzz", "razorpay", "simulated"];
+
+/** An approved refund of a cash / cheque / bank payment, waiting for its payout to be recorded. */
+function awaitsPayout(r: RefundRow) {
+  return (
+    (r.status === "APPROVED" || r.status === "PROCESSING") &&
+    !!r.payments &&
+    !NOT_OFFLINE_PROVIDERS.includes(r.payments.provider ?? "")
+  );
 }
 
 /** Gateway progress / error lines shown under a refund's status. */
@@ -354,7 +379,7 @@ function refundNotes(r: RefundRow) {
 function RefundCard(props: RefundRowProps) {
   const { r, canProcess } = props;
   const { gatewayNote, errorNote } = refundNotes(r);
-  const showActions = canProcess && r.payments?.provider === "easebuzz";
+  const showActions = canProcess && (r.payments?.provider === "easebuzz" || awaitsPayout(r));
   return (
     <li className="space-y-3 rounded-2xl border border-border/80 bg-card p-4">
       <div className="flex items-start justify-between gap-2">
@@ -386,7 +411,10 @@ function RefundCard(props: RefundRowProps) {
   );
 }
 
-/** Process / Check status / Retry for a gateway refund (Accountant / Admin only). */
+/**
+ * What the Accountant / Admin can do next: Process / Check status / Retry for a gateway refund, Record
+ * payout for an offline one.
+ */
 function RefundActions({
   r,
   busy,
@@ -394,6 +422,7 @@ function RefundActions({
   syncingId,
   onProcess,
   onSync,
+  onRecordPayout,
   size = "sm",
 }: RefundRowProps & { size?: "sm" | "lg" }) {
   const viaGateway = r.payments?.provider === "easebuzz";
@@ -401,6 +430,22 @@ function RefundActions({
   const canRetry = r.status === "FAILED" && viaGateway && attempts < MAX_GATEWAY_ATTEMPTS;
   // Table rows keep the compact 32px buttons; cards use 40px tap targets.
   const btn = size === "lg" ? "h-10 rounded-xl" : "h-8 rounded-lg";
+  if (awaitsPayout(r)) {
+    return (
+      <div className={cn("flex", size === "lg" ? "justify-start" : "justify-end")}>
+        <Button
+          size="sm"
+          variant="outline"
+          className={btn}
+          disabled={busy}
+          onClick={() => onRecordPayout(r)}
+        >
+          <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
+          Record payout
+        </Button>
+      </div>
+    );
+  }
   if (!viaGateway) return null;
   return (
     <div

@@ -106,6 +106,54 @@ export const createPaymentOrderSchema = z.object({
   invoice_id: z.string().uuid(),
 });
 
+/** What easebuzz-create-order returns for a real (non-simulated) checkout. */
+export const easebuzzOrderSchema = z.object({
+  access_key: z.string().min(1),
+  key: z.string().min(1),
+  env: z.enum(["test", "prod"]),
+  /** Easebuzz hosted payment page for this checkout; the browser may be sent there. */
+  pay_url: z.string().regex(/^https:\/\/(test)?pay\.easebuzz\.in\//),
+  txnid: z.string().min(1),
+  amount_paise: z.number().int().positive(),
+  currency: z.string().default("INR"),
+  payment_order_id: z.string().uuid(),
+});
+export type EasebuzzOrder = z.infer<typeof easebuzzOrderSchema>;
+
+/** Simulation mode: a `provider='simulated'` payment was recorded, no real money moved. */
+export const simulatedPaymentSchema = z.object({
+  simulated: z.literal(true),
+  payment_id: z.string().uuid(),
+  payment_number: z.string(),
+  amount_paise: z.number().int(),
+  currency: z.string().default("INR"),
+});
+
+/** Why a checkout was refused. Same codes as the mobile app (`fees.pay.errors.*`). */
+export const payErrorCodeSchema = z.enum([
+  "kyc",
+  "forbidden",
+  "paid",
+  "rateLimited",
+  "unavailable",
+  "notFound",
+  "phone",
+  "confirming",
+  "notPayable",
+  "generic",
+]);
+export type PayErrorCode = z.infer<typeof payErrorCodeSchema>;
+
+export const reconcilePaymentOrderSchema = z.object({
+  payment_order_id: z.string().uuid(),
+});
+
+/** easebuzz-reconcile's answer. "paid" = our payments row exists now, never proof on its own. */
+export const reconcileAnswerSchema = z.object({
+  state: z.enum(["paid", "pending", "failed"]),
+});
+export type ReconcileState = z.infer<typeof reconcileAnswerSchema>["state"];
+
 export const createInvoiceSchema = z.object({
   allocation_id: z.string().uuid(),
   billing_period_start: z.string().date(),

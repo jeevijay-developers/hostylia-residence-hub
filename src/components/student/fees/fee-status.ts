@@ -57,6 +57,21 @@ export function formatFeeDate(value: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? "—" : dayFmt.format(d);
 }
 
+const monthLabel = (date: string, month: "long" | "short") =>
+  new Intl.DateTimeFormat("en-IN", { month, year: "numeric", timeZone: "UTC" }).format(
+    new Date(`${date.slice(0, 10)}T12:00:00Z`),
+  );
+
+/**
+ * The billing period as a month ("December 2026"), or a month range across months
+ * ("Dec 2026 – Feb 2027"). Null without a billing period.
+ */
+export function invoicePeriodLabel(start: string | null, end: string | null): string | null {
+  if (!start) return null;
+  if (!end || end.slice(0, 7) === start.slice(0, 7)) return monthLabel(start, "long");
+  return `${monthLabel(start, "short")} – ${monthLabel(end, "short")}`;
+}
+
 /**
  * Something is still owed: any non-cancelled invoice with a balance. Same rule as
  * the Home "Fees due" card so the two totals always agree.

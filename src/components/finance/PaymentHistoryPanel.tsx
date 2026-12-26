@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { z } from "zod";
 import {
+  AlertTriangle,
   ArrowUpDown,
   Banknote,
   CalendarCheck,
@@ -66,6 +68,8 @@ const STATUS_FILTERS = [
   { value: "PENDING", label: "Pending", statuses: ["CREATED", "PENDING", "AUTHORIZED"] },
   { value: "FAILED", label: "Failed / cancelled", statuses: ["FAILED", "CANCELLED"] },
   { value: "REFUNDED", label: "Refunded", statuses: ["PARTIALLY_REFUNDED", "REFUNDED"] },
+  // Not a stored status: the flag the gateway functions put in payments.metadata.
+  { value: "REVIEW", label: "Needs review", statuses: null },
 ] as const;
 
 const PAYMENT_MODE_META: Record<string, { label: string; icon: LucideIcon }> = {
@@ -102,8 +106,55 @@ interface PaymentRow {
   cheque_date: string | null;
   notes: string | null;
   student_id: string;
+  metadata: unknown;
   students: { full_name: string } | null;
   invoices: { invoice_number: string } | null;
+}
+
+/** The review flag in payments.metadata, written by fn_record_gateway_payment / fn_flag_external_refund. */
+const reviewFlagSchema = z.object({
+  needs_reconciliation: z.literal(true),
+  reconciliation_reason: z.string().nullish().catch(null),
+  overpaid_paise: z.number().nullish().catch(null),
+  external_refunds: z
+    .array(z.object({ amount_paise: z.number() }))
+    .nullish()
+    .catch(null),
+  activation_error: z.string().nullish().catch(null),
+});
+
+/**
+ * Why staff must check this payment, in plain words; null when there is nothing to check. One payment can
+ * carry several flags while only one reason is stored (a later one replaces it, and a failed activation
+ * keeps the earlier reason), so the other keys decide too. Same rules as the mobile app's
+ * paymentReviewLines.
+ */
+function reviewNote(metadata: unknown): string | null {
+  const flag = reviewFlagSchema.safeParse(metadata);
+  if (!flag.success) return null;
+  const { reconciliation_reason: reason, overpaid_paise, external_refunds } = flag.data;
+  const overpaid = overpaid_paise ?? 0;
+  const refunded = (external_refunds ?? []).reduce((sum, r) => sum + r.amount_paise, 0);
+  const notes: string[] = [];
+  if (reason === "invoice_not_payable") {
+    notes.push("The invoice was already paid or closed. If this is a double payment, refund it.");
+  } else if (overpaid > 0 || reason === "exceeds_balance") {
+    const extra = overpaid > 0 ? formatInr(overpaid) : "Some of this";
+    notes.push(`${extra} is more than the balance due. Refund the extra amount.`);
+  }
+  if (reason === "stale_order") {
+    notes.push("Paid on an outdated checkout. Compare the amount with the invoice.");
+  }
+  if (reason === "activation_failed" || flag.data.activation_error) {
+    notes.push(
+      "The payment is recorded, but the stay was not activated. Check the bed and the allocation.",
+    );
+  }
+  if (refunded > 0 || reason === "refunded_outside_app") {
+    const amount = refunded > 0 ? formatInr(refunded) : "Money";
+    notes.push(`${amount} was refunded from the Easebuzz dashboard. The invoice was not changed.`);
+  }
+  return notes.length > 0 ? notes.join(" ") : "Compare this payment with its invoice.";
 }
 
 /** PostgREST .or() treats , ( ) as syntax; keep search text to plain characters. */
@@ -175,7 +226,7 @@ export function PaymentHistoryPanel({
       let query = supabase
         .from("payments")
         .select(
-          "id, payment_number, mode, amount_paise, status, provider, paid_at, created_at, offline_reference, provider_payment_ref, cheque_date, notes, student_id, students(full_name), invoices(invoice_number)",
+          "id, payment_number, mode, amount_paise, status, provider, paid_at, created_at, offline_reference, provider_payment_ref, cheque_date, notes, metadata, student_id, students(full_name), invoices(invoice_number)",
           { count: "exact" },
         )
         .eq("property_id", propertyId)
@@ -189,6 +240,7 @@ export function PaymentHistoryPanel({
       query = query.order("created_at", { ascending: false }).order("id", { ascending: true });
       const group = STATUS_FILTERS.find((f) => f.value === status)?.statuses;
       if (group) query = query.in("status", [...group]);
+      if (status === "REVIEW") query = query.eq("metadata->>needs_reconciliation", "true");
       if (mode !== "ALL") query = query.eq("mode", mode);
       if (search) {
         const ids = studentIds.length
@@ -550,7 +602,19 @@ function paymentDisplay(p: PaymentRow) {
     .filter(Boolean)
     .join(" · ");
   const hasReceipt = ["CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"].includes(p.status);
-  return { modeMeta, reference, detail, hasReceipt };
+  return { modeMeta, reference, detail, hasReceipt, review: reviewNote(p.metadata) };
+}
+
+/** "Needs review" badge and the reason, on payments the gateway functions flagged. */
+function PaymentReviewNote({ note, className }: { note: string; className?: string }) {
+  return (
+    <span className={cn("flex flex-col items-start gap-1", className)}>
+      <Badge variant="warning" className="gap-1 px-1.5 py-0 text-[11px]">
+        <AlertTriangle className="h-3 w-3" aria-hidden="true" /> Needs review
+      </Badge>
+      <span className="text-xs text-foreground">{note}</span>
+    </span>
+  );
 }
 
 function ReceiptButton({
@@ -594,7 +658,7 @@ function PaymentCard({
   isDownloading: boolean;
   onDownload: () => void;
 }) {
-  const { modeMeta, reference, detail, hasReceipt } = paymentDisplay(p);
+  const { modeMeta, reference, detail, hasReceipt, review } = paymentDisplay(p);
   const ModeIcon = modeMeta.icon;
   return (
     <li className="space-y-3 rounded-2xl border border-border/80 bg-card p-4">
@@ -620,6 +684,7 @@ function PaymentCard({
         </div>
         <PaymentStatusPill status={p.status} className="shrink-0" />
       </div>
+      {review ? <PaymentReviewNote note={review} /> : null}
       <ResidentAvatar id={p.student_id} name={p.students?.full_name ?? "Unknown resident"} />
       {reference || detail ? (
         <div className="min-w-0 text-xs">
@@ -659,7 +724,7 @@ function PaymentTableRow({
   isDownloading: boolean;
   onDownload: () => void;
 }) {
-  const { modeMeta, reference, detail, hasReceipt } = paymentDisplay(p);
+  const { modeMeta, reference, detail, hasReceipt, review } = paymentDisplay(p);
   const ModeIcon = modeMeta.icon;
   return (
     <TableRow>
@@ -700,6 +765,7 @@ function PaymentTableRow({
       </TableCell>
       <TableCell>
         <PaymentStatusPill status={p.status} />
+        {review ? <PaymentReviewNote note={review} className="mt-1.5 w-56" /> : null}
       </TableCell>
       <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums text-foreground">
         {formatInr(p.amount_paise)}

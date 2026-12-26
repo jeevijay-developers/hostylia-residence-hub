@@ -8,16 +8,20 @@ import { StudentFeesScreen } from "@/components/student/fees/StudentFeesScreen";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
+import { feesReturnSearchSchema } from "@/lib/easebuzz-result";
 import { useResolvedRole } from "@/lib/user-role";
 import { useStudentPermissions } from "@/lib/staff-scope";
 import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/student/fees")({
+  validateSearch: feesReturnSearchSchema,
   component: StudentFeesPage,
 });
 
 function StudentFeesPage() {
+  const { payment } = Route.useSearch();
+  const navigate = Route.useNavigate();
   const role = useResolvedRole();
   const userId = role.data?.userId;
   const { can } = useStudentPermissions();
@@ -71,7 +75,14 @@ function StudentFeesPage() {
       />
     );
   } else {
-    content = <StudentFeesScreen studentId={q.data.id} canPay={canPay} />;
+    content = (
+      <StudentFeesScreen
+        studentId={q.data.id}
+        canPay={canPay}
+        returnedPayment={payment}
+        onReturnHandled={() => void navigate({ search: {}, replace: true })}
+      />
+    );
   }
 
   return (

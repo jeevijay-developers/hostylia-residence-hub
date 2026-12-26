@@ -59,7 +59,7 @@ const PAYMENT_PILL: Record<string, PillMeta> = {
 
 const REFUND_PILL: Record<string, PillMeta> = {
   DRAFT: { label: "Draft", icon: FilePen, className: MUTED },
-  PENDING_VERIFICATION: { label: "Verifying", icon: Clock, className: WARNING },
+  PENDING_VERIFICATION: { label: "Awaiting clearance", icon: Clock, className: WARNING },
   PENDING_APPROVAL: { label: "Awaiting approval", icon: Clock, className: WARNING },
   APPROVED: { label: "Approved", icon: ShieldCheck, className: INFO },
   PROCESSING: { label: "Processing", icon: Loader, className: INFO },

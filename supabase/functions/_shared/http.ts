@@ -174,6 +174,23 @@ export async function getCaller(req: Request): Promise<Caller | null> {
   return { user: data.user, token, client };
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const left = enc.encode(a);
+  const right = enc.encode(b);
+  const length = Math.max(left.length, right.length);
+  let diff = left.length ^ right.length;
+  for (let i = 0; i < length; i++) diff |= (left[i] ?? 0) ^ (right[i] ?? 0);
+  return diff === 0;
+}
+
+/** pg_cron / function-to-function call: x-hostylia-internal equals INTERNAL_FUNCTION_SECRET. */
+export function isInternalCaller(req: Request): boolean {
+  const expected = Deno.env.get("INTERNAL_FUNCTION_SECRET") ?? "";
+  if (expected.length === 0) return false;
+  return constantTimeEqual(req.headers.get("x-hostylia-internal") ?? "", expected);
+}
+
 export type RateLimitOutcome = "allowed" | "limited" | "error";
 
 /** public.check_rate_limit through the service-role client. */

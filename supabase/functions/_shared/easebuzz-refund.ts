@@ -1,6 +1,6 @@
-// Easebuzz refund helpers. Used by easebuzz-refund (process / sync) and easebuzz-webhook (refund
-// notifications only trigger a re-read from the API; the webhook body itself is never trusted).
-//
+// Easebuzz refund helpers. Used by easebuzz-refund (process / sync), easebuzz-reconcile (background sync)
+// and easebuzz-webhook (refund notifications only trigger a re-read from the API; the webhook body itself
+// is never trusted).
 // Our refund ↔ gateway refund link: merchant_refund_id = "<refund uuid hex>A<attempt>". Every attempt has
 // its own id (Easebuzz refuses a reused merchant_refund_id), and the shared prefix lets us find a refund
 // we created but never saw the answer for (timeout) before creating another one.
@@ -116,7 +116,10 @@ function errorText(json: unknown, fallback: string): string {
 export async function listGatewayRefunds(
   cfg: EasebuzzConfig,
   easebuzzId: string,
-): Promise<{ ok: true; refunds: GatewayRefund[] } | { ok: false; message: string }> {
+): Promise<
+  | { ok: true; refunds: GatewayRefund[] }
+  | { ok: false; message: string; httpStatus?: number; errorCode?: string | null }
+> {
   const hash = await sha512Hex(`${cfg.key}|${easebuzzId}|${cfg.salt}`);
   const r = await postForm(`${cfg.dashboardBase}/refund/v1/retrieve`, {
     key: cfg.key,
@@ -125,48 +128,131 @@ export async function listGatewayRefunds(
   });
   if ("error" in r) return { ok: false, message: r.error };
   if (r.status !== 200 || r.json === null) {
-    return { ok: false, message: errorText(r.json, `gateway HTTP ${r.status}`) };
+    const body = (r.json ?? {}) as Record<string, unknown>;
+    return {
+      ok: false,
+      message: errorText(r.json, `gateway HTTP ${r.status}`),
+      httpStatus: r.status,
+      errorCode: str(body.error_code),
+    };
   }
-  return { ok: true, refunds: extractRefunds(r.json) };
+  const refunds = extractRefunds(r.json);
+  // HTTP 200 can still carry a refusal ({ status: false, msg }). Only a text that says there is nothing is
+  // an empty list; reading any other one as "no refunds" could create a second refund.
+  const answer = r.json as Record<string, unknown>;
+  if (refunds.length === 0 && [false, 0, "0", "false"].some((v) => v === answer.status)) {
+    const message = errorText(r.json, "gateway refused the lookup");
+    if (!/\bnot\s+found\b|\bno\s+(refund|record|data|transaction)/i.test(message))
+      return { ok: false, message };
+  }
+  return { ok: true, refunds };
 }
 
-/** Our refund (any attempt) at the gateway, preferring one that has not failed. */
-function findOurs(refunds: GatewayRefund[], refundId: string, providerRef: string | null) {
+/** HTTP 400 EBRSE01: Easebuzz has nothing to list for this transaction id. A wrong hash has no code. */
+export function isNothingToList(list: { httpStatus?: number; errorCode?: string | null }): boolean {
+  return list.httpStatus === 400 && list.errorCode?.toUpperCase() === "EBRSE01";
+}
+
+/** Attempt number at the end of our merchant_refund_id. */
+function attemptOf(r: GatewayRefund): number {
+  return Number(/A(\d+)$/i.exec(r.merchantRefundId ?? "")?.[1] ?? 0);
+}
+
+/**
+ * Our refund at the gateway. With a stored reference, only that very refund: an earlier failed attempt of
+ * the same refund must never answer for the current one. Without one, any attempt with our prefix,
+ * preferring one that has not failed, then the latest attempt.
+ */
+export function findOurs(
+  refunds: GatewayRefund[],
+  refundId: string,
+  providerRef: string | null,
+  gatewayRefundId: string | null = null,
+): GatewayRefund | null {
+  if (providerRef || gatewayRefundId) {
+    const wanted = [providerRef, gatewayRefundId].flatMap((v) => (v ? [v.toUpperCase()] : []));
+    return (
+      refunds.find((r) =>
+        [r.id, r.merchantRefundId, r.gatewayRefundId].some(
+          (v) => v !== null && wanted.includes(v.toUpperCase()),
+        ),
+      ) ?? null
+    );
+  }
   const prefix = merchantRefundPrefix(refundId);
-  const mine = refunds.filter(
-    (r) =>
-      (providerRef && (r.id === providerRef || r.gatewayRefundId === providerRef)) ||
-      (r.merchantRefundId ?? "").toUpperCase().startsWith(prefix),
-  );
+  const mine = refunds
+    .filter((r) => (r.merchantRefundId ?? "").toUpperCase().startsWith(prefix))
+    .sort((a, b) => attemptOf(b) - attemptOf(a));
   return mine.find((r) => mapGatewayStatus(r.status) !== "failed") ?? mine[0] ?? null;
 }
 
 /** Re-read one of our refunds (sync / webhook nudge). */
 export async function fetchGatewayRefund(
   cfg: EasebuzzConfig,
-  input: { easebuzzId: string; refundId: string; providerRef: string | null },
+  input: {
+    easebuzzId: string;
+    refundId: string;
+    providerRef: string | null;
+    gatewayRefundId?: string | null;
+  },
 ): Promise<GatewayResult> {
   const list = await listGatewayRefunds(cfg, input.easebuzzId);
   if (!list.ok) return { ok: false, kind: "unknown", message: list.message };
-  const found = findOurs(list.refunds, input.refundId, input.providerRef);
+  const found = findOurs(
+    list.refunds,
+    input.refundId,
+    input.providerRef,
+    input.gatewayRefundId ?? null,
+  );
   if (!found)
     return { ok: false, kind: "unknown", message: "Refund not visible at the gateway yet" };
-  return { ok: true, refund: found };
+  // Keep the reference we already stored: the status API may name the same refund only by its own id, and
+  // fn_record_refund_gateway_result refuses a different one.
+  return { ok: true, refund: { ...found, id: input.providerRef ?? found.id } };
 }
 
 /**
  * Create the gateway refund for one of OUR refunds — or return the live one that already exists
- * (covers "created but we never saw the answer"). A failed earlier attempt is ignored.
+ * (covers "created but we never saw the answer"). A failed earlier attempt is ignored. The first attempt
+ * cannot have an earlier one, so it does not depend on the lookup; for a later attempt, "nothing to list"
+ * is an empty list and any other lookup failure stops here (a second refund must never be created blind).
+ * The same goes for a live refund of the same amount that the gateway lists without a merchant id, unless it
+ * is known to belong to another refund (`otherGatewayIds`): it may be the attempt we got no answer for.
  */
 export async function createOrFindGatewayRefund(
   cfg: EasebuzzConfig,
-  input: { easebuzzId: string; amountPaise: number; refundId: string; attempt: number },
+  input: {
+    easebuzzId: string;
+    amountPaise: number;
+    refundId: string;
+    attempt: number;
+    /** Easebuzz ids of the payment's other refunds. */
+    otherGatewayIds?: string[];
+  },
 ): Promise<GatewayResult> {
-  const list = await listGatewayRefunds(cfg, input.easebuzzId);
-  if (!list.ok) return { ok: false, kind: "unknown", message: list.message };
-  const existing = findOurs(list.refunds, input.refundId, null);
-  if (existing && mapGatewayStatus(existing.status) !== "failed") {
-    return { ok: true, refund: existing };
+  if (input.attempt > 1) {
+    const list = await listGatewayRefunds(cfg, input.easebuzzId);
+    if (!list.ok && !isNothingToList(list)) {
+      return { ok: false, kind: "unknown", message: list.message };
+    }
+    const existing = list.ok ? findOurs(list.refunds, input.refundId, null) : null;
+    if (existing && mapGatewayStatus(existing.status) !== "failed") {
+      return { ok: true, refund: existing };
+    }
+    const unidentified = (list.ok ? list.refunds : []).some(
+      (r) =>
+        !r.merchantRefundId &&
+        mapGatewayStatus(r.status) !== "failed" &&
+        (r.amountPaise === null || r.amountPaise === input.amountPaise) &&
+        !input.otherGatewayIds?.includes(r.id),
+    );
+    if (unidentified) {
+      return {
+        ok: false,
+        kind: "unknown",
+        message: "The gateway already lists a refund of this amount that may be this one",
+      };
+    }
   }
 
   const merchant = merchantRefundId(input.refundId, input.attempt);

@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, RotateCw } from "lucide-react";
 
 import { TonePill, softCardClasses, toneTextClasses } from "@/components/student/ui";
@@ -18,7 +17,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { supabase } from "@/integrations/supabase/client";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { formatInr } from "@/lib/finance";
 import { billingPeriodLabel, invoiceRoomBed } from "@/lib/invoice-display";
@@ -29,30 +27,7 @@ import {
   isOutstanding,
   type StudentInvoiceRow,
 } from "./fee-status";
-
-/**
- * One invoice's stored amounts (RLS: invoices_student_read). Fee-plan components are
- * staff-only under RLS, so the breakdown is the invoice's own stored subtotal /
- * discount / tax / late fee — nothing is recalculated or itemised from the plan.
- */
-function useInvoiceDetail(invoiceId: string | null) {
-  return useQuery({
-    queryKey: ["student-invoice-detail", invoiceId],
-    enabled: !!invoiceId,
-    queryFn: async () => {
-      if (!invoiceId) return null;
-      const { data, error } = await supabase
-        .from("invoices")
-        .select(
-          "id, invoice_number, issue_date, due_date, billing_period_start, billing_period_end, status, subtotal_paise, discount_paise, tax_paise, late_fee_paise, total_paise, paid_paise, refunded_paise, deposit_adjusted_paise, balance_paise, notes, allocations(rooms(room_number), beds(code))",
-        )
-        .eq("id", invoiceId)
-        .maybeSingle();
-      if (error) throw new Error(error.message);
-      return data;
-    },
-  });
-}
+import { useInvoiceDetail } from "./useInvoiceDetail";
 
 export function FeeDetailsSheet({
   invoices,

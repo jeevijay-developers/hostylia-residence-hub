@@ -799,7 +799,8 @@ export const createHostelWithAdmin = createServerFn({ method: "POST" })
     if (rErr) throw new Error("Role assignment failed: " + rErr.message);
 
     // 8. Generate Setup URL and Dispatch Notification
-    const appUrl = (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+    const { resolveAppUrl } = await import("@/lib/app-url.server");
+    const appUrl = resolveAppUrl();
     let setupUrl = `${appUrl}/reset-password`;
     try {
       const { data: linkData } = await supabaseAdmin.auth.admin.generateLink({

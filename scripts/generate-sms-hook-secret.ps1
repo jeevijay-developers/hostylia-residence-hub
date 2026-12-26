@@ -19,10 +19,12 @@ $secret = "v1,whsec_$([Convert]::ToBase64String($bytes))"
 Write-Host ""
 Write-Host "SEND_SMS_HOOK_SECRET=$secret" -ForegroundColor Green
 Write-Host ""
-Write-Host "Add this line to:" -ForegroundColor Yellow
-Write-Host "  - .env.supabase-secrets (for: supabase secrets set --env-file ...)"
+Write-Host "Use this value in:" -ForegroundColor Yellow
+Write-Host "  - the Edge secrets, on its own: supabase secrets set SEND_SMS_HOOK_SECRET=<value> --project-ref <ref>"
+Write-Host "    (or Supabase Dashboard → Project Settings → Edge Functions → Secrets)"
 Write-Host "  - supabase/functions/.env (for: supabase functions deploy)"
-Write-Host "  - Supabase Dashboard → Project Settings → Edge Functions → Secrets"
+Write-Host "Do not upload a whole env file with --env-file: a local EASEBUZZ_ENV=test would switch live" -ForegroundColor Yellow
+Write-Host "payments to the test gateway." -ForegroundColor Yellow
 Write-Host ""
 
 if ($WriteFunctionsEnv) {

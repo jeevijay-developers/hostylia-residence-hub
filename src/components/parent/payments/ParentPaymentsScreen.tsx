@@ -1,7 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
-import { toast } from "sonner";
 import {
   AlertCircle,
   CalendarDays,
@@ -13,7 +10,6 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { SimulatedPaymentSuccessDialog } from "@/components/finance/SimulatedPaymentSuccessDialog";
 import { ParentNotice, parentColumnClasses, parentSplitClasses } from "@/components/parent/ui";
 import {
   RECEIVED_PAYMENT_STATUSES,
@@ -26,7 +22,7 @@ import {
   type FeeFilter,
   type StudentInvoiceRow,
 } from "@/components/student/fees/fee-status";
-import { openEasebuzzCheckout } from "@/components/student/fees/easebuzz";
+import { usePayInvoice } from "@/components/student/fees/usePayInvoice";
 import { useStudentInvoices } from "@/components/student/fees/useStudentInvoices";
 import { useStudentPayments } from "@/components/student/fees/useStudentPayments";
 import {
@@ -38,12 +34,12 @@ import {
 } from "@/components/student/ui";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { EasebuzzResult } from "@/lib/easebuzz-result";
 import { useInvoicePdfDownload, useReceiptDownload } from "@/lib/finance-downloads";
-import { createPaymentOrder } from "@/lib/finance.functions";
 import { formatInr } from "@/lib/finance";
 import { useKycComplete } from "@/lib/kyc";
 import type { ParentChild } from "@/lib/parent";
-import { cn, getErrorMessage } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { ParentFeesHero, type ParentFeesHeroState } from "./ParentFeesHero";
 import { ParentInvoiceRow } from "./ParentInvoiceRow";
 import { ParentPaymentHistory } from "./ParentPaymentHistory";
@@ -60,23 +56,29 @@ interface InvoiceReceipts {
  * Parent Payments screen, rendered inside ParentPageFrame with
  * `can_view_finance` (what invoices_parent_read / payments_student_read check
  * via is_viewing_parent). Paying is a separate flag: Pay Now only renders when
- * `child.can_pay_fees` is on. The pay flow is the old InvoiceList's, unchanged:
- * createPaymentOrder (server fn) → simulated-success dialog or Easebuzz
- * Checkout, locked until the child's KYC is verified; an invoice only turns
- * paid once the hash-verified easebuzz-webhook confirms it — the checkout callback
- * just re-reads the RLS-scoped rows.
+ * `child.can_pay_fees` is on, locked until the child's KYC is verified. The pay
+ * flow (review → checkout → confirmation) is usePayInvoice, shared with the
+ * student Fees screen; an invoice only turns paid once the server has recorded
+ * the Easebuzz payment.
  *
  * Desktop (`lg`): invoices and payment history fill the main column; the dues
  * summary, pay notes and next-due strip sit in the side column. Phones keep
  * summary, notes, invoices, next due, history (via `order-*`).
  */
-export function ParentPaymentsScreen({ child }: { child: ParentChild }) {
+export function ParentPaymentsScreen({
+  child,
+  returnedPayment,
+  onReturnHandled,
+}: {
+  child: ParentChild;
+  /** `?payment=` after Easebuzz's hosted page. */
+  returnedPayment?: EasebuzzResult;
+  onReturnHandled: () => void;
+}) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
   const studentId = child.student_id;
   const canPay = child.can_pay_fees;
   const firstName = child.student_name.trim().split(/\s+/)[0] || child.student_name;
-  const createOrder = useServerFn(createPaymentOrder);
   const { complete: kycComplete, isLoading: isKycLoading } = useKycComplete(studentId);
   const invoicesQ = useStudentInvoices(studentId);
   const paymentsQ = useStudentPayments(studentId, true);
@@ -88,10 +90,6 @@ export function ParentPaymentsScreen({ child }: { child: ParentChild }) {
   const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
   const [historyJump, setHistoryJump] = useState(0);
   const historyRef = useRef<HTMLElement>(null);
-  const [simResult, setSimResult] = useState<{
-    amount_paise: number;
-    payment_number: string;
-  } | null>(null);
 
   const rows = useMemo(() => invoicesQ.data ?? [], [invoicesQ.data]);
   const receiptDownload = useReceiptDownload();
@@ -123,41 +121,12 @@ export function ParentPaymentsScreen({ child }: { child: ParentChild }) {
     };
   }, [rows, today]);
 
-  /**
-   * Re-reads invoices and payments after Checkout closes (paid or dismissed),
-   * now and twice more while the webhook lands. Plain RLS reads, never proof of payment.
-   */
-  const refreshTimers = useRef<number[]>([]);
-  useEffect(() => () => refreshTimers.current.forEach((id) => window.clearTimeout(id)), []);
-  const refreshFeeData = () => {
-    void qc.invalidateQueries({ queryKey: ["student-invoices"] });
-    void qc.invalidateQueries({ queryKey: ["student-payments", studentId] });
-  };
-  const refreshAfterCheckout = () => {
-    refreshTimers.current.forEach((id) => window.clearTimeout(id));
-    refreshFeeData();
-    refreshTimers.current = [4_000, 12_000].map((ms) => window.setTimeout(refreshFeeData, ms));
-  };
-
-  const pay = useMutation({
-    mutationFn: async (invoiceId: string) => createOrder({ data: { invoice_id: invoiceId } }),
-    onSuccess: (out) => {
-      if ("simulated" in out) {
-        // Simulation mode (payment_simulation_mode feature flag) — no real
-        // gateway checkout, a real `payments` row was already inserted server-side.
-        setSimResult({ amount_paise: out.amount_paise, payment_number: out.payment_number });
-      } else {
-        // Easebuzz checkout; if its script cannot load, the hosted page opens instead.
-        void openEasebuzzCheckout(out, refreshAfterCheckout);
-      }
-      refreshFeeData();
-    },
-    onError: (e) =>
-      toast.error(getErrorMessage(e, t("parent.payments.payError")), {
-        description: t("parent.payments.payFailureHint"),
-      }),
+  const payFlow = usePayInvoice({
+    studentId,
+    payer: "guardian",
+    returned: returnedPayment,
+    onReturnHandled,
   });
-  const payingId = pay.isPending ? (pay.variables ?? null) : null;
 
   /** Brings one invoice into view (switching the filter if it is hidden). */
   const showInvoice = (invoiceId: string) => {
@@ -315,12 +284,10 @@ export function ParentPaymentsScreen({ child }: { child: ParentChild }) {
               today={today}
               // Same rule as the old InvoiceList: can_pay_fees, balance > 0, not VOID.
               showPay={canPay && isOutstanding(invoice)}
-              // Same lock as before: KYC not verified, or an order is being created.
-              isPayDisabled={!kycComplete || pay.isPending}
-              isPaying={payingId === invoice.id}
-              onPay={(id) => {
-                if (!pay.isPending) pay.mutate(id);
-              }}
+              // KYC not verified, or a checkout is being opened or confirmed.
+              isPayDisabled={!kycComplete || payFlow.isBusy}
+              isPaying={payFlow.payingId === invoice.id}
+              onPay={() => payFlow.pay(invoice)}
               isHighlighted={highlightedId === invoice.id}
               receiptCount={receipts?.count ?? 0}
               onReceipt={handleInvoiceReceipt}
@@ -431,12 +398,7 @@ export function ParentPaymentsScreen({ child }: { child: ParentChild }) {
         </div>
       </div>
 
-      <SimulatedPaymentSuccessDialog
-        open={!!simResult}
-        onOpenChange={(open) => !open && setSimResult(null)}
-        amountPaise={simResult?.amount_paise ?? 0}
-        paymentNumber={simResult?.payment_number ?? ""}
-      />
+      {payFlow.element}
     </div>
   );
 }

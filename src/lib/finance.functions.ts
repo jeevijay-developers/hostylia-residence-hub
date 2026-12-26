@@ -1,9 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { EasebuzzOrder } from "@/components/student/fees/easebuzz";
 import type { Json } from "@/integrations/supabase/types";
 import { hasBackendCapability } from "@/lib/backend-capabilities";
+import { payErrorCode } from "@/lib/easebuzz-result";
 import { resolveInvoiceFilter } from "@/lib/finance";
 import { isRangeValid, isoDateSchema } from "@/lib/report-range";
 import {
@@ -17,6 +17,12 @@ import {
   initiateRefundSchema,
   approveRefundSchema,
   createPaymentOrderSchema,
+  easebuzzOrderSchema,
+  reconcileAnswerSchema,
+  reconcilePaymentOrderSchema,
+  simulatedPaymentSchema,
+  type PayErrorCode,
+  type ReconcileState,
   createInvoiceSchema,
   editInvoiceSchema,
 } from "@/schemas/finance";
@@ -573,8 +579,8 @@ async function invokeRefundGateway(
 /**
  * Sends an APPROVED refund (or retries a FAILED gateway refund) to the payment gateway. The refund is
  * COMPLETED only when the gateway itself reports success — by this call's follow-up, "Check status",
- * or the refund.processed webhook. Authorization (can_manage_refunds) is enforced by the Edge Function
- * and by fn_start_refund_processing, not here.
+ * or the gateway's webhook. Authorization (can_process_refunds: Hostel Admin, or an Accountant with the
+ * refunds key; never a Warden) is enforced by the Edge Function and by fn_start_refund_processing, not here.
  */
 export const processRefund = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -592,8 +598,8 @@ export const syncRefundStatus = createServerFn({ method: "POST" })
   );
 
 /**
- * Offline payments (cash / cheque / bank transfer) have no gateway: the Accountant records the real
- * payout with its transaction reference. fn_complete_refund refuses this path for gateway payments.
+ * Offline payments (cash / cheque / bank transfer) have no gateway: an Accountant or Hostel Admin records
+ * the real payout with its reference. fn_complete_refund refuses this path for gateway payments.
  */
 export const recordManualRefundPayout = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -620,6 +626,36 @@ export const recordManualRefundPayout = createServerFn({ method: "POST" })
       p_refund_id: data.refund_id,
       p_decision: "COMPLETED",
       p_provider_refund_ref: data.reference,
+    });
+    if (error) throw new Error(error.message);
+    return { ok: true as const };
+  });
+
+/**
+ * Deposit clearance: the step before approval of a move-out refund. VERIFIED sends the refund on for a
+ * Hostel Admin's approval, REJECTED ends it and needs a reason. fn_verify_refund_clearance checks the
+ * caller (Hostel Admin, or a Warden with refund_verification); trg_refunds_audit records the change.
+ */
+export const verifyRefundClearance = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d) =>
+    z
+      .object({
+        refund_id: z.string().uuid(),
+        decision: z.enum(["VERIFIED", "REJECTED"]),
+        notes: z.string().trim().max(500),
+      })
+      .refine((v) => v.decision === "VERIFIED" || v.notes.length >= 3, {
+        message: "Give a reason (at least 3 characters)",
+        path: ["notes"],
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const { error } = await context.supabase.rpc("fn_verify_refund_clearance", {
+      p_refund_id: data.refund_id,
+      p_decision: data.decision,
+      p_notes: data.notes || undefined,
     });
     if (error) throw new Error(error.message);
     return { ok: true as const };
@@ -703,44 +739,60 @@ export const decideRefund = createServerFn({ method: "POST" })
 
 /**
  * Start an Easebuzz checkout for an invoice.
- * Calls the easebuzz-create-order Edge Function (Easebuzz key/salt live only there).
- * If Easebuzz isn't configured yet, the function returns a clear error the UI
- * can surface to the user.
+ * Calls the easebuzz-create-order Edge Function (Easebuzz key/salt live only there). A refusal comes
+ * back as `{ error: { code } }`, never as the function's raw text: the fees screens show their own copy
+ * per code (same list as the mobile app).
  */
 export const createPaymentOrder = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d) => createPaymentOrderSchema.parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
-    const { data: out, error } = await supabase.functions.invoke("easebuzz-create-order", {
-      body: { invoice_id: data.invoice_id, client: "web" },
-    });
+    const refuse = (code: PayErrorCode) => ({ error: { code } });
+    const { data: out, error } = await context.supabase.functions.invoke<unknown>(
+      "easebuzz-create-order",
+      { body: { invoice_id: data.invoice_id, client: "web" } },
+    );
     if (error) {
-      // supabase-js's FunctionsHttpError.message is always the generic
-      // "Edge Function returned a non-2xx status code" — the actual reason
-      // (e.g. missing Easebuzz keys, invoice already paid) is in the
-      // response body on error.context, which is still unread here.
-      let message = error.message;
-      const ctx = (error as { context?: Response }).context;
-      if (ctx && typeof ctx.json === "function") {
+      // FunctionsHttpError.message is always the generic "non-2xx status code"; the reason is in the
+      // still unread response body on error.context.
+      const ctx = (error as { context?: Partial<Response> }).context;
+      let message = "";
+      if (typeof ctx?.json === "function") {
         try {
-          const body = await ctx.json();
-          if (body?.error) message = body.error;
+          message = edgeErrorSchema.parse(await ctx.json()).error ?? "";
         } catch {
-          // Body wasn't JSON — fall back to the generic SDK message.
+          // Not our JSON error shape: the status alone decides.
         }
       }
-      throw new Error(message);
+      return refuse(payErrorCode(typeof ctx?.status === "number" ? ctx.status : null, message));
     }
-    return out as
-      | EasebuzzOrder
-      | {
-          simulated: true;
-          payment_id: string;
-          payment_number: string;
-          amount_paise: number;
-          currency: string;
-        };
+    const simulated = simulatedPaymentSchema.safeParse(out);
+    if (simulated.success) return simulated.data;
+    const order = easebuzzOrderSchema.safeParse(out);
+    if (order.success) return order.data;
+    console.error("[finance] easebuzz-create-order returned an unexpected shape");
+    return refuse("generic");
+  });
+
+/** The browser waits for this answer between polls, so a slow gateway must not hold it for long. */
+const RECONCILE_TIMEOUT_MS = 10_000;
+
+/**
+ * Asks easebuzz-reconcile to look one checkout up at the gateway and record it when it was paid, for a
+ * webhook that is late or lost. Never proof for the payer: "paid" only means the `payments` row can be
+ * read now. Every error (rate limit, gateway down, function not deployed) is `state: null`, i.e. no
+ * information: the caller keeps waiting for the row.
+ */
+export const reconcilePaymentOrder = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d) => reconcilePaymentOrderSchema.parse(d))
+  .handler(async ({ data, context }): Promise<{ state: ReconcileState | null }> => {
+    const { data: out, error } = await context.supabase.functions.invoke<unknown>(
+      "easebuzz-reconcile",
+      { body: { payment_order_id: data.payment_order_id }, timeout: RECONCILE_TIMEOUT_MS },
+    );
+    const answer = error ? null : reconcileAnswerSchema.safeParse(out);
+    return { state: answer?.success ? answer.data.state : null };
   });
 
 /**

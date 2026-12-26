@@ -82,8 +82,8 @@ folder** despite the docs prescribing one. Instead:
 - True privileged/side-effecting flows (payments, refunds, cash recording, discounts, waivers, invoice
   issuance, bulk imports, tenant provisioning, notification sends, gate QR validation) go through
   Supabase Edge Functions (`supabase/functions/`: `generate-receipt`, `easebuzz-create-order`,
-  `easebuzz-webhook`, `easebuzz-refund`, `send-notification`, `send-sms-hook`), not raw browser CRUD, even where RLS
-  would technically allow it.
+  `easebuzz-webhook`, `easebuzz-refund`, `easebuzz-reconcile`, `send-notification`, `send-sms-hook`), not raw
+  browser CRUD, even where RLS would technically allow it.
 - Background/recurring work goes into the `background_jobs` outbox table processed by scheduled Edge
   Functions in bounded batches — idempotent, retryable, use `idempotency_keys` for anything touching
   money or external side effects. Don't write synchronous loops over large datasets in an Edge Function.
@@ -154,12 +154,18 @@ access, self-access, revoked/suspended access) to `supabase/tests/rls_tests.sql`
 
 - Store money as integer/bigint **paise**, never float/double/text; currency stored separately, default
   INR.
-- Payment success is only ever confirmed via a verified (reverse-hash-checked), idempotent Easebuzz
-  webhook — never trust a browser redirect/callback as proof of payment. Easebuzz only calls the
+- Payment success is only ever confirmed on the server: by a verified (reverse-hash-checked), idempotent
+  Easebuzz webhook, or by Easebuzz's status API through `easebuzz-reconcile` (catches missed webhooks; user
+  mode for the payer, batch mode from cron). Never trust a browser redirect/callback as proof of payment;
+  clients show "paid" only from a `payments` row they can read. Easebuzz only calls the
   registered domain, so its webhooks hit `src/routes/api/easebuzz/webhook.ts`, which forwards the raw
   body to the `easebuzz-webhook` Edge Function; `/api/easebuzz/return` is the surl/furl (UI only).
   Gateway env: `EASEBUZZ_ENV` (`test` default / `prod`) + `EASEBUZZ_{TEST,PRODUCTION}_KEY`,
-  `EASEBUZZ_{TEST,PROD}_SALT_KEY` (Edge secrets only).
+  `EASEBUZZ_{TEST,PROD}_SALT_KEY` (Edge secrets only). The production Supabase project must stay on `prod`:
+  never bulk-upload a local env file to it (`supabase secrets set --env-file`), set secrets one by one.
+- Refund steps: deposit clearance (move-out refunds; Hostel Admin or a Warden with `refund_verification`) →
+  approval (Hostel Admin, not the initiator) → payout (`can_process_refunds`: Hostel Admin or Accountant,
+  never a Warden). Online refunds complete only on the gateway's word; offline ones by "Record payout".
 - Never store card data (no full PAN/CVV/PIN).
 - Issued invoices are never silently edited — void/adjustment/credit-reversal/reissue only.
 - Refunds, waivers, and discounts above threshold require maker-checker: initiator ≠ approver, reason
@@ -202,6 +208,6 @@ access, self-access, revoked/suspended access) to `supabase/tests/rls_tests.sql`
 
 - `.mcp.json` connects a `supabase` MCP server for project ref `umznrrdqduynifpatslb` — Supabase MCP
   tools are available and preferred over ad hoc scripting for DB inspection/migrations where practical.
-- `.env` is real and present locally but gitignored; **there is no `.env.example`** committed — if you
-  add a new required env var, consider whether one should exist.
+- `.env` is real and present locally but gitignored. `.env.example` lists every name (no values), split into
+  browser, web server and Edge Function sections — add new env vars there.
 - `.lovable/project.json` / `plan.md` confirm the Lovable scaffold/template in use.

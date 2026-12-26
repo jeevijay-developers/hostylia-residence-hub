@@ -5266,8 +5266,8 @@ SELECT pg_temp.assert_eq((SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON 
 SELECT pg_temp.assert_eq((SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'private' AND p.prosecdef
     AND EXISTS (SELECT 1 FROM pg_proc w WHERE w.pronamespace = 'public'::regnamespace AND w.proname = p.proname
-                  AND w.proargtypes = p.proargtypes AND NOT w.prosecdef)), 92,
-  'HLP: the 92 helper implementations live in private, each behind a public invoker wrapper');
+                  AND w.proargtypes = p.proargtypes AND NOT w.prosecdef)), 93,
+  'HLP: the 92 moved helpers and can_process_refunds live in private, each behind a public invoker wrapper');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public' AND p.proname IN ('has_tenant_role', 'is_super_admin', 'can_view_students') AND NOT p.prosecdef), 3,
   'HLP: the public names are SECURITY INVOKER wrappers');
@@ -7510,8 +7510,8 @@ SELECT pg_temp.assert_eq((SELECT count(*) FROM pg_policies WHERE schemaname = 'p
   AND tablename IN ('payments', 'deposit_ledger_entries') AND cmd IN ('INSERT', 'ALL')), 0,
   'PRM-CASH: no client INSERT policy on payments / deposit_ledger_entries at all');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM pg_policies WHERE schemaname = 'public'
-  AND tablename = 'payment_orders' AND cmd IN ('INSERT', 'ALL') AND policyname <> 'porders_student_insert'), 0,
-  'PRM-CASH: payment_orders keeps only the student / paying-parent INSERT policy');
+  AND tablename = 'payment_orders' AND cmd IN ('INSERT', 'ALL')), 0,
+  'PRM-CASH: no client INSERT policy on payment_orders (the student one went in 20261226090000)');
 SELECT pg_temp.assert_eq((SELECT (NOT has_function_privilege('authenticated', 'public.activate_allocation(uuid)', 'EXECUTE')
                                   AND NOT has_function_privilege('anon', 'public.activate_allocation(uuid)', 'EXECUTE')
                                   AND has_function_privilege('service_role', 'public.activate_allocation(uuid)', 'EXECUTE'))::int), 1,

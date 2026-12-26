@@ -1,17 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
-import { toast } from "sonner";
+import { useEffect, useMemo, useState } from "react";
 import { CreditCard, History, Info, ReceiptText, SlidersHorizontal } from "lucide-react";
 
 import { parentColumnClasses, parentSplitClasses } from "@/components/parent/ui/parent-layout";
 import { QuickActionGrid, QuickActionTile } from "@/components/student/ui";
 import { KycGateNotice } from "@/components/students/KycGateNotice";
-import { SimulatedPaymentSuccessDialog } from "@/components/finance/SimulatedPaymentSuccessDialog";
+import type { EasebuzzResult } from "@/lib/easebuzz-result";
 import { useInvoicePdfDownload, useReceiptDownload } from "@/lib/finance-downloads";
-import { createPaymentOrder } from "@/lib/finance.functions";
 import { useKycComplete } from "@/lib/kyc";
-import { cn, getErrorMessage } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import {
   RECEIVED_PAYMENT_STATUSES,
   feeCategory,
@@ -31,7 +27,7 @@ import {
   type PaymentSheetMode,
   type ReceiptInvoiceFilter,
 } from "./PaymentHistorySheet";
-import { PAYMENT_FAILURE_HINT, openEasebuzzCheckout } from "./easebuzz";
+import { usePayInvoice } from "./usePayInvoice";
 import { useStudentInvoices } from "./useStudentInvoices";
 import { useStudentPayments } from "./useStudentPayments";
 
@@ -44,12 +40,21 @@ const byDueDate = (a: StudentInvoiceRow, b: StudentInvoiceRow) =>
  * title lives in the app top bar (with its back button); the h1 here is sr-only.
  * Receipt and invoice PDFs are drawn in the browser from the same RLS-scoped rows
  * (lib/finance-pdf) — never via generate-receipt, which re-sends receipt notifications. All reads are the student's own
- * RLS-scoped rows; paying goes through createPaymentOrder (server fn → Edge Function)
- * and an invoice only turns paid once the hash-verified Easebuzz webhook confirms it.
+ * RLS-scoped rows; paying (review → checkout → confirmation) is usePayInvoice, and an
+ * invoice only turns paid once the server has recorded the Easebuzz payment.
  */
-export function StudentFeesScreen({ studentId, canPay }: { studentId: string; canPay: boolean }) {
-  const qc = useQueryClient();
-  const createOrder = useServerFn(createPaymentOrder);
+export function StudentFeesScreen({
+  studentId,
+  canPay,
+  returnedPayment,
+  onReturnHandled,
+}: {
+  studentId: string;
+  canPay: boolean;
+  /** `?payment=` after Easebuzz's hosted page. */
+  returnedPayment?: EasebuzzResult;
+  onReturnHandled: () => void;
+}) {
   const kyc = useKycComplete(studentId);
   const invoicesQ = useStudentInvoices(studentId);
   const today = istToday();
@@ -62,10 +67,6 @@ export function StudentFeesScreen({ studentId, canPay }: { studentId: string; ca
   const [receiptFilter, setReceiptFilter] = useState<ReceiptInvoiceFilter | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsInvoiceId, setDetailsInvoiceId] = useState<string | null>(null);
-  const [simResult, setSimResult] = useState<{
-    amount_paise: number;
-    payment_number: string;
-  } | null>(null);
 
   const rows = useMemo(() => invoicesQ.data ?? [], [invoicesQ.data]);
   const isLoading = invoicesQ.isLoading || kyc.isLoading;
@@ -106,42 +107,12 @@ export function StudentFeesScreen({ studentId, canPay }: { studentId: string; ca
     };
   }, [rows, today]);
 
-  /**
-   * Re-reads the student's invoices and payments after Easebuzz checkout closes. The
-   * hash-verified webhook confirms the payment asynchronously, so read now and twice more
-   * shortly after; these are plain RLS reads, never proof of payment.
-   */
-  const refreshTimers = useRef<number[]>([]);
-  useEffect(() => () => refreshTimers.current.forEach((t) => window.clearTimeout(t)), []);
-  const refreshFeeData = () => {
-    void qc.invalidateQueries({ queryKey: ["student-invoices", studentId] });
-    void qc.invalidateQueries({ queryKey: ["student-payments", studentId] });
-  };
-  const refreshAfterCheckout = () => {
-    refreshTimers.current.forEach((t) => window.clearTimeout(t));
-    refreshFeeData();
-    refreshTimers.current = [4_000, 12_000].map((ms) => window.setTimeout(refreshFeeData, ms));
-  };
-
-  const pay = useMutation({
-    mutationFn: async (invoiceId: string) => createOrder({ data: { invoice_id: invoiceId } }),
-    onSuccess: (out) => {
-      if ("simulated" in out) {
-        // Simulation mode (payment_simulation_mode feature flag) — no real
-        // gateway checkout, a real `payments` row was already inserted server-side.
-        setSimResult({ amount_paise: out.amount_paise, payment_number: out.payment_number });
-      } else {
-        // Open Easebuzz checkout (script loaded on demand; falls back to the hosted page).
-        void openEasebuzzCheckout(out, refreshAfterCheckout);
-      }
-      refreshFeeData();
-    },
-    onError: (e) =>
-      toast.error(getErrorMessage(e, "Online payment isn't available right now."), {
-        description: PAYMENT_FAILURE_HINT,
-      }),
+  const payFlow = usePayInvoice({
+    studentId,
+    payer: "student",
+    returned: returnedPayment,
+    onReturnHandled,
   });
-  const payingId = pay.isPending ? (pay.variables ?? null) : null;
 
   /** Brings one invoice into view in the list (switching the filter if it is hidden). */
   const showInvoice = (invoiceId: string, focusPay: boolean) => {
@@ -315,13 +286,13 @@ export function StudentFeesScreen({ studentId, canPay }: { studentId: string; ca
             onFilterChange={setFilter}
             today={today}
             canPay={canPay}
-            // While one order is being created, lock every other Pay Now too: each call
-            // would open its own checkout, and the server-side reuse of a PENDING order
-            // is not atomic. Only the clicked row shows the spinner (payingId).
-            isPayLocked={!kyc.complete || pay.isPending}
-            payingId={payingId}
+            // While one checkout is being opened or confirmed, lock every other Pay Now too:
+            // every call opens its own checkout. Only the paid row shows the spinner (payingId).
+            isPayLocked={!kyc.complete || payFlow.isBusy}
+            payingId={payFlow.payingId}
             onPay={(id) => {
-              if (!pay.isPending) pay.mutate(id);
+              const invoice = rows.find((r) => r.id === id);
+              if (invoice) payFlow.pay(invoice);
             }}
             highlightedId={highlightedId}
             receiptsByInvoice={receiptsByInvoice}
@@ -353,12 +324,7 @@ export function StudentFeesScreen({ studentId, canPay }: { studentId: string; ca
         open={detailsOpen}
         onOpenChange={setDetailsOpen}
       />
-      <SimulatedPaymentSuccessDialog
-        open={!!simResult}
-        onOpenChange={(open) => !open && setSimResult(null)}
-        amountPaise={simResult?.amount_paise ?? 0}
-        paymentNumber={simResult?.payment_number ?? ""}
-      />
+      {payFlow.element}
     </div>
   );
 }

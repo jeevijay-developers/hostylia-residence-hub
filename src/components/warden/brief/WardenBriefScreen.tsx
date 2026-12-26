@@ -14,6 +14,7 @@ import {
   UserX,
 } from "lucide-react";
 
+import { RefundApprovalList } from "@/components/finance/RefundApprovalList";
 import { KycApprovalsCard } from "@/components/hostel/students/KycApprovalsCard";
 import { KycApprovalQueueCard } from "@/components/students/KycApprovalQueue";
 import { IconTile, SectionTitle, softCardClasses } from "@/components/student/ui";
@@ -22,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { WardenErrorState, WardenScreen } from "@/components/warden/ui";
 import { usePendingComplaints } from "@/lib/complaint";
 import { useAttendance, useGatePasses, useStudentsInProperty, useVisitors } from "@/lib/ops";
-import { useMyStaffProperty } from "@/lib/staff-scope";
+import { useMyStaffProperty, useWardenPermissions } from "@/lib/staff-scope";
 import { useResolvedRole } from "@/lib/user-role";
 import { useRecentActivity } from "@/lib/warden-activity";
 import { cn } from "@/lib/utils";
@@ -59,6 +60,7 @@ export function WardenBriefScreen() {
   const tenantId = role.data?.tenantId ?? null;
   const propQ = useMyStaffProperty(userId, undefined, tenantId);
   const propertyId = propQ.data ?? null;
+  const { can } = useWardenPermissions();
   const today = new Date().toISOString().slice(0, 10);
   const prioritiesId = useId();
   const isDesktop = useIsDesktopBrief();
@@ -232,6 +234,13 @@ export function WardenBriefScreen() {
     />
   );
 
+  // Where the "Refund needs deposit clearance" notification lands: first on the page, and only while a
+  // refund is waiting for clearance.
+  const refundClearance =
+    propertyId && can("refund_verification") ? (
+      <RefundApprovalList propertyId={propertyId} clearanceOnly />
+    ) : null;
+
   // Desktop (lg+): the Complaints / Allocations / Attendance anatomy — full shell
   // width, a modest greeting row, a KPI row of reference tiles, then a main column
   // (priorities + KYC queue) beside a 400px side column from 2xl. Rendered instead
@@ -267,6 +276,7 @@ export function WardenBriefScreen() {
           </>
         ) : (
           <>
+            {refundClearance}
             {/* Sized by the content width (not the viewport): 2-up, 3-up, then all six in one row. */}
             <section aria-label="Today at a glance" className="@container">
               <div className="grid grid-cols-1 gap-3 @[30rem]:grid-cols-2 @[30rem]:gap-4 @[48rem]:grid-cols-3 @[94rem]:grid-cols-6">
@@ -333,6 +343,7 @@ export function WardenBriefScreen() {
         </>
       ) : (
         <>
+          {refundClearance}
           <section aria-label="Today at a glance">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:gap-4 2xl:grid-cols-6">
               {kpis.map((k) => (

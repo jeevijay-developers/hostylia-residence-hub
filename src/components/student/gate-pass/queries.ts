@@ -7,7 +7,10 @@ import type { GatePassRow } from "./gate-pass-status";
 /** How many recent passes the list loads (same limit the Home gate-pass tile uses). */
 export const MY_PASSES_LIMIT = 20;
 
-/** The signed-in student's own record (RLS: self only). */
+/**
+ * The signed-in student's own live record (RLS: self only). RLS also returns archived records of the same
+ * login, so they are filtered here: two rows would make maybeSingle() fail for good.
+ */
 export function useMyStudent() {
   const role = useResolvedRole();
   const uid = role.data?.userId ?? null;
@@ -20,6 +23,9 @@ export function useMyStudent() {
         .from("students")
         .select("id")
         .eq("profile_id", uid)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(1)
         .maybeSingle();
       if (error) throw new Error(error.message);
       return data;
