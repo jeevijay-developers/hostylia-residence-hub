@@ -1603,10 +1603,10 @@ Nine owner requests done in one batch of lanes, each implemented, reviewed and f
 - **Rule:** never run `supabase secrets set --env-file` against production. The local file holds `EASEBUZZ_ENV=test`. Set secrets one by one and keep `EASEBUZZ_ENV=prod` there.
 - **Open owner checks:**
   - `EASEBUZZ_ENV` is still `prod` on `umznrrdqduynifpatslb`; set it to `prod` in (or remove it from) the local `.env.supabase-secrets`.
-  - `INTERNAL_FUNCTION_SECRET` is in Supabase Vault with the same value as the Edge secret, or the reconcile job does nothing.
+  - Done 2026-12-26: `INTERNAL_FUNCTION_SECRET` in Vault matches the Edge secret (`send-notification` accepted the database's calls with it).
   - One live payment and one live refund followed to the end, then `select * from fn_payment_capture_health(7);` returns no rows.
   - `APP_URL=https://www.hostylia.com` in Vercel; camera header re-checked on the live site and one pass scanned in Chrome.
   - Live Razorpay dashboard, 2026-09-16 to 2026-12-17: any captured payment there was never recorded here.
-  - Change the password of (or ban) the Razorpay review student; it is in the git history of `scripts/create-razorpay-review-student.mjs`.
+  - Done 2026-12-28: the Razorpay review student (`arjun.mehta@hostylia.com`) has a random password, is banned and has no sessions; the old password is refused. Do not run `scripts/create-razorpay-review-student.mjs` again: it restores the published password and lifts the ban.
 - **Known gaps:** nothing in the app clears a "Needs review" flag, so a handled payment keeps its badge. No one is notified of a refund waiting for clearance when no Warden has `refund_verification`; Hostel Admins see it only in Revenue & Collections.
 - **Verified (staff screens and docs part):** `tsc --noEmit` passes; eslint clean on the changed files except old findings in `super-admin.functions.ts`. Not checked in a browser, nothing run against a database or Easebuzz.
