@@ -3,7 +3,7 @@ import { canonicalUrl, PUBLIC_EMAIL, PUBLIC_EMAIL_MAILTO } from "@/lib/site";
 import { PageHero, CTAStrip } from "@/components/site/PageHero";
 import { LegalCompanyCard, LegalSection, LegalTocNav } from "@/components/site/LegalLayout";
 
-const LAST_UPDATED = "23 June 2026";
+const LAST_UPDATED = "29 December 2026";
 
 const TOC = [
   { id: "introduction", label: "Introduction" },
@@ -17,6 +17,7 @@ const TOC = [
   { id: "students", label: "Students & Parents" },
   { id: "cookies", label: "Cookies & Analytics" },
   { id: "transfers", label: "International Transfers" },
+  { id: "google", label: "Google Sign-In Data" },
   { id: "changes", label: "Changes to this Policy" },
   { id: "contact", label: "Grievance Officer & Contact" },
 ];
@@ -270,7 +271,52 @@ function PrivacyPage() {
                 </p>
               </LegalSection>
 
-              <LegalSection id="changes" title="12. Changes to this Policy">
+              <LegalSection id="google" title="12. Google Sign-In Data">
+                <p>
+                  If you choose to sign in with Google, Hostylia receives your{" "}
+                  <strong className="text-foreground">
+                    name, email address and profile picture
+                  </strong>{" "}
+                  from your Google Account. We do not request access to your Gmail, Drive, Contacts,
+                  Calendar or any other Google data.
+                </p>
+                <ul className="list-inside list-disc space-y-2">
+                  <li>
+                    <strong className="text-foreground">Use</strong> — only to sign you in, find
+                    your Hostylia account and show your name and picture in the app.
+                  </li>
+                  <li>
+                    <strong className="text-foreground">Sharing</strong> — we do not sell it, use it
+                    for advertising or use it to train AI models. It is shared only with the cloud
+                    providers that host Hostylia, or where required by law.
+                  </li>
+                  <li>
+                    <strong className="text-foreground">Storage and deletion</strong> — it is stored
+                    securely with your account and deleted or anonymised when your account is
+                    deleted, except for hostel records your operator must keep. You can request this
+                    on the{" "}
+                    <a href="/account-deletion" className="text-soft-teal hover:underline">
+                      account deletion
+                    </a>{" "}
+                    page. You can also remove Hostylia's access in your Google Account settings.
+                  </li>
+                </ul>
+                <p>
+                  Hostylia's use and transfer of information received from Google APIs adheres to
+                  the{" "}
+                  <a
+                    href="https://developers.google.com/terms/api-services-user-data-policy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-soft-teal hover:underline"
+                  >
+                    Google API Services User Data Policy
+                  </a>
+                  , including the Limited Use requirements.
+                </p>
+              </LegalSection>
+
+              <LegalSection id="changes" title="13. Changes to this Policy">
                 <p>
                   We may update this Privacy Policy from time to time. If we make material changes,
                   we will notify you through the Services or by email and update the "Last updated"
@@ -278,7 +324,7 @@ function PrivacyPage() {
                 </p>
               </LegalSection>
 
-              <LegalSection id="contact" title="13. Grievance Officer & Contact">
+              <LegalSection id="contact" title="14. Grievance Officer & Contact">
                 <p>
                   For questions, complaints or to exercise your rights, please contact our Grievance
                   Officer:

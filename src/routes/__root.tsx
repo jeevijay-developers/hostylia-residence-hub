@@ -104,6 +104,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: "Hostylia" },
+      { name: "application-name", content: "Hostylia" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: "Hostylia — Smart Residential Management" },
       {

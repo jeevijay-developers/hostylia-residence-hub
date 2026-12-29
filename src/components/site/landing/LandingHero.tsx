@@ -11,11 +11,11 @@ export function LandingHero() {
       chipIcon={Building2}
       title={
         <>
-          Run Modern Residential Operations with{" "}
-          <span className="text-brand-green sm:block">Smart AI-Powered Management</span>
+          Hostylia: Run Modern Residential Operations with{" "}
+          <span className="text-brand-green">Smart AI-Powered Management</span>
         </>
       }
-      desc="Manage hostels, boarding schools and student housing end-to-end — from attendance and fees to rooms, parents and security, all in one intelligent platform."
+      desc="Hostylia is a hostel management app for hostels, PGs and boarding schools — from attendance and fees to rooms, parents and security, all in one intelligent platform."
       actions={[
         {
           label: "Book a Demo",

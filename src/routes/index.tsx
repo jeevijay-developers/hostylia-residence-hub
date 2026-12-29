@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarDays, MessageCircle } from "lucide-react";
 import { LandingHero } from "@/components/site/landing/LandingHero";
+import { AboutHostylia } from "@/components/site/landing/AboutHostylia";
 import { TrustedCarousel } from "@/components/site/landing/TrustedCarousel";
 import { HowItWorksSteps } from "@/components/site/landing/HowItWorksSteps";
 import { PropertyHierarchySection } from "@/components/site/landing/PropertyHierarchySection";
@@ -58,6 +59,7 @@ function HomePage() {
   return (
     <div className="landing-type">
       <LandingHero />
+      <AboutHostylia />
       <TrustedCarousel />
       <HowItWorksSteps />
       <PropertyHierarchySection />
