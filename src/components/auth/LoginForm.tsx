@@ -216,15 +216,19 @@ function EmailForm() {
             {errors.password.message}
           </p>
         ) : null}
+        <div className="flex justify-end">
+          <Link
+            to="/forgot-password"
+            search={email ? { email } : {}}
+            className="-my-2 inline-flex min-h-11 items-center text-sm font-medium text-primary underline-offset-4 hover:underline"
+          >
+            {t("auth.forgotPasswordLink")}
+          </Link>
+        </div>
       </div>
       <Button type="submit" disabled={submitting} className="min-h-11 w-full">
         {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
         {t("auth.signIn")}
-      </Button>
-      <Button asChild type="button" variant="ghost" className="min-h-11 w-full">
-        <Link to="/forgot-password" search={email ? { email } : {}}>
-          {t("auth.forgotPasswordLink")}
-        </Link>
       </Button>
     </form>
   );
