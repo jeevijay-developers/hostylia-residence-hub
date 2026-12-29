@@ -29,22 +29,26 @@ const NEXT_STEPS = {
     "They link it to your child's profile.",
     "Sign in again with the same number.",
   ],
+  // No record matches this login yet (e.g. a first Google sign-in): role unknown.
+  unknown: [
+    "Tell your hostel admin the email or phone number you signed in with.",
+    "They link it to your Hostylia account.",
+    "Sign in again the same way.",
+  ],
+} as const;
+
+const SUBTITLES = {
+  student: "Your hostel just needs to link your admission to this account.",
+  parent: "Your hostel just needs to link your number to your child's profile.",
+  unknown: "Your hostel just needs to link this login to your record.",
 } as const;
 
 function AccessPendingPage() {
   const { as } = Route.useSearch();
-  const isStudent = as === "student";
-  const steps = isStudent ? NEXT_STEPS.student : NEXT_STEPS.parent;
+  const steps = NEXT_STEPS[as ?? "unknown"];
 
   return (
-    <AuthLayout
-      title="You're almost in"
-      subtitle={
-        isStudent
-          ? "Your hostel just needs to link your admission to this account."
-          : "Your hostel just needs to link your number to your child's profile."
-      }
-    >
+    <AuthLayout title="You're almost in" subtitle={SUBTITLES[as ?? "unknown"]}>
       <ol className="space-y-3">
         {steps.map((step, i) => (
           <li key={step} className="flex items-start gap-3 text-sm text-foreground">

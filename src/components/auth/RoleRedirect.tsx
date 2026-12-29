@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
 
+import { readAuthRedirectError } from "@/lib/auth-redirect-error";
 import { resolvePostLoginDestination } from "@/lib/post-login.functions";
 
 /**
@@ -11,6 +14,7 @@ import { resolvePostLoginDestination } from "@/lib/post-login.functions";
  */
 export function RoleRedirect() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
   const [provisioning, setProvisioning] = useState(false);
 
@@ -18,6 +22,18 @@ export function RoleRedirect() {
     let cancelled = false;
 
     async function resolve() {
+      // Back from Google without a session: explain on the login page.
+      const redirectError = readAuthRedirectError(window.location.href);
+      if (redirectError) {
+        if (redirectError !== "cancelled") {
+          toast.error(
+            t(redirectError === "banned" ? "auth.accountDisabled" : "auth.googleFailed"),
+            { id: "auth-redirect-error" },
+          );
+        }
+        navigate({ to: "/login", replace: true });
+        return;
+      }
       try {
         setProvisioning(true);
         const result = await resolvePostLoginDestination();
@@ -50,7 +66,7 @@ export function RoleRedirect() {
     return () => {
       cancelled = true;
     };
-  }, [navigate]);
+  }, [navigate, t]);
 
   return (
     <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3 text-center">

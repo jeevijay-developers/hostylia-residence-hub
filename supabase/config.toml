@@ -61,7 +61,9 @@ auth_token = "placeholder_not_used_when_sms_hook_enabled"
 # Auth email {{ .SiteURL }} / {{ .ConfirmationURL }} are built from this.
 # Apex, www, the Vercel host, and local dev stay allowed as redirect targets.
 site_url = "https://www.hostylia.com"
-additional_redirect_urls = ["https://hostylia-residence-hub.vercel.app/**", "https://hostylia.com/**", "https://www.hostylia.com/**", "http://localhost:8080/**"]
+additional_redirect_urls = ["https://hostylia-residence-hub.vercel.app/**", "https://hostylia.com/**", "https://www.hostylia.com/**", "http://localhost:8080/**", "hostylia://auth/callback"]
+# hostylia://auth/callback is the mobile app's Google sign-in return address.
+# The Google provider itself (client ID / secret) is set in the dashboard only.
 
 [auth.mfa.totp]
 enroll_enabled = true

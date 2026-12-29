@@ -6,6 +6,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { Loader2, LogIn, Send } from "lucide-react";
 import { toast } from "sonner";
 
+import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -47,6 +48,15 @@ export function LoginForm({ defaultMode = "phone" as Mode }: { defaultMode?: Mod
           <EmailForm />
         </TabsContent>
       </Tabs>
+
+      <div className="space-y-4">
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span className="h-px flex-1 bg-border" aria-hidden />
+          {t("auth.or")}
+          <span className="h-px flex-1 bg-border" aria-hidden />
+        </div>
+        <GoogleSignInButton />
+      </div>
 
       <p className="text-center text-sm text-muted-foreground">
         {t("auth.noAccount")}{" "}
