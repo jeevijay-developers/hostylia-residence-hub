@@ -210,7 +210,7 @@ function AdminStaffPage() {
           property_id: propertyId,
           block_id: v.role === "WARDEN" && v.blockId !== "ALL" ? v.blockId : null,
           full_name: v.name.trim() || null,
-          phone: v.phone.trim() || null,
+          phone: v.phone.trim(),
           email: v.email.trim() || null,
           role: v.role,
           permissions: v.customize ? v.permissions : undefined,
@@ -229,9 +229,7 @@ function AdminStaffPage() {
       toast.success(
         out.resent
           ? "Invitation was already pending — sent it again."
-          : v.phone.trim()
-            ? "Invitation sent — they get access once they sign in with this phone number."
-            : "Invitation sent — they get access once they set up sign-in from the email.",
+          : "Invitation sent — they get access once they sign in with this phone number.",
       );
       closeForm();
     },
@@ -249,7 +247,7 @@ function AdminStaffPage() {
           tenant_id: tenantId ?? "",
           role_assignment_id: row.id,
           full_name: v.name.trim(),
-          phone: v.phone.trim() || null,
+          phone: v.phone.trim(),
           block_id: row.role === "WARDEN" ? (v.blockId !== "ALL" ? v.blockId : null) : undefined,
           // Off = back to the role defaults ({}); on = every action of the role's catalog. The
           // server (and the database) store {} again when that equals the role defaults.

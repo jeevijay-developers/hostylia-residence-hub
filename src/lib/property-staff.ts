@@ -104,17 +104,17 @@ const optionalTime = z
   .transform((v) => (v === "" ? null : v.slice(0, 5)));
 
 /** 10-digit Indian mobiles become +91…; other international numbers are kept with their +. */
-const optionalPhone = z
+const requiredPhone = z
   .string()
   .trim()
+  .min(1, "Enter their phone number")
   .refine((v) => {
-    if (v === "") return true;
+    if (v === "") return true; // reported by min() above
     const digits = v.replace(/\D/g, "");
     if (v.startsWith("+")) return digits.length >= 8 && digits.length <= 15;
     return digits.length === 10 || (digits.length === 12 && digits.startsWith("91"));
   }, "Enter a 10-digit mobile number (or +country code)")
   .transform((v) => {
-    if (v === "") return null;
     const digits = v.replace(/\D/g, "");
     if (v.startsWith("+")) return `+${digits}`;
     return normalizeIndianPhone(digits.length === 12 ? digits.slice(2) : digits);
@@ -158,7 +158,7 @@ export const staffMemberSchema = z
     email: z
       .union([z.literal(""), emailSchema])
       .transform((v) => (v === "" ? null : v.toLowerCase())),
-    phone: optionalPhone,
+    phone: requiredPhone,
     designation: z.enum(STAFF_DESIGNATIONS),
     status: z.enum(STAFF_STATUSES),
     joined_on: z

@@ -282,7 +282,8 @@ export function StudentBulkImportModal({
           <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground marker:text-muted-foreground/60">
             <li>
               Only <code className="rounded bg-muted px-1 text-xs text-foreground">full_name</code>{" "}
-              is required. A blank admission_number is generated; status is APPLICANT (default) or
+              and <code className="rounded bg-muted px-1 text-xs text-foreground">phone</code> are
+              required. A blank admission_number is generated; status is APPLICANT (default) or
               VERIFIED.
             </li>
             <li>

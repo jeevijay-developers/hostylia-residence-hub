@@ -145,7 +145,8 @@ export function StaffFormDialog({
     else if (!emailSchema.safeParse(email).success) errors.email = "Enter a valid email address";
     else if (activeContacts.emails.has(email)) errors.email = "This email is already registered.";
   }
-  if (phone && !indianMobileSchema.safeParse(phone).success) {
+  if (!phone) errors.phone = "Enter their phone number";
+  else if (!indianMobileSchema.safeParse(phone).success) {
     errors.phone = "Enter a valid 10-digit Indian mobile number";
   } else if (!isEdit && phone && activeContacts.phones.has(normalizeIndianPhone(phone))) {
     errors.phone = "This mobile number is already registered.";
@@ -254,7 +255,8 @@ export function StaffFormDialog({
                 </Field>
                 <Field
                   id="staff-phone"
-                  label="Phone (optional)"
+                  label="Phone"
+                  isRequired
                   error={phoneMessage}
                   hint={
                     !isEdit && phone && !phoneMessage

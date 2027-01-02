@@ -2,7 +2,7 @@ import { toCsv, type CsvColumn } from "@/lib/csv";
 
 /**
  * Sample file for the student bulk import. The columns are exactly what the importer reads
- * (studentImportRowSchema), in the documented order. Only full_name is required; a bed needs both
+ * (studentImportRowSchema), in the documented order. Only full_name and phone are required; a bed needs both
  * room_number and bed_code (plus a fee plan picked in the dialog), and paid_rupees needs
  * opening_dues_rupees. Rent and deposit are billed automatically after the agreement is signed, so
  * opening dues are only for admission fees, back-dues and other one-off charges.

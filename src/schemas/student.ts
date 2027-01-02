@@ -96,6 +96,7 @@ export type StudentBulkRow = z.infer<typeof studentBulkRowSchema>;
 /** Manual "Add student" (admin/warden): unlike bulk CSV import, a guardian
  * contact is always known at the point of entry, so it's required here. */
 export const manualStudentRowSchema = studentBulkRowSchema.extend({
+  phone: indianMobileField("Student phone number is required"),
   guardian_name: z.string().trim().min(2).max(120),
   guardian_phone: phoneSchema,
 });
@@ -406,7 +407,8 @@ export const studentDetailsSchema = z.object({
     .min(2, "Enter the student's full name (at least 2 characters)")
     .max(120, "Name can be at most 120 characters"),
   admission_number: admissionNumberField,
-  phone: phoneSchema.optional().or(z.literal("")),
+  // Required: this is the number the student signs in with.
+  phone: indianMobileField("Student phone number is required"),
   email: emailSchema.optional().or(z.literal("")),
   date_of_birth: z.string().date("Enter a valid date of birth").optional().or(z.literal("")),
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional().or(z.literal("")),

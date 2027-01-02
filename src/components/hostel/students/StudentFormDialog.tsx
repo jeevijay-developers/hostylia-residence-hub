@@ -942,7 +942,12 @@ export function StudentFormDialog({
                           />
                         )}
                       </StudentField>
-                      <StudentField id="student-phone" label="Phone" error={detailErrors.phone}>
+                      <StudentField
+                        id="student-phone"
+                        label="Phone"
+                        isRequired
+                        error={detailErrors.phone}
+                      >
                         {(a11y) => (
                           <Input
                             {...a11y}

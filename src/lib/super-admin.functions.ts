@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { dispatchNotification } from "@/lib/dispatch-notification";
-import { normalizeIndianPhone } from "@/schemas/auth";
+import { indianMobileSchema, normalizeIndianPhone } from "@/schemas/auth";
 
 export async function assertSuper(supabase: any, userId: string) {
   const { data, error } = await supabase.rpc("is_super_admin", { _user_id: userId });
@@ -694,14 +694,14 @@ export const createHostelSchema = z.object({
   contactPhone: z.string().optional(),
   adminName: z.string().min(1, "Required"),
   adminEmail: z.string().email("Invalid email"),
-  adminPhone: z.string().optional(),
+  adminPhone: indianMobileSchema,
   planId: z.string().min(1, "Required"),
   status: z.enum(["ACTIVE", "TRIAL"]).default("ACTIVE"),
 });
 
 export const createHostelWithAdmin = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((d: z.infer<typeof createHostelSchema>) => d)
+  .validator((d: z.infer<typeof createHostelSchema>) => createHostelSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await assertSuper(supabase, userId);
@@ -761,7 +761,7 @@ export const createHostelWithAdmin = createServerFn({ method: "POST" })
       email: data.adminEmail,
       // Same E.164 form as every other auth.users.phone writer, so the
       // normalized-phone uniqueness guard sees (and OTP login matches) one identity.
-      phone: data.adminPhone ? normalizeIndianPhone(data.adminPhone) : undefined,
+      phone: normalizeIndianPhone(data.adminPhone),
       email_confirm: false,
       phone_confirm: false,
       user_metadata: {

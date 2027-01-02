@@ -1619,3 +1619,9 @@ Nine owner requests done in one batch of lanes, each implemented, reviewed and f
 - **Role lookup** (`post-login.functions.ts`, `user-role.ts`) now tries every active membership, oldest first, as mobile does.
 - **Deploy order:** migration, `send-phone-otp`, web. No new mobile build is needed.
 - **Verified:** `tsc` passes; 43 scenarios pass in a local Postgres with stub tables. `rls_tests.sql` additions and a real OTP sign-in not run yet.
+
+## 2027-01-02: phone number is compulsory
+
+- **Required now:** add / edit student, student CSV import, both staff forms, a new hostel's admin, and every role's own profile edit (web and mobile). Server functions enforce the same rule for students, staff and new hostels.
+- **Existing records without a number** keep working; the next edit asks for one. No database constraint was added, because old rows would break it.
+- **Not changed:** the public apply form already required a number, but still stores none when it equals the guardian's.

@@ -9,7 +9,7 @@ import { emailSchema, fullNameSchema, phoneSchema } from "@/schemas/auth";
  */
 export const profileUpdateSchema = z.object({
   fullName: fullNameSchema,
-  phone: phoneSchema.optional().or(z.literal("")),
+  phone: phoneSchema,
 });
 
 export type ProfileUpdateInput = z.infer<typeof profileUpdateSchema>;
@@ -67,7 +67,7 @@ export type WardenProfileEditInput = z.infer<typeof wardenProfileEditSchema>;
  */
 export const accountantProfileEditSchema = z.object({
   fullName: fullNameSchema,
-  phone: phoneSchema.optional().or(z.literal("")),
+  phone: phoneSchema,
   alternatePhone: phoneSchema.optional().or(z.literal("")),
   dateOfBirth: z.string().optional().or(z.literal("")),
   gender: genderSchema.optional(),
@@ -87,7 +87,7 @@ export type AccountantProfileEditInput = z.infer<typeof accountantProfileEditSch
  */
 export const adminProfileEditSchema = z.object({
   fullName: fullNameSchema,
-  phone: phoneSchema.optional().or(z.literal("")),
+  phone: phoneSchema,
   alternatePhone: phoneSchema.optional().or(z.literal("")),
   dateOfBirth: z.string().optional().or(z.literal("")),
   gender: genderSchema.optional(),

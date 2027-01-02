@@ -437,7 +437,7 @@ export function StaffFormDialog({
             </Select>
           </div>
           <div>
-            <Label htmlFor="sf-phone">Phone</Label>
+            <Label htmlFor="sf-phone">Phone *</Label>
             <Input
               id="sf-phone"
               className="mt-1.5"

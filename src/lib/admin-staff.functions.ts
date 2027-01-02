@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { organizationSettingsSchema, propertySettingsSchema } from "@/schemas/settings";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { emailSchema, normalizeIndianPhone } from "@/schemas/auth";
+import { emailSchema, indianMobileSchema, normalizeIndianPhone } from "@/schemas/auth";
 import {
   StaffPermissionDependencyError,
   StaffPermissionScopeError,
@@ -31,10 +31,9 @@ const inviteSchema = z
     property_id: z.string().uuid().nullable().optional(),
     block_id: z.string().uuid().nullable().optional(),
     full_name: z.string().trim().min(2).max(120).nullable().optional(),
-    // Required — see inviteStaff: email is the one contact every invite must
-    // have, phone stays optional.
+    // Both required: the invite goes to the email, and the phone is a sign-in number.
     email: emailSchema,
-    phone: z.string().trim().min(6).nullable().optional(),
+    phone: indianMobileSchema,
     role: staffRoleSchema,
     // Omitted/empty = use the role's default access, unchanged.
     permissions: staffPermissionsSchema.optional(),
@@ -690,10 +689,8 @@ const updateStaffSchema = z.object({
   tenant_id: z.string().uuid(),
   role_assignment_id: z.string().uuid(),
   full_name: z.string().trim().min(2).max(120),
-  // Optional, same as inviteSchema — a staff member invited without a phone
-  // (or whose profile otherwise has none) must stay editable; only a
-  // non-empty value is format-checked (min 6).
-  phone: z.string().trim().min(6).nullable().optional(),
+  // Required, same as inviteSchema: staff saved without one get it on their next edit.
+  phone: indianMobileSchema,
   // Omitted = leave block scope untouched; null = "all blocks" (property-wide).
   block_id: z.string().uuid().nullable().optional(),
   // Omitted = leave permissions untouched. An explicit {} clears any
@@ -743,7 +740,7 @@ export const updateStaff = createServerFn({ method: "POST" })
       .from("profiles")
       .update({
         full_name: data.full_name,
-        phone: data.phone ? normalizeIndianPhone(data.phone) : null,
+        phone: normalizeIndianPhone(data.phone),
       })
       .eq("id", ra.user_id);
     if (error) throw error;

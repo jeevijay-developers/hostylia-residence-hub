@@ -632,7 +632,7 @@ function AdminProfilePage() {
                 <FieldRow icon={Building2} label="Assigned Property" value={propertyName} />
 
                 <EditField
-                  label="Phone Number"
+                  label="Phone Number *"
                   htmlFor="ap-phone"
                   error={editErrors.phone}
                   className="py-2"

@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/select";
 import { createHostelWithAdmin, listPlans } from "@/lib/super-admin.functions";
 import { getErrorMessage } from "@/lib/utils";
+import { indianMobileSchema } from "@/schemas/auth";
 
 const formSchema = z.object({
   hostelName: z.string().min(1, "Required"),
@@ -37,7 +38,7 @@ const formSchema = z.object({
   contactPhone: z.string().optional(),
   adminName: z.string().min(1, "Required"),
   adminEmail: z.string().email("Invalid email"),
-  adminPhone: z.string().optional(),
+  adminPhone: indianMobileSchema,
   planId: z.string().min(1, "Required"),
   status: z.enum(["ACTIVE", "TRIAL"]).default("ACTIVE"),
 });
@@ -269,7 +270,7 @@ function AddHostelPage() {
                 name="adminPhone"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Phone Number</FormLabel>
+                    <FormLabel>Phone Number *</FormLabel>
                     <FormControl>
                       <Input placeholder="Enter admin phone number" type="tel" {...field} />
                     </FormControl>

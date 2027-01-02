@@ -117,7 +117,8 @@ function checkRow(
   if (d.date_of_birth && !/^\d{4}-\d{2}-\d{2}$/.test(d.date_of_birth.trim())) {
     problems.push("date_of_birth must be a date like 2007-04-12");
   }
-  if (d.phone && !isValidPhone(d.phone)) problems.push("phone is not a valid mobile number");
+  if (!d.phone) problems.push("phone is required");
+  else if (!isValidPhone(d.phone)) problems.push("phone is not a valid mobile number");
 
   const guardianName = (d.guardian_name ?? "").trim();
   const guardianPhone = (d.guardian_phone ?? "").trim();

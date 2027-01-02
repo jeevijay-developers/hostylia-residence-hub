@@ -177,7 +177,7 @@ function AdminProfileEditPage() {
           </div>
           <div className="space-y-1">
             <Label htmlFor="a-phone" className="text-xs">
-              Phone
+              Phone *
             </Label>
             <Input id="a-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
             {errors.phone ? <p className="text-xs text-destructive">{errors.phone}</p> : null}

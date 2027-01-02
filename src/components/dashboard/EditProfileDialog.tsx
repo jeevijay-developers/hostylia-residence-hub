@@ -103,7 +103,7 @@ export function EditProfileDialog({ open, onOpenChange }: EditProfileDialogProps
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="edit-phone">Phone</Label>
+            <Label htmlFor="edit-phone">Phone *</Label>
             <Input id="edit-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
             {errors.phone && <p className="text-xs text-destructive">{errors.phone}</p>}
           </div>
