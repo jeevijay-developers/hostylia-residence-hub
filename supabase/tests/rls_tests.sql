@@ -2224,6 +2224,44 @@ SELECT pg_temp.assert_eq((SELECT count(*) FROM public.students
   WHERE profile_id='00000000-0000-0000-0000-0000000005a3'), 0, 'B5: no student row claimed on ambiguity');
 ROLLBACK;
 
+-- ---------- Phone login reaches the linked account (20270102090000) -----------
+BEGIN;
+-- ..05b1: email-only login of a student whose record carries the number; ..05b2: empty OTP login with it.
+INSERT INTO auth.users (id, email, email_confirmed_at, phone, phone_confirmed_at, raw_user_meta_data) VALUES
+  ('00000000-0000-0000-0000-0000000005b1','pl.student@hostylia.test',now(),NULL,NULL,'{}'),
+  ('00000000-0000-0000-0000-0000000005b2',NULL,NULL,'919876500011',now(),'{}');
+INSERT INTO public.students (id, tenant_id, property_id, admission_number, full_name, phone, status, profile_id) VALUES
+  ('11111111-1111-1111-1111-1111111105b1','11111111-1111-1111-1111-111111111111','11111111-1111-1111-1111-11111111a001',
+   'PL-0001','PL Student','+919876500011','ACTIVE','00000000-0000-0000-0000-0000000005b1');
+SELECT pg_temp.assume('00000000-0000-0000-0000-0000000005b1');
+SELECT pg_temp.assert_sqlstate($sql$SELECT public.fn_prepare_phone_login('9876500011')$sql$, '42501',
+  'phone login: authenticated users cannot call fn_prepare_phone_login');
+RESET ROLE;
+SELECT pg_temp.assume_service();
+SELECT pg_temp.assert_eq((public.fn_prepare_phone_login('9876500011')->>'status' = 'attached')::int, 1,
+  'phone login: number attached to the login that owns the record');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM auth.users WHERE id='00000000-0000-0000-0000-0000000005b1'
+  AND phone='919876500011' AND phone_confirmed_at IS NULL), 1, 'phone login: number stays unconfirmed until the OTP');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM auth.users WHERE id='00000000-0000-0000-0000-0000000005b2'
+  AND phone IS NULL), 1, 'phone login: the empty login gave the number up');
+ROLLBACK;
+
+-- A number that is also on a parent record is never put on the student's login.
+BEGIN;
+INSERT INTO auth.users (id, email, email_confirmed_at, raw_user_meta_data) VALUES
+  ('00000000-0000-0000-0000-0000000005b1','pl.student@hostylia.test',now(),'{}');
+INSERT INTO public.students (tenant_id, property_id, admission_number, full_name, phone, status, profile_id) VALUES
+  ('11111111-1111-1111-1111-111111111111','11111111-1111-1111-1111-11111111a001',
+   'PL-0001','PL Student','+919876500011','ACTIVE','00000000-0000-0000-0000-0000000005b1');
+INSERT INTO public.guardians (tenant_id, full_name, phone)
+VALUES ('11111111-1111-1111-1111-111111111111','PL Parent','9876500011');
+UPDATE public.profiles SET phone='9876500011' WHERE id='00000000-0000-0000-0000-0000000005b1';
+SELECT pg_temp.assume_service();
+SELECT pg_temp.assert_eq((public.fn_prepare_phone_login('9876500011')->>'status' = 'none')::int, 1,
+  'phone login: a parent number is not attached to a student login, not even through the profile');
+ROLLBACK;
+
 -- ---------- S4: self-update policies gone; fn_activate_my_invites -------------
 BEGIN;
 -- Student 01 (..020): pending ACCOUNTANT role in tenant A (membership ACTIVE) -> activated;

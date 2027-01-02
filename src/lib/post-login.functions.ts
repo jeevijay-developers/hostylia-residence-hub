@@ -227,15 +227,18 @@ export const resolvePostLoginDestination = createServerFn({ method: "POST" })
     const { data: isSuperAdmin } = await supabase.rpc("is_super_admin", { _user_id: userId });
     if (isSuperAdmin) return { kind: "destination", destination: "/super-admin/dashboard" };
 
-    const { data: memberships } = await supabase
+    // Every active membership, oldest first (same order as mobile): one without a role must not hide the
+    // role held in another hostel.
+    const { data: memberships, error: membershipErr } = await supabase
       .from("tenant_memberships")
-      .select("tenant_id, status")
+      .select("tenant_id")
       .eq("user_id", userId)
       .eq("status", "ACTIVE")
-      .limit(1);
+      .order("created_at")
+      .order("tenant_id");
+    if (membershipErr) throw new Error(membershipErr.message);
 
-    if (memberships && memberships.length > 0) {
-      const tenantId = memberships[0].tenant_id;
+    for (const { tenant_id: tenantId } of memberships ?? []) {
       const { data: role, error: roleErr } = await supabase.rpc("get_user_role", {
         p_user_id: userId,
         p_tenant_id: tenantId,

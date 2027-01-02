@@ -30,13 +30,15 @@ async function fetchResolvedRole(): Promise<ResolvedRole> {
   // Active tenant membership + role via RPC
   const { data: memberships } = await supabase
     .from("tenant_memberships")
-    .select("tenant_id, status")
+    .select("tenant_id")
     .eq("user_id", user.id)
     .eq("status", "ACTIVE")
-    .limit(1);
+    .order("created_at")
+    .order("tenant_id");
 
-  if (memberships && memberships.length > 0) {
-    const tenantId = memberships[0].tenant_id;
+  // Oldest first; a membership without a role must not hide the role held in another hostel
+  // (same rule as resolvePostLoginDestination).
+  for (const { tenant_id: tenantId } of memberships ?? []) {
     const { data: role } = await supabase.rpc("get_user_role", {
       p_user_id: user.id,
       p_tenant_id: tenantId,
@@ -62,7 +64,7 @@ async function fetchResolvedRole(): Promise<ResolvedRole> {
         return { role: "PARENT", tenantId: null, userId: user.id };
       }
     }
-    return { role: (role as AppRole) ?? null, tenantId, userId: user.id };
+    if (role) return { role: role as AppRole, tenantId, userId: user.id };
   }
 
   // Parent fallback — guardians are only readable once profile_id is linked

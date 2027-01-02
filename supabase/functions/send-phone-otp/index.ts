@@ -10,6 +10,7 @@
 //   * phone: the web indianMobileSchema rule, normalized to "+91XXXXXXXXXX" (web normalizeIndianPhone);
 //   * rate limits (service role): otp-ip:{ip} 30/600 s and otp:{phone} 5/600 s. They run BEFORE
 //     phone_registration_state so the registration lookup cannot be used as an unthrottled oracle;
+//   * fn_prepare_phone_login: a number on the record of an existing login is put on that login first;
 //   * phone_registration_state: auth_variant / profile_only -> 409 (signInWithOtp would otherwise
 //     silently create a second account for a number held in another format);
 //   * signInWithOtp with an anon client (default shouldCreateUser, same as web). GoTrue then calls
@@ -76,6 +77,13 @@ Deno.serve(async (req) => {
     const phoneLimit = await checkRateLimit(admin, `otp:${phone}`, OTP_LIMIT, OTP_WINDOW_SECONDS);
     if (phoneLimit === "error") return fail(503, "OTP_UNAVAILABLE", UNAVAILABLE_MESSAGE, cors);
     if (phoneLimit === "limited") return fail(429, "RATE_LIMITED", RATE_LIMITED_MESSAGE, cors);
+
+    // Put the number on the login that owns its student / parent / staff record, so the code opens that
+    // account instead of a new empty one. A failure must not stop the sign-in: the check below still runs.
+    const { error: prepareErr } = await admin.rpc("fn_prepare_phone_login", { p_phone: phone });
+    if (prepareErr) {
+      console.error("[send-phone-otp] fn_prepare_phone_login failed", prepareErr.message);
+    }
 
     const { data: state, error: stateErr } = await admin.rpc("phone_registration_state", {
       p_phone: phone,

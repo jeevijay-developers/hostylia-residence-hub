@@ -33,6 +33,11 @@ function createServiceClient() {
 async function getPhoneRegistrationState(phone: string): Promise<PhoneRegistrationState> {
   const admin = createServiceClient();
   if (!admin) return "unavailable";
+  // Put the number on the login that owns its student / parent / staff record, so the code opens that
+  // account instead of a new empty one (same step as the send-phone-otp Edge Function). A failure must
+  // not stop the sign-in: the check below still runs.
+  const { error: prepareErr } = await admin.rpc("fn_prepare_phone_login", { p_phone: phone });
+  if (prepareErr) console.error("fn_prepare_phone_login failed", prepareErr.message);
   const { data, error } = await admin.rpc("phone_registration_state", { p_phone: phone });
   if (error) {
     console.error("phone_registration_state failed", error.message);

@@ -1610,3 +1610,12 @@ Nine owner requests done in one batch of lanes, each implemented, reviewed and f
   - Done 2026-12-28: the Razorpay review student (`arjun.mehta@hostylia.com`) has a random password, is banned and has no sessions; the old password is refused. Do not run `scripts/create-razorpay-review-student.mjs` again: it restores the published password and lifts the ban.
 - **Known gaps:** nothing in the app clears a "Needs review" flag, so a handled payment keeps its badge. No one is notified of a refund waiting for clearance when no Warden has `refund_verification`; Hostel Admins see it only in Revenue & Collections.
 - **Verified (staff screens and docs part):** `tsc --noEmit` passes; eslint clean on the changed files except old findings in `super-admin.functions.ts`. Not checked in a browser, nothing run against a database or Easebuzz.
+
+## 2027-01-02: phone login opens the account that holds the role
+
+- **Problem:** "Add student" with an email creates an email-only login; the mobile number stays on `students`. Signing in with that number created a second, empty login and showed "not linked". Staff with a number on their profile were refused.
+- **Fix (`20270102090000`):** both OTP senders call `fn_prepare_phone_login` first. It puts the number, unconfirmed, on the one login that owns the record; the OTP then confirms it. `fn_post_login_link` also links by verified email. The old phone rules moved unchanged to `private.fn_post_login_link_by_phone`.
+- **Refused on purpose:** a number on both a student and a parent record (it stays the parent's login), on two students, on a login with a role in another tenant, and on platform admins or disabled logins.
+- **Role lookup** (`post-login.functions.ts`, `user-role.ts`) now tries every active membership, oldest first, as mobile does.
+- **Deploy order:** migration, `send-phone-otp`, web. No new mobile build is needed.
+- **Verified:** `tsc` passes; 43 scenarios pass in a local Postgres with stub tables. `rls_tests.sql` additions and a real OTP sign-in not run yet.
